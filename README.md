@@ -90,14 +90,14 @@ Configuration comes from environment variables (Node) or `setEnv(...)` overrides
 
 | Variable | Purpose | Default |
 | --- | --- | --- |
-| `GPTDIFF_LLM_API_KEY` | NanoGPT API key (`sk-nano-…`) | — (required for live calls) |
-| `GPTDIFF_LLM_BASE_URL` | OpenAI-compatible base URL | `https://nano-gpt.com/api/v1/` |
-| `GPTDIFF_MODEL` | Model id | `deepseek/deepseek-v4.1-flash-1017` |
-| `GPTDIFF_FILTER_MODEL` | Cheap model for `filterRelevant` | `xiaomi/mimo-v2.6-flash` |
+| `PATCHLING_LLM_API_KEY` | NanoGPT API key (`sk-nano-…`) | — (required for live calls) |
+| `PATCHLING_LLM_BASE_URL` | OpenAI-compatible base URL | `https://nano-gpt.com/api/v1/` |
+| `PATCHLING_MODEL` | Model id | `deepseek/deepseek-v4.1-flash-1017` |
+| `PATCHLING_FILTER_MODEL` | Cheap model for `filterRelevant` | `xiaomi/mimo-v2.6-flash` |
 
 ```js
 import { setEnv } from 'patchling';
-setEnv('GPTDIFF_LLM_API_KEY', 'sk-nano-…'); // browser, no process.env
+setEnv('PATCHLING_LLM_API_KEY', 'sk-nano-…'); // browser, no process.env
 ```
 
 ## Sign in with NanoGPT (OAuth 2.0 + PKCE)
@@ -108,7 +108,7 @@ setEnv('GPTDIFF_LLM_API_KEY', 'sk-nano-…'); // browser, no process.env
 import { registerClient, beginSignIn, completeSignIn } from 'patchling/oauth';
 
 // On page load — finishes the redirect and stores the access token as
-// the GPTDIFF_LLM_API_KEY override automatically:
+// the PATCHLING_LLM_API_KEY override automatically:
 await completeSignIn();
 
 // To start sign-in (clientId from a one-time dynamic registration):
@@ -138,7 +138,7 @@ Opt-in pass for a large file map. Each candidate file is sent with the task to a
 import { filterRelevant, buildEnvironment, generateDiff, smartapply } from 'patchling';
 
 const result = await filterRelevant(files, task, {
-  // model: 'xiaomi/mimo-v2.6-flash',       // GPTDIFF_FILTER_MODEL, else this default
+  // model: 'xiaomi/mimo-v2.6-flash',       // PATCHLING_FILTER_MODEL, else this default
   concurrency: 8,                           // max in-flight calls
   // cache: null,                           // omit for a fresh in-memory cache; a path string persists it
   // maxBytes: 200000,                      // 0 or null disables
@@ -151,7 +151,7 @@ const diff = await generateDiff(buildEnvironment(result.files), task, { model })
 const next = await smartapply(diff, files);
 ```
 
-- `opts.model`, `opts.apiKey`, `opts.baseUrl` — same key and base URL resolution as `generateDiff` (`GPTDIFF_LLM_API_KEY`, `GPTDIFF_LLM_BASE_URL`). The model falls back to `GPTDIFF_FILTER_MODEL`, then `xiaomi/mimo-v2.6-flash`.
+- `opts.model`, `opts.apiKey`, `opts.baseUrl` — same key and base URL resolution as `generateDiff` (`PATCHLING_LLM_API_KEY`, `PATCHLING_LLM_BASE_URL`). The model falls back to `PATCHLING_FILTER_MODEL`, then `xiaomi/mimo-v2.6-flash`.
 - `opts.concurrency` — at most this many classifications in flight (default 8).
 - `opts.cache` — a `RelevanceCache`, a `{ get, set }` object, or a filesystem path (Node writes `{ version: 1, entries }` atomically; a corrupt file is ignored). Omit it, or pass `true`, for a fresh in-memory cache used only by this call. `null` and `false` turn caching off. `createMemoryCache()` builds another memory cache you can share. The key is the SHA-256 of the length-prefixed classification inputs. Each field is written as its UTF-8 byte length, a colon, the bytes, and a newline, in this order: prompt version (`3`), model, output-token limit, the reasoning effort actually sent (`""` when that parameter was omitted or rejected), task, file path, mode (`full`, `truncated`, or `binary`), the preview note (or `""`), and the body that was sent. A later lookup tries the configured effort first, then the empty effort. A full file and a preview truncated to the same bytes do not share a key. Each path is its own decision, including paths with identical contents. A cache read failure is a miss. A cache write failure is logged and the run continues. Fallback and error decisions are not stored.
 - `opts.maxBytes` — UTF-8 size cap (default 200000). `opts.maxTokens` — input-token cap (default 12000; `ceil(code points / 4)`, so a surrogate pair is one code point). `0` or `null` disables either limit. Token truncation keeps the first `maxTokens * 4` code points. Byte truncation stays on a UTF-8 code-point boundary.

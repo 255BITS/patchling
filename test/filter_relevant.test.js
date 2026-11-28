@@ -550,9 +550,9 @@ test('zero disables both size limits', async () => {
 });
 
 test('missing api key throws only when a call is required', async () => withEnv(async () => {
-  const prev = process.env.GPTDIFF_LLM_API_KEY;
-  delete process.env.GPTDIFF_LLM_API_KEY;
-  setEnv('GPTDIFF_LLM_API_KEY', undefined);
+  const prev = process.env.PATCHLING_LLM_API_KEY;
+  delete process.env.PATCHLING_LLM_API_KEY;
+  setEnv('PATCHLING_LLM_API_KEY', undefined);
   try {
     const skipped = await filterRelevant({ 'bin.dat': '\0' }, 'task', {
       model: 'm',
@@ -568,19 +568,19 @@ test('missing api key throws only when a call is required', async () => withEnv(
         cache: false,
         callLlm: () => { throw new Error('should not be called'); },
       }),
-      /GPTDIFF_LLM_API_KEY/,
+      /PATCHLING_LLM_API_KEY/,
     );
   } finally {
-    setEnv('GPTDIFF_LLM_API_KEY', undefined);
-    if (prev === undefined) delete process.env.GPTDIFF_LLM_API_KEY;
-    else process.env.GPTDIFF_LLM_API_KEY = prev;
+    setEnv('PATCHLING_LLM_API_KEY', undefined);
+    if (prev === undefined) delete process.env.PATCHLING_LLM_API_KEY;
+    else process.env.PATCHLING_LLM_API_KEY = prev;
   }
 }));
 
 test('cached files do not need an api key', async () => withEnv(async () => {
-  const prev = process.env.GPTDIFF_LLM_API_KEY;
-  delete process.env.GPTDIFF_LLM_API_KEY;
-  setEnv('GPTDIFF_LLM_API_KEY', undefined);
+  const prev = process.env.PATCHLING_LLM_API_KEY;
+  delete process.env.PATCHLING_LLM_API_KEY;
+  setEnv('PATCHLING_LLM_API_KEY', undefined);
   let n = 0;
   const mock = llm(() => {
     n += 1;
@@ -596,9 +596,9 @@ test('cached files do not need an api key', async () => withEnv(async () => {
     assert.equal(result.decisions[0].cached, true);
     assert.equal(result.decisions[0].decision, 'no');
   } finally {
-    setEnv('GPTDIFF_LLM_API_KEY', undefined);
-    if (prev === undefined) delete process.env.GPTDIFF_LLM_API_KEY;
-    else process.env.GPTDIFF_LLM_API_KEY = prev;
+    setEnv('PATCHLING_LLM_API_KEY', undefined);
+    if (prev === undefined) delete process.env.PATCHLING_LLM_API_KEY;
+    else process.env.PATCHLING_LLM_API_KEY = prev;
   }
 }));
 
@@ -633,12 +633,12 @@ test('invalid arguments throw', async () => {
   );
 });
 
-test('model defaults to GPTDIFF_FILTER_MODEL, else xiaomi/mimo-v2.6-flash', async () => withEnv(async () => {
-  const prevFilter = process.env.GPTDIFF_FILTER_MODEL;
-  const prevBase = process.env.GPTDIFF_LLM_BASE_URL;
-  delete process.env.GPTDIFF_FILTER_MODEL;
-  setEnv('GPTDIFF_FILTER_MODEL', undefined);
-  setEnv('GPTDIFF_LLM_BASE_URL', 'https://example.test/v1/');
+test('model defaults to PATCHLING_FILTER_MODEL, else xiaomi/mimo-v2.6-flash', async () => withEnv(async () => {
+  const prevFilter = process.env.PATCHLING_FILTER_MODEL;
+  const prevBase = process.env.PATCHLING_LLM_BASE_URL;
+  delete process.env.PATCHLING_FILTER_MODEL;
+  setEnv('PATCHLING_FILTER_MODEL', undefined);
+  setEnv('PATCHLING_LLM_BASE_URL', 'https://example.test/v1/');
   const seen = [];
   const mock = llm((req) => {
     seen.push(req);
@@ -650,7 +650,7 @@ test('model defaults to GPTDIFF_FILTER_MODEL, else xiaomi/mimo-v2.6-flash', asyn
       apiKey: 'from-arg',
       callLlm: mock.fn,
     });
-    setEnv('GPTDIFF_FILTER_MODEL', 'env-filter-model');
+    setEnv('PATCHLING_FILTER_MODEL', 'env-filter-model');
     const named = await filterRelevant({ 'a.py': 'x = 1\n' }, 'task', {
       cache: false,
       apiKey: 'from-arg',
@@ -674,12 +674,12 @@ test('model defaults to GPTDIFF_FILTER_MODEL, else xiaomi/mimo-v2.6-flash', asyn
     });
     assert.ok(gemini.calls[0].messages[1].content.startsWith('You are a relevance filter'));
   } finally {
-    setEnv('GPTDIFF_FILTER_MODEL', undefined);
-    setEnv('GPTDIFF_LLM_BASE_URL', undefined);
-    if (prevFilter === undefined) delete process.env.GPTDIFF_FILTER_MODEL;
-    else process.env.GPTDIFF_FILTER_MODEL = prevFilter;
-    if (prevBase === undefined) delete process.env.GPTDIFF_LLM_BASE_URL;
-    else process.env.GPTDIFF_LLM_BASE_URL = prevBase;
+    setEnv('PATCHLING_FILTER_MODEL', undefined);
+    setEnv('PATCHLING_LLM_BASE_URL', undefined);
+    if (prevFilter === undefined) delete process.env.PATCHLING_FILTER_MODEL;
+    else process.env.PATCHLING_FILTER_MODEL = prevFilter;
+    if (prevBase === undefined) delete process.env.PATCHLING_LLM_BASE_URL;
+    else process.env.PATCHLING_LLM_BASE_URL = prevBase;
   }
   assert.equal(DEFAULT_FILTER_MODEL, 'xiaomi/mimo-v2.6-flash');
   assert.equal(DEFAULT_FILTER_MAX_BYTES, 200_000);

@@ -44,14 +44,14 @@ export function callLlm({ apiKey, baseUrl, model, messages, maxTokens, temperatu
 }>;
 /**
  * Resolve the effective API key, preferring an explicit override then the
- * GPTDIFF_LLM_API_KEY environment variable.
+ * PATCHLING_LLM_API_KEY environment variable.
  * @param {string} [apiKey]
  * @returns {string | undefined}
  */
 export function resolveApiKey(apiKey?: string): string | undefined;
 /**
  * Resolve the effective base URL, preferring an explicit override then the
- * GPTDIFF_LLM_BASE_URL environment variable, then the NanoGPT default.
+ * PATCHLING_LLM_BASE_URL environment variable, then the NanoGPT default.
  * @param {string} [baseUrl]
  * @returns {string}
  */

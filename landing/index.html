@@ -606,7 +606,7 @@ diff = generate_diff(env, task)
 updated = smartapply(diff, files)</pre>
     </div>
   </div>
-  <p class="lead" style="margin-top:1rem">Each decision is <code class="inline">{ path, decision, reason, raw, tokens, promptTokens, completionTokens, cached, skippedReason, error, failedOpen }</code>. <code class="inline">decision</code> is <code class="inline">yes</code> or <code class="inline">no</code>. A leading standalone yes or no is required; other wording fails open and is not cached. <code class="inline">skippedReason</code> is <code class="inline">binary</code>, <code class="inline">oversize</code>, <code class="inline">truncated</code>, <code class="inline">ignored</code>, or null. The default model is <code class="inline">xiaomi/mimo-v2.6-flash</code> (<code class="inline">GPTDIFF_FILTER_MODEL</code>). The cache key hashes prompt version 3, the model, the output-token limit, the reasoning effort actually sent, the task, the file path, the mode (`full`, `truncated`, or `binary`), the preview note, and the body that was sent (`byteLength:utf8` for each field). Token estimates use `ceil(code points / 4)`. Python uses the same fields in snake_case (<code class="inline">skipped_reason</code>, <code class="inline">prompt_tokens</code>, <code class="inline">failed_open</code>, <code class="inline">max_bytes</code>, <code class="inline">max_tokens</code>, <code class="inline">on_oversize</code>, <code class="inline">on_binary</code>). Reported Flask recall 1.0 and 0.8× token figures are UNVERIFIED.</p>
+  <p class="lead" style="margin-top:1rem">Each decision is <code class="inline">{ path, decision, reason, raw, tokens, promptTokens, completionTokens, cached, skippedReason, error, failedOpen }</code>. <code class="inline">decision</code> is <code class="inline">yes</code> or <code class="inline">no</code>. A leading standalone yes or no is required; other wording fails open and is not cached. <code class="inline">skippedReason</code> is <code class="inline">binary</code>, <code class="inline">oversize</code>, <code class="inline">truncated</code>, <code class="inline">ignored</code>, or null. The default model is <code class="inline">xiaomi/mimo-v2.6-flash</code> (<code class="inline">PATCHLING_FILTER_MODEL</code>). The cache key hashes prompt version 3, the model, the output-token limit, the reasoning effort actually sent, the task, the file path, the mode (`full`, `truncated`, or `binary`), the preview note, and the body that was sent (`byteLength:utf8` for each field). Token estimates use `ceil(code points / 4)`. Python uses the same fields in snake_case (<code class="inline">skipped_reason</code>, <code class="inline">prompt_tokens</code>, <code class="inline">failed_open</code>, <code class="inline">max_bytes</code>, <code class="inline">max_tokens</code>, <code class="inline">on_oversize</code>, <code class="inline">on_binary</code>). Reported Flask recall 1.0 and 0.8× token figures are UNVERIFIED.</p>
 </section>
 
 <section id="why">
@@ -657,7 +657,7 @@ updated = smartapply(diff, files)</pre>
   <div class="whygrid">
     <div>
       <p><b>Why NanoGPT is the default:</b> it's the only setup that works everywhere patchling runs. One pay-per-use key covers 600+ models, and OAuth (PKCE) works from a static page — the token is issued to your visitor's browser, so you can ship an AI-edit feature with <b>no backend at all</b>. That's how this page and every demo run. (NanoGPT links here carry our referral code.)</p>
-      <p><b>Already have a provider?</b> <code class="inline">baseUrl</code> takes any OpenAI-compatible endpoint — OpenAI, OpenRouter, Groq, a vLLM box in your rack, Ollama on localhost. <code class="inline">api.anthropic.com</code> is spoken natively. In Node and Python, <code class="inline">GPTDIFF_LLM_API_KEY</code> and <code class="inline">GPTDIFF_LLM_BASE_URL</code> configure it without touching code.</p>
+      <p><b>Already have a provider?</b> <code class="inline">baseUrl</code> takes any OpenAI-compatible endpoint — OpenAI, OpenRouter, Groq, a vLLM box in your rack, Ollama on localhost. <code class="inline">api.anthropic.com</code> is spoken natively. In Node and Python, <code class="inline">PATCHLING_LLM_API_KEY</code> and <code class="inline">PATCHLING_LLM_BASE_URL</code> configure it without touching code.</p>
       <p><b>And the escape hatch is total.</b> Pass <code class="inline">callLlm</code> (and <code class="inline">callLlmForApply</code>) and patchling makes no network calls of its own — your gateway, your retries, your logging, your mocks in CI. The demo above runs on exactly this: its "model" is a canned reply.</p>
     </div>
     <div class="window">
@@ -1788,7 +1788,7 @@ for (const btn of document.querySelectorAll("[data-copy]")) {
   setMode("demo");
   try {
     // Finish an OAuth redirect if one is in flight (also sets the library's
-    // GPTDIFF_LLM_API_KEY override).
+    // PATCHLING_LLM_API_KEY override).
     const token = await completeSignIn();
     if (token) { setKey(token); $("realdetails").open = true; } // toggle handler flips to real mode
   } catch (e) {

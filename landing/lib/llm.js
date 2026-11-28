@@ -308,22 +308,22 @@ export async function callLlm({
 
 /**
  * Resolve the effective API key, preferring an explicit override then the
- * GPTDIFF_LLM_API_KEY environment variable.
+ * PATCHLING_LLM_API_KEY environment variable.
  * @param {string} [apiKey]
  * @returns {string | undefined}
  */
 export function resolveApiKey(apiKey) {
-  return apiKey || getEnv('GPTDIFF_LLM_API_KEY');
+  return apiKey || getEnv('PATCHLING_LLM_API_KEY');
 }
 
 /**
  * Resolve the effective base URL, preferring an explicit override then the
- * GPTDIFF_LLM_BASE_URL environment variable, then the NanoGPT default.
+ * PATCHLING_LLM_BASE_URL environment variable, then the NanoGPT default.
  * @param {string} [baseUrl]
  * @returns {string}
  */
 export function resolveBaseUrl(baseUrl) {
-  return baseUrl || getEnv('GPTDIFF_LLM_BASE_URL', DEFAULT_BASE_URL) || DEFAULT_BASE_URL;
+  return baseUrl || getEnv('PATCHLING_LLM_BASE_URL', DEFAULT_BASE_URL) || DEFAULT_BASE_URL;
 }
 
 export { domainForUrl };

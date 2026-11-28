@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased — env prefix rename
+
+- **Environment variables are now named `PATCHLING_` instead of `GPTDIFF_`**
+  (`PATCHLING_MODEL`, `PATCHLING_LLM_BASE_URL`, `PATCHLING_LLM_API_KEY`,
+  `PATCHLING_FILTER_MODEL`, `PATCHLING_SMARTAPPLY_MODEL`,
+  `PATCHLING_LIVE`, …), matching patchling-py. The `GPTDIFF_` spellings keep
+  working as legacy aliases: each is consulted when its `PATCHLING_` name is
+  unset, and `PATCHLING_` always wins when both are set.
+
 ## [0.3.2] — Unreleased
 
 Reject incomplete OpenAI-compatible completions and preserve concurrent disk-cache writes. This version prepares the fixes merged in #16 for a future npm release; it has not been published.
