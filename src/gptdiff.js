@@ -109,7 +109,7 @@ export function buildEnvironment(filesDict, opts) {
 }
 
 function resolveModel(model) {
-  return model || getEnv('GPTDIFF_MODEL', DEFAULT_MODEL) || DEFAULT_MODEL;
+  return model || getEnv('PATCHLING_MODEL', DEFAULT_MODEL) || DEFAULT_MODEL;
 }
 
 function usageFrom(response) {

@@ -2,11 +2,11 @@
  * Live integration tests against NanoGPT.
  *
  * These are SKIPPED unless both of these are set:
- *   GPTDIFF_LIVE=1
- *   GPTDIFF_LLM_API_KEY=<your NanoGPT key>   (e.g. sk-nano-... from OAuth sign-in)
+ *   PATCHLING_LIVE=1
+ *   PATCHLING_LLM_API_KEY=<your NanoGPT key>   (e.g. sk-nano-... from OAuth sign-in)
  *
- * Model defaults to deepseek/deepseek-v4.1-flash-1017 (override with GPTDIFF_MODEL).
- * Base URL defaults to https://nano-gpt.com/api/v1/ (override GPTDIFF_LLM_BASE_URL).
+ * Model defaults to deepseek/deepseek-v4.1-flash-1017 (override with PATCHLING_MODEL).
+ * Base URL defaults to https://nano-gpt.com/api/v1/ (override PATCHLING_LLM_BASE_URL).
  *
  * Run with:  npm run test:live
  */
@@ -15,12 +15,12 @@ import assert from 'node:assert/strict';
 import { generateDiff, smartapply, applyDiff, buildEnvironment } from '../src/index.js';
 import { DEFAULT_MODEL } from '../src/env.js';
 
-const LIVE = process.env.GPTDIFF_LIVE === '1' && !!process.env.GPTDIFF_LLM_API_KEY;
-const MODEL = process.env.GPTDIFF_MODEL || DEFAULT_MODEL;
+const LIVE = process.env.PATCHLING_LIVE === '1' && !!process.env.PATCHLING_LLM_API_KEY;
+const MODEL = process.env.PATCHLING_MODEL || DEFAULT_MODEL;
 
 test(
   'live: generateDiff produces an applicable diff for a one-line change',
-  { skip: LIVE ? false : 'set GPTDIFF_LIVE=1 and GPTDIFF_LLM_API_KEY to run' },
+  { skip: LIVE ? false : 'set PATCHLING_LIVE=1 and PATCHLING_LLM_API_KEY to run' },
   async () => {
     const files = { 'greet.py': 'def greet():\n    print("hello")\n' };
     const environment = buildEnvironment(files);
@@ -36,7 +36,7 @@ test(
 
 test(
   'live: smartapply applies an LLM-resolved diff',
-  { skip: LIVE ? false : 'set GPTDIFF_LIVE=1 and GPTDIFF_LLM_API_KEY to run' },
+  { skip: LIVE ? false : 'set PATCHLING_LIVE=1 and PATCHLING_LLM_API_KEY to run' },
   async () => {
     const files = { 'greet.py': 'def greet():\n    print("hello")\n' };
     const diff = `diff --git a/greet.py b/greet.py

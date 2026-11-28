@@ -72,7 +72,7 @@
     const authStatus = $('authStatus');
 
     function markSignedIn(source) {
-      const key = getEnv('GPTDIFF_LLM_API_KEY');
+      const key = getEnv('PATCHLING_LLM_API_KEY');
       authStatus.textContent = key ? `Signed in (${source}). Ready to call NanoGPT.` : 'Not signed in.';
     }
 
@@ -108,7 +108,7 @@
     $('useKeyBtn').onclick = () => {
       const key = $('apiKey').value.trim();
       if (!key) return;
-      setEnv('GPTDIFF_LLM_API_KEY', key);
+      setEnv('PATCHLING_LLM_API_KEY', key);
       markSignedIn('manual key');
     };
 

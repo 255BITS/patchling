@@ -83,7 +83,7 @@ export function isIgnoredPath(filePath: string, patterns?: string[]): boolean;
  * @param {Record<string, string | Uint8Array>} files
  * @param {string} task
  * @param {object} [opts]
- * @param {string} [opts.model] `GPTDIFF_FILTER_MODEL`, else {@link DEFAULT_FILTER_MODEL}
+ * @param {string} [opts.model] `PATCHLING_FILTER_MODEL`, else {@link DEFAULT_FILTER_MODEL}
  * @param {number} [opts.concurrency] max in-flight calls (default {@link DEFAULT_FILTER_CONCURRENCY})
  * @param {RelevanceCache | string | boolean | null | { get: Function, put?: Function, set?: Function }} [opts.cache]
  * @param {number | null} [opts.maxBytes] UTF-8 cap; `0` or `null` disables; default {@link DEFAULT_FILTER_MAX_BYTES}
@@ -98,8 +98,8 @@ export function isIgnoredPath(filePath: string, patterns?: string[]): boolean;
  *   `true` or omitted uses {@link DEFAULT_IGNORE_PATTERNS}. `false` or `null` classifies every path.
  *   An array replaces the default list.
  * @param {(decision: RelevanceDecision) => void} [opts.onDecision] called as each file finishes (completion order)
- * @param {string} [opts.apiKey] `GPTDIFF_LLM_API_KEY` when omitted
- * @param {string} [opts.baseUrl] `GPTDIFF_LLM_BASE_URL` when omitted
+ * @param {string} [opts.apiKey] `PATCHLING_LLM_API_KEY` when omitted
+ * @param {string} [opts.baseUrl] `PATCHLING_LLM_BASE_URL` when omitted
  * @param {Function} [opts.callLlm] injectable client (tests)
  * @returns {Promise<FilterRelevantResult>}
  * @throws {TypeError} when an option uses the Python snake_case name (`on_binary`, `max_bytes`, ...)
@@ -141,7 +141,7 @@ export function formatFilterSummary(result: FilterRelevantResult, verbose?: bool
  * @returns {Promise<void>}
  */
 export function dumpDecisions(result: FilterRelevantResult, path: string): Promise<void>;
-/** Cheap default for yes/no classification. Override with GPTDIFF_FILTER_MODEL. */
+/** Cheap default for yes/no classification. Override with PATCHLING_FILTER_MODEL. */
 export const DEFAULT_FILTER_MODEL: "xiaomi/mimo-v2.6-flash";
 /** In-flight classifications per call when `concurrency` is omitted. */
 export const DEFAULT_FILTER_CONCURRENCY: 8;
