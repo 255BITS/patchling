@@ -10,7 +10,6 @@ const { values, positionals } = parseArgs({
   options: {
     methods: { type: 'string', default: 'offline' }, out: { type: 'string' },
     'budget-usd': { type: 'string' }, 'max-tokens': { type: 'string', default: '2048' },
-    limit: { type: 'string' },
   }, allowPositionals: true,
 });
 if (positionals.length !== 1) throw new Error('Supply one corpus JSON file. See docs/fast-apply-comparison.md');
@@ -25,19 +24,10 @@ if (live && (!values.out || !Number.isFinite(budget) || budget <= 0 || !Number.i
   throw new Error('Live methods require --out NEW.jsonl, a positive --budget-usd and a positive --max-tokens');
 }
 const bytes = readFileSync(positionals[0]);
-let cases = readCases(JSON.parse(bytes));
-const population = cases.length;
-if (values.limit !== undefined) {
-  const limit = Number(values.limit);
-  if (!Number.isSafeInteger(limit) || limit <= 0) throw new Error('Expected a positive --limit');
-  // Fix the sample before measuring, independently of source length and correctness.
-  const rank = (id) => createHash('sha256').update(id).digest('hex');
-  cases = cases.map((item) => ({ item, rank: rank(item.id) }))
-    .sort((a, b) => a.rank.localeCompare(b.rank)).slice(0, limit).map(({ item }) => item);
-}
+const cases = readCases(JSON.parse(bytes));
 const manifest = {
   event: 'start', mode: live ? 'live' : 'offline', started: new Date().toISOString(),
-  corpusSha256: createHash('sha256').update(bytes).digest('hex'), population, cases: cases.length, methods,
+  corpusSha256: createHash('sha256').update(bytes).digest('hex'), cases: cases.length, methods,
   git: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: new URL('.', import.meta.url), encoding: 'utf8' }).trim(),
   node: process.version, platform: platform(), arch: arch(), cpu: cpus()[0]?.model,
 };
