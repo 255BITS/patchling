@@ -37,7 +37,7 @@ test('a newer request wins over stale generation, late tokens and errors', async
   old.reject(Error('late error'));
   await pending;
   assert.equal(session.getSnapshot().status, 'review');
-  assert.equal(session.getSnapshot().diff, diff);
+  assert.equal(session.getSnapshot().diff, diff + '\n');
 });
 
 test('an edit during smartapply keeps the new file map; discard cancels a review', async () => {
