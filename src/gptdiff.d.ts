@@ -168,15 +168,9 @@ export function callLlmForApplyWithThink(filePath: string, originalContent: stri
  * resolution. Set `opts.forceLlm` to skip the deterministic fast path and send
  * every file to the LLM.
  *
- * When the diff's context lines are not in the file, the model result is
- * checked against the diff's `+`/`-` lines. An indentation shift, or a hunk
- * that matches somewhere other than its `@@` line, still counts as context.
- * A diff name that pairs with a different name already in the file
- * (`user_id` beside `uid`) is rewritten onto the file's name before any
- * model call. A result that copies stale context, deletes any other line,
- * or is empty is discarded. The same edit is then replayed from the `+`/`-`
- * lines (at the file's indent, with those names); if that cannot be done
- * without guessing, this throws instead of writing the file.
+ * As in Python, a model rewrite that changes lines outside the diff or
+ * collapses a nonblank file causes an immediate SmartApplyError. This
+ * also applies with forceLlm. The caller's file map is preserved.
  *
  * @param {string} diffText
  * @param {Record<string, string>} files
@@ -225,11 +219,9 @@ export function smartapply(diffText: string, files: Record<string, string>, opts
  */
 export function smartapplyDetailed(diffText: string, files: Record<string, string>, opts?: Parameters<typeof smartapply>[2]): Promise<SmartApplyDetailedResult>;
 /**
- * Thrown by {@link smartapply} when it refuses to write a file: the model's
- * rewrite changed lines the diff did not add or remove, and the edit could
- * not be replayed from the diff's `+`/`-` lines without guessing. Mirrors
- * `SmartApplyError` in the Python package. Provider and network failures are
- * not wrapped; they propagate as the original error.
+ * Thrown by {@link smartapply} when the model rewrite fails validation.
+ * The Python package raises the same error. Provider and network errors
+ * propagate unchanged.
  */
 export class SmartApplyError extends Error {
     /** @param {string} message */

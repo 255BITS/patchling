@@ -40,7 +40,7 @@ test('stripThinkTags removes an unterminated <think> tag', () => {
 });
 
 test('smartapply does not leak an unclosed think block into a file', async () => {
-  const diff = 'diff --git a/x.py b/x.py\n--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-old\n+new\n';
+  const diff = 'diff --git a/x.py b/x.py\n--- a/x.py\n+++ b/x.py\n@@ -1 +1,2 @@\n-old\n+def x():\n+    pass\n';
   const mock = async () => 'def x():\n    pass\n<think>leaking reasoning with no close';
   // forceLlm: this exercises the LLM think-stripping path, not the fast path.
   const updated = await smartapply(diff, { 'x.py': 'old\n' }, { callLlmForApply: mock, forceLlm: true });

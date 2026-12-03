@@ -511,7 +511,7 @@ function isPlusMinusEdit(originalLines, updatedLines, delCounts, addCounts) {
       j += 1;
       continue;
     }
-    if (takeOne(addLeft, updatedLines[j])) {
+    if (takeOne(addLeft, changeKey(updatedLines[j]))) {
       j += 1;
       continue;
     }
@@ -526,7 +526,7 @@ function isPlusMinusEdit(originalLines, updatedLines, delCounts, addCounts) {
     i += 1;
   }
   while (j < updatedLines.length) {
-    if (!takeOne(addLeft, updatedLines[j])) return false;
+    if (!takeOne(addLeft, changeKey(updatedLines[j]))) return false;
     j += 1;
   }
   return true;
@@ -588,14 +588,6 @@ function candidateDeltas(ops, fileLines) {
     }
   }
   return [...deltas];
-}
-
-/**
- * @param {string} content
- * @returns {boolean}
- */
-function isBlank(content) {
-  return !/\S/.test(content || '');
 }
 
 const IDENT_PAIR_MIN = 0.55;
@@ -761,36 +753,6 @@ function identMapForLines(lines, contexts, start = 0, end = lines.length) {
 function applyIdentMap(text, mapping) {
   if (!mapping || mapping.size === 0) return text;
   return text.replace(/[A-Za-z_][A-Za-z0-9_]*/g, (id) => mapping.get(id) || id);
-}
-
-/**
- * True when `updatedLines` is not `originalLines` with only the budgeted
- * deletions removed and the budgeted additions inserted.
- *
- * @param {string[]} originalLines
- * @param {string[]} updatedLines
- * @param {Map<string, number>} delCounts
- * @param {Map<string, number>} addCounts
- * @returns {boolean}
- */
-function editViolates(originalLines, updatedLines, delCounts, addCounts) {
-  if (!isPlusMinusEdit(originalLines, updatedLines, delCounts, addCounts)) return true;
-  const origCounts = lineCounts(originalLines);
-  const updCounts = lineCounts(updatedLines);
-  for (const [text, n] of delCounts) {
-    if (addCounts.has(text)) continue;
-    const have = origCounts.get(text) || 0;
-    if (have === 0) continue;
-    const left = updCounts.get(text) || 0;
-    if (left > have - Math.min(have, n)) return true;
-  }
-  for (const [text, n] of addCounts) {
-    if (delCounts.has(text)) continue;
-    const have = origCounts.get(text) || 0;
-    const got = updCounts.get(text) || 0;
-    if (got < have + n) return true;
-  }
-  return false;
 }
 
 /**
@@ -1046,7 +1008,7 @@ function adaptHunkAdditions(best, ops, fileLines) {
  * @param {string} originalContent
  * @param {string[]} originalLines
  * @param {Array<{ hint: number, ops: Array<{ kind: string, text: string }> }>} hunks
- * @returns {{ content: string, delCounts: Map<string, number>, addCounts: Map<string, number>, shifted: boolean, relocated: boolean, adapted: boolean } | null}
+ * @returns {{ content: string, shifted: boolean, relocated: boolean, adapted: boolean } | null}
  */
 function walkIntent(originalContent, originalLines, hunks) {
   const originalNoTrailingNewline =
@@ -1055,10 +1017,6 @@ function walkIntent(originalContent, originalLines, hunks) {
   /** @type {string[]} */
   const newLines = [];
   let cursor = 0;
-  /** @type {Map<string, number>} */
-  const delCounts = new Map();
-  /** @type {Map<string, number>} */
-  const addCounts = new Map();
   let shifted = false;
   let relocated = false;
   let adapted = false;
@@ -1067,7 +1025,6 @@ function walkIntent(originalContent, originalLines, hunks) {
     newLines.push(originalLines[k]);
     endsWithoutNewline = k === originalLines.length - 1 && originalNoTrailingNewline;
   };
-  const bump = (map, text) => map.set(text, (map.get(text) || 0) + 1);
 
   for (const hunk of hunks) {
     const located = locateHunk(hunk.ops, originalLines, cursor, hunk.hint);
@@ -1077,8 +1034,6 @@ function walkIntent(originalContent, originalLines, hunks) {
     if (located.relocated) relocated = true;
     if (located.adapted) adapted = true;
     for (let k = cursor; k < located.start; k++) pushOriginal(k);
-    for (const line of located.removed) bump(delCounts, line);
-    for (const line of located.added) bump(addCounts, line);
     for (const line of located.replacement) {
       newLines.push(line);
       endsWithoutNewline = false;
@@ -1090,24 +1045,61 @@ function walkIntent(originalContent, originalLines, hunks) {
 
   let content = newLines.join('\n');
   if (content && !endsWithoutNewline) content += '\n';
-  return { content, delCounts, addCounts, shifted, relocated, adapted };
+  return { content, shifted, relocated, adapted };
+}
+
+// Translate a diff's named changes to comparable keys. Kept lines still
+// compare verbatim. Quotes, whitespace and trailing semicolons may drift on
+// a changed line. A missing '-' may also sit beside unique hunk context.
+function changeKey(line) {
+  return trivialKey(line).replace(/"/g, "'");
+}
+
+function modelDeletions(hunks, originalLines) {
+  const present = new Set(originalLines);
+  const positions = new Map();
+  originalLines.forEach((line, i) => {
+    const key = changeKey(line);
+    positions.set(key, positions.has(key) ? -1 : i);
+  });
+  const deletions = [];
+  for (const { ops } of hunks) {
+    const oldSide = ops.filter((op) => op.kind !== 'add');
+    oldSide.forEach(({ kind, text }, i) => {
+      if (kind !== 'del') return;
+      let deletion = text;
+      const key = changeKey(text);
+      if (!present.has(text) && positions.get(key) >= 0) {
+        deletion = originalLines[positions.get(key)];
+      } else if (!positions.has(key)) {
+        const candidates = new Set();
+        for (const offset of [-1, 1]) {
+          const neighbor = oldSide[i + offset];
+          if (neighbor?.kind !== 'context' || !neighbor.text.trim()) continue;
+          const anchor = positions.get(changeKey(neighbor.text));
+          if (anchor >= 0) candidates.add(anchor - offset);
+        }
+        if (candidates.size === 1) {
+          const [index] = candidates;
+          const candidate = originalLines[index];
+          if (candidate !== undefined && contextAnchorScore(text, candidate) >= 0.8) {
+            deletion = candidate;
+          }
+        }
+      }
+      deletions.push(deletion);
+    });
+  }
+  return deletions;
 }
 
 /**
  * Whether `updatedContent` does something other than apply this diff's
  * `+`/`-` lines to `originalContent`.
  *
- * Armed when a context line does not occur anywhere in the original file —
- * the case where a model copies the diff's stale context in, or drops lines
- * the hunk never removed. A context line that differs only by a uniform
- * indentation shift, or a hunk that matches somewhere other than its `@@`
- * line, still counts as context: the edit is accepted at the file's indent.
- * A result that deletes any other line, or an empty rewrite of a non-empty
- * file, is still a violation.
- *
- * A `-` line that merely fails to match (quotes, whitespace) does not by
- * itself arm the check when every context line is present as written, so a
- * fuzzy model rewrite of that line can still stand.
+ * Aligned hunks use file-side additions and deletions, including indentation
+ * shifts and identifier translations. For unaligned hunks, fuzzy matching
+ * is limited to the named edits. Every surviving line stays in order.
  *
  * @param {string} originalContent
  * @param {string} updatedContent
@@ -1116,44 +1108,36 @@ function walkIntent(originalContent, originalLines, hunks) {
  */
 export function diffOutputViolatesIntent(originalContent, updatedContent, patch) {
   const hunks = parsePatchHunks(patch);
-  if (!hunks || hunks.length === 0) return false;
-
-  const originalLines = splitLines(originalContent || '');
-  const updatedLines = splitLines(updatedContent || '');
-  const present = new Set(originalLines);
-  /** @type {Map<string, number>} */
-  const delCounts = new Map();
-  /** @type {Map<string, number>} */
-  const addCounts = new Map();
-  let badContext = false;
-  for (const hunk of hunks) {
-    for (const op of hunk.ops) {
-      if (op.kind === 'context') {
-        if (!present.has(op.text)) badContext = true;
-      } else if (op.kind === 'del') {
-        delCounts.set(op.text, (delCounts.get(op.text) || 0) + 1);
-      } else if (op.kind === 'add') {
-        addCounts.set(op.text, (addCounts.get(op.text) || 0) + 1);
+  const additions = [];
+  const bodySize = (text) => [...text.replace(/\s/g, '')].length;
+  const oldSize = bodySize(originalContent || '');
+  let expectedSize = oldSize;
+  for (const hunk of hunks || []) {
+    for (const { kind, text } of hunk.ops) {
+      if (kind === 'del') {
+        expectedSize -= bodySize(text);
+      } else if (kind === 'add') {
+        additions.push(text);
+        expectedSize += bodySize(text);
       }
     }
   }
 
+  // Match Python's output_collapsed, including on unparseable hunks.
+  const newSize = bodySize(updatedContent || '');
+  if (oldSize && (!newSize || newSize * 2 < expectedSize)) return true;
+  if (!hunks || !hunks.length) return false;
+
+  const originalLines = splitLines(originalContent || '');
+  const updatedLines = splitLines(updatedContent || '');
   const walked = walkIntent(originalContent, originalLines, hunks);
-
-  // Empty output is not a successful apply unless the anchored edit itself
-  // deletes every remaining line and adds nothing.
-  if (isBlank(updatedContent) && !isBlank(originalContent)) {
-    if (walked && !editViolates(originalLines, updatedLines, walked.delCounts, walked.addCounts)) {
-      return false;
-    }
-    return true;
+  if (walked) {
+    const expected = splitLines(walked.content);
+    return expected.length !== updatedLines.length || expected.some((line, i) => line !== updatedLines[i]);
   }
-
-  if (!badContext) return false;
-
-  // Indent-shifted or relocated hunk: only the file-side +/- edit is in bounds.
-  if (walked) return editViolates(originalLines, updatedLines, walked.delCounts, walked.addCounts);
-  return editViolates(originalLines, updatedLines, delCounts, addCounts);
+  const deletions = modelDeletions(hunks, originalLines);
+  return !isPlusMinusEdit(originalLines, updatedLines,
+    lineCounts(deletions), lineCounts(additions.map(changeKey)));
 }
 
 /**
