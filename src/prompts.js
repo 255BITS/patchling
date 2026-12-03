@@ -1,6 +1,6 @@
 import contract from './parity/prompts.json' with { type: 'json' };
 
-export const { diffToolPrompt, applySystemPrompt, applyReminder } = contract;
+export const { diffToolPrompt, applySystemPrompt, applyRegionPrompt, applyReminder } = contract;
 
 /**
  * Repeat the system instructions for the listed model families and their variants.
