@@ -37,7 +37,7 @@ test('paired offline replays catch byte differences and account for truncation',
 
 test('production smartapply fallback runs its own prompt and intent checks', async () => {
   const stale = { ...edit, original: { 'a.txt': 'keep\none\n' },
-    expected: { 'a.txt': 'keep\ntwo' }, patch: edit.patch.replace('-one', ' stale\n-one') };
+    expected: { 'a.txt': 'keep\ntwo' }, patch: edit.patch.replace('-one', ' keep\n-ONE') };
   const offline = await measure('offline', stale);
   assert.equal(offline.outcome, 'deferred');
   assert.equal(offline.fallbackFiles, 1);

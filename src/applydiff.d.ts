@@ -111,3 +111,12 @@ export function applyIntentIgnoringBadContext(originalContent: string, patch: st
  * @returns {string | null}
  */
 export function applyAdaptedIdentifiers(originalContent: string, patch: string): string | null;
+/**
+ * Last deterministic smartapply step, shared with Python's apply_changes_only.
+ * Each hunk must have a unique best deletion site or sufficiently matching
+ * insertion context. An unanchored hunk sends the whole file to the model.
+ * @param {string} original
+ * @param {string} patch
+ * @returns {string | null}
+ */
+export function applyChangesOnly(original: string, patch: string): string | null;

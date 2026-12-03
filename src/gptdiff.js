@@ -12,6 +12,7 @@ import {
   applyPatchToFile,
   isDeletionPatch,
   applyAdaptedIdentifiers,
+  applyChangesOnly,
   applyIntentIgnoringBadContext,
   diffOutputViolatesIntent,
 } from './applydiff.js';
@@ -429,10 +430,7 @@ async function runSmartapply(diffText, files, opts, detailed) {
       result.delete(path);
       return 'deleted';
     }
-    // Fast path: try to apply the patch deterministically, no LLM call.
-    // A clean hunk wins first. A rename that the diff's context already
-    // reveals (`user_id` in the hunk, `uid` in the file) is applied from
-    // the +/- lines alone, so the model cannot leave the diff's name behind.
+    // Both runtimes try strict context, then renames, then anchored +/- edits.
     const block = isParsedEditBlock(patch);
     const clean = (!opts.forceLlm || block) ? applyPatchToFile(original, patch) : null;
     if (block && clean === null) {
@@ -443,7 +441,7 @@ async function runSmartapply(diffText, files, opts, detailed) {
         result.set(path, clean);
         return 'clean';
       }
-      const adapted = applyAdaptedIdentifiers(original, patch);
+      const adapted = applyAdaptedIdentifiers(original, patch) ?? applyChangesOnly(original, patch);
       if (adapted !== null) {
         result.set(path, adapted);
         return 'adapted';
