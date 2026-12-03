@@ -78,3 +78,6 @@ The 5 former "clean-wrong" rows were resolved as follows:
 The corpus is LLM-generated, so a few examples have inconsistent `expected`
 fields (see above). The numbers are a guide, not ground truth. Regenerate or
 hand-audit before treating any single percentage as exact.
+
+For byte-exact whole-project scoring, model latency and billed USD per 1,000
+applies, see the [fast-apply comparison](../docs/fast-apply-comparison.md).
