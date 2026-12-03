@@ -15,7 +15,7 @@ See it in action: **[patchling.app](https://patchling.app)** (live demo on the h
 > **The family** —
 > [**patchling.app**](https://patchling.app) (project home + live demo) ·
 > **patchling** (this package — the browser/Node runtime, [npm](https://www.npmjs.com/package/patchling)) ·
-> [**patchling for Python**](https://github.com/255BITS/patchling-py) (library + CLI, [PyPI](https://pypi.org/project/patchling/)) ·
+> [**patchling for Python**](https://github.com/255BITS/patchling-py) (library + CLI, [docs](https://gptdiff.255labs.xyz/), [PyPI](https://pypi.org/project/patchling/)) ·
 > [**nanoodle.com**](https://nanoodle.com) (visual AI workflow editor built on it)
 
 ```js
