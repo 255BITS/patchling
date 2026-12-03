@@ -35,8 +35,8 @@ the model. A local stub stops each model call so mixed multi-file patches
 still expose the successful files.
 
 The inputs are this benchmark and every JSON file in `test/fixtures/parity/`.
-The four relevance contracts also serve as UTF-8 file creation cases and run
-in both native relevance suites. Additional apply fixtures contain
+The prompt and relevance contracts also serve as UTF-8 file creation cases
+and run in both native contract suites. Additional apply fixtures contain
 `{"cases": [{"id": "...", "original": {"path": "text"}, "diff": "..."}]}`.
 The JS checkout supplies the shared inputs in either direction, so a companion
 Python implementation can land before the JS fixture that exercises it.

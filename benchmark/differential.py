@@ -12,7 +12,6 @@ from patchling import SmartApplyError, smartapply_detailed
 
 BENCHMARK = Path(__file__).resolve().parent
 FIXTURES = BENCHMARK.parent / "test" / "fixtures" / "parity"
-RELEVANCE_FIXTURES = {"binary.json", "parser.json", "relevance.json", "truncation.json"}
 
 
 def cases():
@@ -25,10 +24,13 @@ def cases():
     for fixture in sorted(FIXTURES.glob("*.json")):
         data = fixture.read_bytes()
         payload = json.loads(data)
-        if fixture.name in RELEVANCE_FIXTURES:
-            # These are relevance vectors, not patch records. Exercise each
-            # real document as a UTF-8 file creation; CI also runs its native
-            # filter assertions in both languages.
+        rows = payload.get("cases")
+        if rows == []:
+            raise ValueError(f"No cases in {fixture.name}")
+        if rows is None or not any("original" in row or "diff" in row for row in rows):
+            # Prompt and relevance contracts are input documents. Exercise
+            # their actual UTF-8 contents as patches as well as running their
+            # native contract tests in both languages.
             lines = data.decode("utf-8").splitlines(keepends=True)
             diff = "".join(difflib.unified_diff([], lines, "/dev/null", "b/" + fixture.name))
             if lines and not lines[-1].endswith("\n"):
@@ -38,9 +40,6 @@ def cases():
 
         # Apply fixtures use the benchmark's file map or the single f.txt
         # shorthand used by smartapply-fast-paths.json.
-        rows = payload["cases"]
-        if not rows:
-            raise ValueError(f"No patch cases in {fixture.name}")
         for row in rows:
             original = row["original"]
             if isinstance(original, str):

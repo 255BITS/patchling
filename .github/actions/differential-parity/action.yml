@@ -14,8 +14,8 @@ runs:
     - name: Compare deterministic apply and smartapply fallback
       run: python js/benchmark/differential.py
       shell: bash
-    - name: Run the shared relevance contracts in JS and Python
+    - name: Run the prompt and relevance contracts in JS and Python
       shell: bash
       run: |
-        node --test js/test/parity_fixtures.test.js js/test/relevance_parity.test.js
-        python -m pytest -q python/tests/test_relevance.py -k 'parity or vendored_relevance_fixture'
+        node --test js/test/parity_fixtures.test.js js/test/relevance_parity.test.js js/test/prompt_contract.test.js
+        python -m pytest -q python/tests/test_relevance.py python/tests/test_prompt_contract.py -k 'parity or vendored_relevance_fixture or prompt_contract'
