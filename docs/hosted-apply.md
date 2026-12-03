@@ -24,14 +24,14 @@ Try deterministic apply per file. With the default `allow_llm: false`, return `4
 
 ## Billing and retries
 
-Deterministic applies and failed requests are free. A successful request that used a model consumes one billable apply across all its files. Bound request bytes, file count and provider input/output tokens. Reserve tenant quota before a model call.
+Deterministic applies and failed requests are free. A request that returns an updated map after using a model consumes one billable apply across all its files. Bound request bytes, file count and provider input/output tokens. Reserve tenant quota before a model call.
 
 Reserve each idempotency key per tenant and bind it to the request body. Concurrent retries share one result and charge. Reusing a key with a different body returns `409`. Keep the result encrypted for the disclosed retry window, then expire it. Omit files and diffs from logs.
 
 ## Cost per apply
 
-For **N** distinct requests, **B** successful requests that used a model and **S** total provider spend in USD (including failures and retries), provider cost per incoming apply is **S/N**. Break-even price per billable apply is **(S + hosting cost for all N requests) / B**, when B is positive.
+G05 ran the integrated engine on 200 selected patches. It returned 159 byte-exact projects, 12 wrong results and 29 refusals. All 159 exact results came from local application. DeepSeek V4.1 Flash handled 36 fallbacks and returned eight wrong results and 28 refusals. Total provider spend was **$0.0035554596**, or **$0.000017777298 per incoming apply** ($0.017777298 per 1,000). [G05 report and case records](https://github.com/255BITS/patchling/blob/e5093ebe49be9867621ab87c7edf25702ec79a56/docs/fast-apply-comparison.md)
 
-G05’s generated corpus deferred 23 of 128 diffs with fallback disabled (98 exact file maps). On two hand-checked C edits, smartapply returned one incorrect deterministic edit at zero provider cost and one exact model repair. With DeepSeek V4.1 Flash pinned to DeepInfra, **N = 2, B = 1 and S = $0.000539931**. That is **$0.0002699655 per incoming apply** and **$0.000539931 per billable apply** before hosting. GPT-6.2 Astra’s whole-file rewrite also matched one of two and averaged $0.04476305 per apply.
+With **N** incoming requests, **S** total provider spend including failures and retries, and **B** returned maps that used a model, average provider cost is **S/N**. If B is positive, the direct-cost break-even price per billable apply is **(S + hosting cost for all N requests) / B**. Here B was eight under the proposed billing rule. Each billable return would have to cover $0.00044443245 before hosting, and every one was incorrect. This workload provides no demonstrated accuracy benefit to justify charging for fallback.
 
-Two earlier auto-routed fallback attempts returned HTTP 500 with unknown charges. The pinned-route result excludes those attempts. Production fallback frequency, failure costs and hosting cost remain open. [G05 measurements and per-case results](https://github.com/255BITS/patchling/blob/f17b8fceb23902562df35f7fd7a3423a861c3507/docs/fast-apply-comparison.md#pilot-on-verified-rescued-patches)
+The earlier two-edit pilot paid $0.000539931 for one model repair. The integrated engine applied both edits locally for $0 in provider fees, with one exact result and one wrong result. Production traffic mix, accuracy and hosting cost remain unknown. [Historical pilot and integrated replay](https://github.com/255BITS/patchling/blob/e5093ebe49be9867621ab87c7edf25702ec79a56/docs/fast-apply-comparison.md#pilot-on-verified-rescued-patches)
