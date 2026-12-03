@@ -123,6 +123,8 @@ Low-level helpers are also exported: `generatePkce`, `buildAuthorizeUrl`, `excha
 
 ## API
 
+Pass an `AbortSignal` as `opts.signal` to `generateDiff`, `smartapply`, or `filterRelevant`. Aborting rejects the operation with `AbortError`, closes active streams, and stops queued requests and retries. Injected model clients receive the same signal so they can cancel their own work.
+
 ### `generateDiff(environment, goal, opts?) → Promise<string>`
 Builds the prompt, calls the LLM, and returns the unified diff extracted from the ` ```diff ` block(s) of the response.
 
@@ -179,6 +181,7 @@ A pallets/flask labeling pass has been described as recall 1.0 for `xiaomi/mimo-
 Applies a diff to an in-memory file map with per-file, LLM-assisted conflict resolution (runs files concurrently). Handles creation, modification, and deletion; `<think>…</think>` and reasoning preambles are stripped automatically. Returns a **new** map; deleted files are omitted.
 
 - `opts.model`, `opts.apiKey`, `opts.baseUrl`, `opts.maxTokens`
+- `opts.concurrency` — maximum files processed at once. Pass a positive integer. The default is 8.
 - `opts.onToken` — `(text, path) => void` streaming callback for LLM-resolved files. Files stream concurrently, so calls for different files interleave; use the `path` argument to demultiplex. Files applied by the deterministic fast path emit no tokens.
 - `opts.callLlmForApply` — inject a custom/mock single-file applier.
 
