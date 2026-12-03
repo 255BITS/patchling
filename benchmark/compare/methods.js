@@ -1,0 +1,136 @@
+import { isDeepStrictEqual } from 'node:util';
+import { parseDiffPerFile } from '../../src/applydiff.js';
+import { callLlmForApply, smartapply, SmartApplyError } from '../../src/gptdiff.js';
+
+export const models = {
+  smartapply: 'deepseek/deepseek-v4.1-flash-1017',
+  morph: 'morph/morph-v3-fast',
+  frontier: 'openai/gpt-6.2-astra',
+};
+
+class NeedsFallback extends Error {}
+export class Refusal extends Error {}
+
+export function readCases(document) {
+  const cases = Array.isArray(document) ? document : document.examples;
+  if (!Array.isArray(cases) || !cases.length) throw new Error('Expected a nonempty array of cases');
+  const ids = new Set();
+  const fileMap = (value) => value && typeof value === 'object' && !Array.isArray(value)
+    && Object.values(value).every((content) => typeof content === 'string');
+  return cases.map((item) => {
+    const id = item.id ?? item.name;
+    const patch = item.patch ?? item.diff;
+    if (typeof id !== 'string' || !id || ids.has(id) || typeof patch !== 'string' ||
+        !fileMap(item.original) || !fileMap(item.expected)) {
+      throw new Error(`Invalid or duplicate case: ${id}`);
+    }
+    ids.add(id);
+    return { id, original: item.original, patch, expected: item.expected };
+  });
+}
+
+async function rewriteFiles(method, original, patch, complete) {
+  const parsed = parseDiffPerFile(patch);
+  // A file-level rewrite can still try an edit in a format the diff parser missed.
+  // Only original paths and edit text are available to the model.
+  const targets = parsed.length ? parsed : Object.keys(original).map((path) => [path, patch]);
+  if (!targets.length) throw new Refusal('No target file');
+  const files = { ...original };
+  await Promise.all(targets.map(async ([path, filePatch]) => {
+    if (parsed.length && filePatch.split('\n').includes('+++ /dev/null')) {
+      delete files[path];
+      return;
+    }
+    const instruction = `Apply the supplied edit to ${path}. Preserve all unrelated content and whitespace. Return the entire updated file with no commentary or code fence.`;
+    const source = Object.hasOwn(original, path) ? original[path] : '';
+    const update = targets.length === 1 ? patch : filePatch;
+    const messages = method === 'morph'
+      ? [{ role: 'user', content: `<instruction>${instruction}</instruction>\n<code>${source}</code>\n<update>${update}</update>` }]
+      : [{ role: 'system', content: instruction }, { role: 'user', content: JSON.stringify({ source, edit: update }) }];
+    const response = await complete({ model: models[method], messages });
+    Object.defineProperty(files, path, {
+      value: response.choices[0].message.content, enumerable: true, configurable: true, writable: true,
+    });
+  }));
+  return files;
+}
+
+// Each row is one whole corpus case, including every file in a multi-file edit.
+export async function measure(method, item, request) {
+  const calls = [];
+  const inFlight = [];
+  let fallbackFiles = 0;
+  function complete(input) {
+    const call = { model: input.model, usd: null };
+    calls.push(call);
+    const work = (async () => {
+      const response = await request(input);
+      const usage = response.usage;
+      if (!Number.isFinite(usage?.cost) || usage.cost < 0) throw new Error('Missing usage.cost');
+      Object.assign(call, { usd: usage.cost, inputTokens: usage.prompt_tokens,
+        outputTokens: usage.completion_tokens, servedModel: response.model, provider: response.provider });
+      const choice = response.choices?.[0];
+      if (['content_filter', 'length'].includes(choice?.finish_reason) || choice?.message?.refusal) {
+        throw new Refusal('Refused or incomplete rewrite');
+      }
+      if (choice?.finish_reason !== 'stop' || typeof choice.message?.content !== 'string') {
+        throw new Error('Invalid completion');
+      }
+      return response;
+    })();
+    inFlight.push(work);
+    return work;
+  }
+
+  const start = performance.now();
+  let output;
+  let failure;
+  try {
+    if (method === 'smartapply' || method === 'offline') {
+      output = await smartapply(item.patch, item.original, {
+        model: models.smartapply,
+        callLlmForApply: (path, content, diff, model) => {
+          fallbackFiles++;
+          if (method === 'offline') throw new NeedsFallback();
+          return callLlmForApply(path, content, diff, model, { callLlm: complete });
+        },
+      });
+    } else {
+      output = await rewriteFiles(method, item.original, item.patch, complete);
+    }
+  } catch (error) {
+    failure = error;
+  }
+  // smartapply can reject while sibling file requests are still being billed.
+  const settled = await Promise.allSettled(inFlight);
+  const ms = performance.now() - start;
+  for (const result of settled) {
+    if (result.status === 'rejected' && !(result.reason instanceof Refusal)) failure = result.reason;
+  }
+  let outcome;
+  if (failure instanceof NeedsFallback) outcome = 'deferred';
+  else if (failure instanceof SmartApplyError || failure instanceof Refusal) outcome = 'refused';
+  else if (failure) outcome = 'error';
+  else if (isDeepStrictEqual(output, item.expected)) outcome = 'correct';
+  else outcome = 'wrong';
+  return { id: item.id, method, outcome, fallbackFiles, ms, calls,
+    ...(outcome === 'error' && { error: failure.message }) };
+}
+
+export function table(rows) {
+  const lines = [
+    '| Method | Exact / applies | Accuracy | Wrong | Refused | Deferred | API calls | p50 ms | p95 ms | USD / 1k applies |',
+    '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+  ];
+  for (const method of new Set(rows.map((row) => row.method))) {
+    const group = rows.filter((row) => row.method === method);
+    if (group.some((row) => row.outcome === 'error')) throw new Error('Incomplete run');
+    const count = (outcome) => group.filter((row) => row.outcome === outcome).length;
+    const times = group.map((row) => row.ms).sort((a, b) => a - b);
+    const percentile = (p) => times[Math.ceil(p * times.length) - 1].toFixed(3);
+    const calls = group.flatMap((row) => row.calls);
+    const usd = calls.reduce((sum, call) => sum + call.usd, 0);
+    lines.push(`| ${method} | ${count('correct')} / ${group.length} | ${(100 * count('correct') / group.length).toFixed(1)}% | ${count('wrong')} | ${count('refused')} | ${count('deferred')} | ${calls.length} | ${percentile(0.5)} | ${percentile(0.95)} | ${(1000 * usd / group.length).toFixed(4)} |`);
+  }
+  return lines.join('\n');
+}
