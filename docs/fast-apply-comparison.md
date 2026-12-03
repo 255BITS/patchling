@@ -4,9 +4,9 @@ The comparison measures the same edit three ways. Patchling tries deterministic 
 
 ## Generated-corpus baseline
 
-| Method | Exact / applies | Wrong | Refused or unchanged | Needs model | p50 ms | p95 ms | API USD / 1k applies |
+| Method | Exact / applies | Wrong | Refused | Needs model | p50 ms | p95 ms | API USD / 1k applies |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| smartapply, stopping at the first model step | 98 / 128 (76.6%) | 3 | 4 | 23 | 0.056 | 1.388 | 0.0000 |
+| smartapply, stopping at the first model step | 98 / 128 (76.6%) | 7 | 0 | 23 | 0.056 | 1.388 | 0.0000 |
 
 **Verdict.** On the 128 generated fixtures, smartapply produced the byte-exact expected project on 98 cases without a model call. Twenty-three cases reached the fallback, and seven returned a different project or left the input unchanged. The generated labels have known limitations. Choosing between the three methods requires live measurements on the independently verified G04 rescued patches. [Generated corpus and label caveats](../benchmark/README.md)
 
@@ -31,7 +31,7 @@ node benchmark/compare/run.js "$CORPUS" \
 
 Use `--limit N` for a paired sample selected by sorting SHA-256 hashes of case IDs. Omit it for the complete corpus. Methods rotate their start order across cases. Use `--methods smartapply,frontier` to measure the NanoGPT arms on their own. Each invocation has its own spend ceiling. When continuing after an interruption, deduct settled charges and outstanding reservations before setting the next ceiling.
 
-- **Accuracy** counts cases where every filename and every character match, including the final newline. A differing write is wrong. A refusal, truncated completion or unchanged incorrect project counts against accuracy. Ground truth is used only for grading. Each baseline handles explicit deletions locally. For multi-file rewrites, the runner splits parseable file patches and preserves other files. When splitting fails it offers the original edit to each existing file. Source, edit and response stay in memory.
+- **Accuracy** counts cases where every filename and every character match, including the final newline. Any returned project that differs from the expected map is wrong, including a silent no-op. An explicit refusal or truncated completion also counts against accuracy. Ground truth is used only for grading. Each baseline handles explicit deletions locally. For multi-file rewrites, the runner splits parseable file patches and preserves other files. When splitting fails it offers the original edit to each existing file. Source, edit and response stay in memory.
 - **Latency** measures elapsed time from the apply call through completion of its last file request. Percentiles use nearest rank across all attempts. Model discovery, corpus I/O and grading are outside the timer. Times include the chosen gateway and provider. A single run per case gives a workload distribution.
 - **Cost** sums provider-reported USD charges, including billable incomplete outputs, and divides by the number of attempted cases, scaled to 1,000. Local compute is excluded. The runner checks model availability and token rates, reserves a conservative input and capped-output allowance before each call, and uses zero client retries. A provider error or missing charge stops the run. The JSONL file records the corpus hash, revision, model rates, reservations, settlements and case-level measurements. A complete run ends with an explicit completion record.
 

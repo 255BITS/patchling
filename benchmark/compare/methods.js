@@ -112,7 +112,6 @@ export async function measure(method, item, request) {
   else if (failure instanceof SmartApplyError || failure instanceof Refusal) outcome = 'refused';
   else if (failure) outcome = 'error';
   else if (isDeepStrictEqual(output, item.expected)) outcome = 'correct';
-  else if (isDeepStrictEqual(output, item.original)) outcome = 'refused';
   else outcome = 'wrong';
   return { id: item.id, method, outcome, fallbackFiles, ms, calls,
     ...(outcome === 'error' && { error: failure.message }) };
