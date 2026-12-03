@@ -44,7 +44,7 @@ import { generateDiff, smartapply } from 'patchling';
 **Browser, no build step** — it's zero-dependency ESM, so a CDN import works directly:
 
 ```js
-import { generateDiff, smartapply } from 'https://esm.sh/patchling';
+import { generateDiff, smartapply } from 'https://esm.sh/patchling@0.3.2';
 ```
 
 **Run from source** — point an import at `src/index.js`, or open `index.html` from a static server:

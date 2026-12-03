@@ -70,6 +70,15 @@ invalid JSON), even when the project data would match. It never writes.
 `npm test` runs it offline against `test/fixtures/pages/` with a negative case
 for each check.
 
+## Release checklist
+
+- **Bump the demo pin after npm publication.** Confirm the target version with
+  `npm view patchling@X.Y.Z version` and check that esm.sh serves the package
+  root and `/oauth` at that version. Update the CDN URLs and the expected pin
+  in `test/deploy_config.test.js` here and `test/demo-pin.test.mjs` in
+  `255BITS/patchling-examples`. Run `npm test` here and
+  `node --test test/demo-pin.test.mjs` in the examples checkout before merging.
+
 ## Verify a production merge
 
 After an intended production merge without `[CF-Pages-Skip]`, pass the full
