@@ -10,7 +10,7 @@ import { extractDiffBlocks, splitLines } from './text.js';
 /**
  * Parse unified diffs, Aider SEARCH/REPLACE edits, or path-labelled whole-file blocks.
  *
- * Handles file creations (`+++ /dev/null`), deletions (`--- /dev/null` or
+ * Handles file creations (`--- /dev/null`), deletions (`+++ /dev/null` or
  * "deleted file mode"), standard modifications, headerless LLM diffs, and the
  * `*** Begin Patch` / `*** Update File:` delimiter style.
  *
@@ -41,145 +41,121 @@ export function parseDiffPerFile(diffText) {
     if (blocks.length) diffText = blocks.join('\n');
   }
 
-  // Special case: handle LLM-style patch delimiters.
-  if (diffText.includes('*** Begin Patch')) {
-    const lines = splitLines(diffText);
-    /** @type {Array<[string, string]>} */
-    const diffs = [];
-    let currentLines = [];
-    let currentFile = null;
-    let inPatch = false;
-    for (const line of lines) {
-      const stripped = line.trim();
-      if (stripped === '*** Begin Patch') {
-        inPatch = true;
-        currentLines = [];
-        currentFile = null;
-      } else if (stripped === '*** End Patch') {
-        if (currentFile !== null) diffs.push([currentFile, currentLines.join('\n')]);
-        inPatch = false;
-      } else if (inPatch) {
-        if (stripped.startsWith('*** Update File:')) {
-          currentFile = stripped.split(':').slice(1).join(':').trim();
-        } else {
-          currentLines.push(line);
-        }
-      }
-    }
-    return dedupDiffs(diffs);
-  }
-
-  const headerRe = /^(?:diff --git\s+)?(a\/[^ ]+)\s+(b\/[^ ]+)\s*$/;
   const lines = splitLines(diffText);
-
-  // Check if any header line exists.
-  if (!lines.some((line) => headerRe.test(line))) {
-    // Fallback strategy: detect file headers from '---' / '+++' pairs.
-    /** @type {Array<[string, string]>} */
-    const diffs = [];
-    let currentLines = [];
-    let currentFile = null;
-    let deletionMode = false;
-    let fromHeader = null;
-    // File headers tolerate 2-3 markers because LLMs emit malformed `--`/`++`
-    // headers. To avoid misreading a hunk body line that deletes/adds content
-    // starting with `-`/`+` (e.g. a markdown list item `- [ ] ...` appears as
-    // `-- [ ] ...` in the diff) as a new file header, a `---`/`--` line only
-    // counts as a from-header when the *next* line is a `+++`/`++` to-header —
-    // unified diffs always pair them. A real deletion body line is followed by
-    // an ordinary `+`/context line instead, so it stays in the patch body.
-    const headerFromRe = /^-{2,3}\s+(.*)$/;
-    const headerToRe = /^\+{2,3}\s+(.*)$/;
-
-    const stripPrefix = (p) => (p.startsWith('a/') || p.startsWith('b/') ? p.slice(2) : p);
-
-    for (let idx = 0; idx < lines.length; idx++) {
-      const line = lines[idx];
-      const fromMatch = line.match(headerFromRe);
-      const next = idx + 1 < lines.length ? lines[idx + 1] : null;
-      const nextTo = next !== null ? next.match(headerToRe) : null;
-
-      if (fromMatch && nextTo) {
-        if (currentFile !== null && currentLines.length) {
-          if (deletionMode && !currentLines.some((l) => l.startsWith('+++ /dev/null'))) {
-            currentLines.push('+++ /dev/null');
-          }
-          diffs.push([currentFile, currentLines.join('\n')]);
-        }
-        // Start the new file and consume the paired to-header in one step.
-        currentLines = [line, next];
-        deletionMode = false;
-        currentFile = null;
-        fromHeader = fromMatch[1].trim();
-        const fileTo = nextTo[1].trim();
-        if (fileTo === '/dev/null') {
-          deletionMode = true;
-          if (fromHeader && fromHeader !== '/dev/null') {
-            currentFile = stripPrefix(fromHeader);
-          }
-        } else {
-          currentFile = stripPrefix(fileTo);
-        }
-        idx += 1; // skip the to-header line we just consumed
-        continue;
-      }
-
-      currentLines.push(line);
-      if (line.includes('deleted file mode')) deletionMode = true;
-    }
-
-    if (currentFile !== null && currentLines.length) {
-      if (deletionMode && !currentLines.some((l) => l.startsWith('+++ '))) {
-        currentLines.push('+++ /dev/null');
-      }
-      diffs.push([currentFile, currentLines.join('\n')]);
-    }
-    return dedupDiffs(diffs);
-  }
-
-  // Header-based strategy.
   /** @type {Array<[string, string]>} */
   const diffs = [];
-  let currentLines = [];
-  let currentFile = null;
-  let deletionMode = false;
-  for (const line of lines) {
-    const m = line.match(headerRe);
-    if (m) {
-      if (currentFile !== null && currentLines.length) {
-        if (deletionMode && !currentLines.some((l) => l.startsWith('+++ '))) {
-          currentLines.push('+++ /dev/null');
-        }
-        diffs.push([currentFile, currentLines.join('\n')]);
+  let path = null;
+  let section = [];
+
+  let implicitDeletion = false;
+
+  function finish() {
+    if (path !== null) {
+      if (implicitDeletion) {
+        section.splice(1, 0, '+++ /dev/null');
       }
-      currentLines = [line];
-      deletionMode = false;
-      const fileTo = m[2]; // e.g. "b/index.html"
-      currentFile = fileTo.startsWith('b/') ? fileTo.slice(2) : fileTo;
-    } else {
-      currentLines.push(line);
-      if (line.includes('deleted file mode')) deletionMode = true;
-      if (line.startsWith('+++ ')) {
-        const parts = line.split(/\s+/);
-        if (parts.length >= 2) {
-          const fileTo = parts[1].trim();
-          if (fileTo !== '/dev/null') {
-            currentFile = fileTo.startsWith('a/') || fileTo.startsWith('b/') ? fileTo.slice(2) : fileTo;
+      diffs.push([path, section.join('\n')]);
+    }
+    section = [];
+    path = null;
+    implicitDeletion = false;
+  }
+
+  if (lines.some(line => line.trimEnd() === '*** Begin Patch')) {
+    let envelope = null;
+    for (const line of lines) {
+      const marker = line.trimEnd();
+      if (marker === '*** Begin Patch') {
+        envelope = [];
+        path = null;
+        section = [];
+      } else if (envelope !== null) {
+        if (marker === '*** End Patch' || marker.startsWith('*** Update File:')) {
+          if (path !== null) envelope.push([path, section.join('\n')]);
+          section = [];
+          if (marker === '*** End Patch') {
+            for (const entry of envelope) diffs.push(entry);
+            envelope = null;
+            path = null;
+          } else {
+            path = marker.slice('*** Update File:'.length).trim();
           }
+        } else {
+          section.push(line);
         }
       }
     }
+    return dedupDiffs(diffs);
   }
-  if (currentFile !== null && currentLines.length) {
-    if (deletionMode && !currentLines.some((l) => l.startsWith('+++ '))) {
-      currentLines.push('+++ /dev/null');
+
+  const gitHeader = /^(?:diff --git\s+)?a\/[^ ]+\s+b\/(.+?)\s*$/;
+  const stripPrefix = name => name.replace(/^[ab]\//, '');
+  let gitPreamble = false;
+  let inHunk = false;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const git = line.match(gitHeader);
+    if (git) {
+      finish();
+      path = git[1];
+      gitPreamble = true;
+      inHunk = false;
+    } else if (line.startsWith('@@')) {
+      gitPreamble = false;
+      inHunk = true;
+      // Within a counted hunk even paired ---/+++ lines can be payload.
+      const end = countedHunkEnd(lines, i);
+      if (end !== null) {
+        for (; i < end; i++) section.push(lines[i]);
+        i--;
+        inHunk = false;
+        continue;
+      }
+    } else {
+      if (gitPreamble && /^deleted file mode [0-7]+$/.test(line)) implicitDeletion = true;
+      const from = line.match(/^-{2,3}\s+([^\t]+)/);
+      const to = lines[i + 1]?.match(/^\+{2,3}\s+([^\t]+)/);
+      // LLMs also emit bare @@ or inaccurate counts. In that case a new
+      // header pair is recognizable by the hunk which follows it.
+      if (from && to && (!inHunk || lines[i + 2]?.startsWith('@@'))) {
+        if (!gitPreamble) finish();
+        const dest = to[1].trim();
+        path = stripPrefix(dest === '/dev/null' ? from[1].trim() : dest);
+        implicitDeletion = false;
+        section.push(line, lines[++i]);
+        gitPreamble = false;
+        inHunk = false;
+        continue;
+      }
     }
-    diffs.push([currentFile, currentLines.join('\n')]);
+    section.push(line);
   }
+  finish();
   return dedupDiffs(diffs);
 }
 
 const HUNK_HEADER_RE = /^@@(?: -(\d+)(?:,(\d+))?)?(?: \+(\d+)(?:,(\d+))?)? @@/;
+
+// With zero old lines, the coordinate names the line *before* the insertion.
+function hunkOffset(header) {
+  return Math.max(0, Number(header[1] ?? 1) - (header[2] === '0' ? 0 : 1));
+}
+
+// Return the first line after a complete unified hunk. Tolerate inaccurate
+// model-generated ranges by letting the outer parser find the next boundary.
+function countedHunkEnd(lines, start) {
+  const header = lines[start].match(HUNK_HEADER_RE);
+  if (!header || header[1] === undefined || header[3] === undefined) return null;
+  let old = Number(header[2] ?? 1), added = Number(header[4] ?? 1);
+  let i = start + 1;
+  while (old || added) {
+    const prefix = lines[i++]?.[0];
+    if (prefix === ' ' || prefix === '-') old--;
+    if (prefix === ' ' || prefix === '+') added--;
+    if (![' ', '-', '+', '\\'].includes(prefix) || old < 0 || added < 0) return null;
+  }
+  return i;
+}
 
 /**
  * Apply a single-file unified diff or edit block to `originalContent`.
@@ -212,14 +188,14 @@ export function applyPatchToFile(originalContent, patch) {
   while (i < patchLines.length) {
     const line = patchLines[i];
     if (line.replace(/^\s+/, '').startsWith('@@')) {
-      let origStart;
+      let hint;
       let declaredNewCount = null;
       if (line.trim() === '@@') {
-        origStart = 1;
+        hint = 0;
       } else {
         const m = line.trim().match(HUNK_HEADER_RE);
         if (!m) return null;
-        origStart = m[1] !== undefined ? parseInt(m[1], 10) : 1;
+        hint = hunkOffset(m);
         if (m[3] !== undefined) {
           declaredNewCount = m[4] !== undefined ? parseInt(m[4], 10) : 1;
         }
@@ -227,7 +203,7 @@ export function applyPatchToFile(originalContent, patch) {
       /** @type {Array<{kind: string, text: string, noNewline?: boolean}>} */
       const ops = [];
       i += 1;
-      while (i < patchLines.length && !patchLines[i].replace(/^\s+/, '').startsWith('@@')) {
+      while (i < patchLines.length && !patchLines[i].startsWith('@@')) {
         const pline = patchLines[i];
         if (pline.startsWith('\\')) {
           // "\ No newline at end of file" marker — record it on the op it
@@ -285,7 +261,7 @@ export function applyPatchToFile(originalContent, patch) {
         }
       }
 
-      hunks.push({ hint: origStart - 1, ops });
+      hunks.push({ hint, ops });
     } else {
       i += 1;
     }
@@ -373,7 +349,12 @@ export function applyPatchToFile(originalContent, patch) {
  * @param {string} patch
  */
 export function isDeletionPatch(patch) {
-  return patch.includes('+++ /dev/null') && !isParsedEditBlock(patch);
+  if (isParsedEditBlock(patch)) return false;
+  for (const line of splitLines(patch)) {
+    if (line.startsWith('@@')) break;
+    if (/^\+{2,3}[ \t]+\/dev\/null(?:\t.*| *)$/.test(line)) return true;
+  }
+  return false;
 }
 
 /**
@@ -412,12 +393,12 @@ export function applyDiff(files, diffText) {
 
   // Verify that at least one file actually changed.
   let anyChange = false;
-  for (const [filePath, patch] of filePatches) {
-    if (isDeletionPatch(patch)) {
-      if (!Object.prototype.hasOwnProperty.call(working, filePath)) anyChange = true;
-    } else {
-      const had = Object.prototype.hasOwnProperty.call(original, filePath);
-      if (!had || original[filePath] !== working[filePath]) anyChange = true;
+  for (const [path] of filePatches) {
+    const had = Object.prototype.hasOwnProperty.call(original, path);
+    const has = Object.prototype.hasOwnProperty.call(working, path);
+    if (had !== has || (has && original[path] !== working[path])) {
+      anyChange = true;
+      break;
     }
   }
 
@@ -450,16 +431,16 @@ export function parsePatchHunks(patch) {
       i += 1;
       continue;
     }
-    let origStart = 1;
+    let hint = 0;
     const trimmed = line.trim();
     if (trimmed !== '@@') {
       const m = trimmed.match(HUNK_HEADER_RE);
-      if (m && m[1] !== undefined) origStart = parseInt(m[1], 10);
+      if (m) hint = hunkOffset(m);
     }
     /** @type {Array<{ kind: string, text: string }>} */
     const ops = [];
     i += 1;
-    while (i < patchLines.length && !patchLines[i].replace(/^\s+/, '').startsWith('@@')) {
+    while (i < patchLines.length && !patchLines[i].startsWith('@@')) {
       const pline = patchLines[i];
       i += 1;
       if (pline.startsWith('\\')) continue;
@@ -469,7 +450,7 @@ export function parsePatchHunks(patch) {
       else if (pline.startsWith(' ')) ops.push({ kind: 'context', text: pline.slice(1) });
       else ops.push({ kind: 'context', text: pline });
     }
-    hunks.push({ hint: Math.max(origStart - 1, 0), ops });
+    hunks.push({ hint, ops });
   }
   return hunks;
 }

@@ -1,7 +1,7 @@
 /**
  * Parse unified diffs, Aider SEARCH/REPLACE edits, or path-labelled whole-file blocks.
  *
- * Handles file creations (`+++ /dev/null`), deletions (`--- /dev/null` or
+ * Handles file creations (`--- /dev/null`), deletions (`+++ /dev/null` or
  * "deleted file mode"), standard modifications, headerless LLM diffs, and the
  * `*** Begin Patch` / `*** Update File:` delimiter style.
  *
