@@ -23,7 +23,7 @@ This diff applies deterministically. The service would return HTTP 200 with the 
 }
 ```
 
-Try smartapply’s deterministic path per file. If any file needs a model, the default `allow_llm: false` returns `422 fallback_required` with the unresolved paths. With explicit opt-in, send only those files and their patches to the configured provider. Run smartapply’s rewrite checks before returning the map. Omit deleted files. A refused rewrite or provider failure returns an error without partial output. All edits stay in memory until the caller chooses to persist them.
+Try smartapply’s deterministic path per file. If any file needs a model, the default `allow_llm: false` returns `422 fallback_required` with the unresolved paths. With explicit opt-in, send only those files and their patches to the configured provider. Use `smartapplyDetailed` to distinguish clean, adapted, deleted, model-repaired and failed files. Return the updated map, omitting deleted files, only if all files succeeded. The caller decides whether to persist the edits.
 
 ## Billing and retries
 
