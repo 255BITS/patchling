@@ -11,6 +11,8 @@ Pass `{ forceLlm: true }` in JS to bypass the fast path. The transformation
 benchmark measures generation and application together across eight models.
 [NanoGPT transformation benchmark](models/)
 
+The [rescued patch benchmark](rescued/README.md) compares Git, GNU patch, applyDiff and smartapply on recorded model output.
+
 ## Files
 
 - `diff-corpus.json` — 128 generated `(original, diff, expected)` examples
