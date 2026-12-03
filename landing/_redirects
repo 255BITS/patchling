@@ -1,0 +1,4 @@
+/py      https://gptdiff.255labs.xyz/       301
+/docs    https://gptdiff.255labs.xyz/       301
+/py/*    https://gptdiff.255labs.xyz/:splat 301
+/docs/*  https://gptdiff.255labs.xyz/:splat 301

@@ -17,12 +17,22 @@
     "./llm": {
       "types": "./src/llm.d.ts",
       "default": "./src/llm.js"
+    },
+    "./element": {
+      "types": "./src/element.d.ts",
+      "default": "./src/element.js"
+    },
+    "./react": {
+      "types": "./src/react.d.ts",
+      "default": "./src/react.js"
     }
   },
   "files": [
     "src"
   ],
-  "sideEffects": false,
+  "sideEffects": [
+    "./src/element.js"
+  ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/255BITS/patchling.git"
@@ -38,7 +48,8 @@
     "test:live:llm": "LIVE_LLM=1 node --test test/live-smartapply.test.js",
     "test:live:filter": "LIVE_LLM=1 node --test test/live-filter.test.js",
     "benchmark": "node benchmark/run.js",
-    "types": "rm -f src/*.d.ts && tsc -p tsconfig.json"
+    "types": "rm -f src/*.d.ts && tsc -p tsconfig.json",
+    "test:ui": "node --import ./test/setup.js --test checks/ui.mjs"
   },
   "keywords": [
     "patchling",
@@ -59,6 +70,18 @@
   },
   "devDependencies": {
     "@types/node": "^20.19.43",
+    "@types/react": "^19.3.3",
+    "happy-dom": "^21.0.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "typescript": "^5.9.3"
+  },
+  "peerDependencies": {
+    "react": ">=18"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
   }
 }
