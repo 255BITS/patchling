@@ -6,9 +6,11 @@
  * the logic is fully unit-testable without network access.
  */
 
+import { mapLimit, throwIfAborted, withSignal } from './async.js';
 import {
   parseDiffPerFile,
   applyPatchToFile,
+  isDeletionPatch,
   applyAdaptedIdentifiers,
   applyIntentIgnoringBadContext,
   diffOutputViolatesIntent,
@@ -24,6 +26,8 @@ import {
   resolveApiKey,
   resolveBaseUrl,
 } from './llm.js';
+import { isParsedEditBlock, readEditBlocks } from './editblocks.js';
+import { diffToolPrompt, applySystemPrompt, applyReminder, modelUserPrompt } from './prompts.js';
 import { getEnv, DEFAULT_MODEL } from './env.js';
 import { countTokens } from './filter.js';
 
@@ -41,27 +45,6 @@ export class SmartApplyError extends Error {
     this.name = 'SmartApplyError';
   }
 }
-
-const DIFF_TOOL_PROMPT = `Save the calculated diff as used in 'git apply'. Should include the file and line number. For example:
-\`\`\`diff
-a/file.py b/file.py
---- a/file.py
-+++ b/file.py
-@@ -1,2 +1,2 @@
--def old():
-+def new():
-\`\`\`
-
-You must include the '--- file' and/or '+++ file' part of the diff. File modifications should include both.
-`;
-
-const APPLY_SYSTEM_PROMPT = `Please apply the diff to this file. Return the full file contents.
-
-1. Apply ONLY the changed lines. A line beginning with '-' is removed and a line beginning with '+' is inserted. Those are the only edits you may make.
-2. Context lines (a leading space, or a bare line that is not '+' or '-') are location hints and are often wrong: wrong whitespace, stale values, or ellipsis ("..."). Never copy a context line from the diff into the file. If a context line does not already match the file exactly, keep the file's original line character for character.
-3. Do not delete, rewrite, reorder, or drop any line the diff does not remove with a '-' line. Lines the diff never mentions, including lines before and after the hunk, must be preserved verbatim.
-4. Only return the final file content. Do not add any additional markup and do not add a code block.
-5. You must return the entire file. It overwrites the existing file.`;
 
 /**
  * Rebuild the environment string from a `{ path: content }` map.
@@ -154,6 +137,7 @@ function usageFrom(response) {
  * @param {number} [opts.budgetTokens]
  * @param {Array} [opts.images]
  * @param {(text: string) => void} [opts.onToken] stream callback, called per content delta
+ * @param {AbortSignal} [opts.signal] cancels the operation
  * @param {Function} [opts.callLlm]
  * @returns {Promise<{ fullResponse: string, diff: string, promptTokens: number,
  *   completionTokens: number, totalTokens: number }>}
@@ -170,13 +154,9 @@ export async function callLlmForDiff(systemPrompt, userPrompt, filesContent, mod
     callLlm = defaultCallLlm,
   } = opts;
 
-  const fullSystemPrompt = systemPrompt + '\n' + DIFF_TOOL_PROMPT;
+  const fullSystemPrompt = systemPrompt + '\n' + diffToolPrompt;
 
-  let effectiveUserPrompt = userPrompt;
-  if (model && model.includes('gemini')) {
-    effectiveUserPrompt = fullSystemPrompt + '\n' + userPrompt;
-  }
-
+  const effectiveUserPrompt = modelUserPrompt(model, fullSystemPrompt, userPrompt);
   const userText = effectiveUserPrompt + '\n' + filesContent;
   /** @type {string | Array<{type: string, text?: string, image_url?: {url: string}}>} */
   let userContent = userText;
@@ -195,7 +175,8 @@ export async function callLlmForDiff(systemPrompt, userPrompt, filesContent, mod
     { role: 'user', content: userContent },
   ];
 
-  const response = await callLlm({
+  const response = await withSignal(opts.signal, () => callLlm({
+    signal: opts.signal,
     apiKey: resolveApiKey(apiKey),
     baseUrl: resolveBaseUrl(baseUrl),
     model,
@@ -204,7 +185,7 @@ export async function callLlmForDiff(systemPrompt, userPrompt, filesContent, mod
     temperature,
     budgetTokens,
     onToken,
-  });
+  }));
 
   const { promptTokens, completionTokens, totalTokens } = usageFrom(response);
 
@@ -236,6 +217,7 @@ export async function callLlmForDiff(systemPrompt, userPrompt, filesContent, mod
  *   (content delta) as it arrives. Tokens are the raw model output (which may
  *   include prose around the ```diff block); the resolved value is still the
  *   extracted diff.
+ * @param {AbortSignal} [opts.signal] cancels the operation
  * @param {Function} [opts.callLlm]  injectable LLM client (for testing)
  * @param {(usage: { promptTokens: number, completionTokens: number,
  *   totalTokens: number }) => void} [opts.onUsage]  optional callback invoked
@@ -264,6 +246,7 @@ export async function generateDiff(environment, goal, opts = {}) {
       images: opts.images ?? null,
       onToken: opts.onToken ?? null,
       callLlm: opts.callLlm,
+      signal: opts.signal,
     },
   );
 
@@ -291,6 +274,7 @@ export async function generateDiff(environment, goal, opts = {}) {
  *   per token of the rewritten file as it arrives. Note the streamed text is
  *   the raw model output — `<think>` blocks are only stripped from the final
  *   result by {@link callLlmForApplyWithThink}.
+ * @param {AbortSignal} [opts.signal] cancels the operation
  * @param {Function} [opts.callLlm] injectable LLM client (for testing)
  * @returns {Promise<string>}
  */
@@ -314,20 +298,16 @@ Diff to apply:
 \`\`\`diff
 ${fileDiff}
 \`\`\``;
-  userPrompt += `
-
-Apply only the '-' and '+' lines. Context lines may be wrong; never copy them into the file, and do not delete or rewrite any line the diff does not remove.`;
+  userPrompt += `\n\n${applyReminder}`;
   if (extraPrompt) userPrompt += `\n\n${extraPrompt}`;
-  if (model && model.includes('gemini')) {
-    userPrompt = APPLY_SYSTEM_PROMPT + '\n' + userPrompt;
-  }
 
   const messages = [
-    { role: 'system', content: APPLY_SYSTEM_PROMPT },
-    { role: 'user', content: userPrompt },
+    { role: 'system', content: applySystemPrompt },
+    { role: 'user', content: modelUserPrompt(model, applySystemPrompt, userPrompt) },
   ];
 
-  const response = await callLlm({
+  const response = await withSignal(opts.signal, () => callLlm({
+    signal: opts.signal,
     apiKey: resolveApiKey(apiKey),
     baseUrl: resolveBaseUrl(baseUrl),
     model,
@@ -335,7 +315,7 @@ Apply only the '-' and '+' lines. Context lines may be wrong; never copy them in
     maxTokens,
     temperature: 0.0,
     onToken,
-  });
+  }));
   return response.choices[0].message.content;
 }
 
@@ -352,12 +332,12 @@ Apply only the '-' and '+' lines. Context lines may be wrong; never copy them in
  */
 export async function callLlmForApplyWithThink(filePath, originalContent, fileDiff, model, opts = {}) {
   const applyFn = opts.callLlmForApply || callLlmForApply;
-  const fullResponse = await applyFn(filePath, originalContent, fileDiff, model, opts);
+  const fullResponse = await withSignal(opts.signal, () => applyFn(filePath, originalContent, fileDiff, model, opts));
   return stripThinkTags(fullResponse);
 }
 
 /**
- * Apply unified diffs to a map of file contents. Handles creations,
+ * Apply unified diffs or path-labelled Aider edit blocks to a map of file contents. Handles creations,
  * modifications, and deletions. Returns a new map (the input is not mutated).
  * Deleted files are omitted.
  *
@@ -390,6 +370,8 @@ export async function callLlmForApplyWithThink(filePath, originalContent, fileDi
  *   token calls for different files interleave; the second argument is the
  *   file path the token belongs to, letting callers demultiplex. Files taken
  *   by the deterministic fast path emit no tokens (no LLM call is made).
+ * @param {number} [opts.concurrency] maximum files processed at once (default 8)
+ * @param {AbortSignal} [opts.signal] cancels active requests and skips queued files
  * @param {Function} [opts.callLlmForApply] injectable single-file applier
  * @returns {Promise<Record<string, string>>}
  * @throws {SmartApplyError} when a model rewrite is refused (see above).
@@ -421,10 +403,19 @@ export async function smartapplyDetailed(diffText, files, opts = {}) {
 /** @returns {Promise<SmartApplyDetailedResult>} */
 async function runSmartapply(diffText, files, opts, detailed) {
   const model = resolveModel(opts.model);
+  throwIfAborted(opts.signal);
+  const concurrency = opts.concurrency === undefined ? 8 : opts.concurrency;
+  if (!Number.isInteger(concurrency) || concurrency < 1) {
+    throw new RangeError('concurrency must be a positive integer');
+  }
   const parsedDiffs = parseDiffPerFile(diffText);
+  if (!parsedDiffs.length && readEditBlocks(diffText) !== null) {
+    throw new SmartApplyError('smartapply: incomplete or unlabelled edit block');
+  }
   const result = new Map(Object.entries(files ?? {}));
 
   const applyOpts = {
+    signal: opts.signal,
     apiKey: opts.apiKey,
     baseUrl: opts.baseUrl,
     maxTokens: opts.maxTokens,
@@ -434,7 +425,7 @@ async function runSmartapply(diffText, files, opts, detailed) {
   /** @returns {Promise<SmartApplySuccessStatus>} */
   async function applyFile(path, patch) {
     const original = result.has(path) ? result.get(path) : '';
-    if (patch.includes('+++ /dev/null')) {
+    if (isDeletionPatch(patch)) {
       result.delete(path);
       return 'deleted';
     }
@@ -442,8 +433,12 @@ async function runSmartapply(diffText, files, opts, detailed) {
     // A clean hunk wins first. A rename that the diff's context already
     // reveals (`user_id` in the hunk, `uid` in the file) is applied from
     // the +/- lines alone, so the model cannot leave the diff's name behind.
+    const block = isParsedEditBlock(patch);
+    const clean = (!opts.forceLlm || block) ? applyPatchToFile(original, patch) : null;
+    if (block && clean === null) {
+      throw new SmartApplyError(`smartapply: SEARCH did not identify a unique target in ${path}`);
+    }
     if (!opts.forceLlm) {
-      const clean = applyPatchToFile(original, patch);
       if (clean !== null) {
         result.set(path, clean);
         return 'clean';
@@ -462,6 +457,14 @@ async function runSmartapply(diffText, files, opts, detailed) {
       : applyOpts;
     const updated = await callLlmForApplyWithThink(path, original, patch, model, fileOpts);
     const cleaned = stripBadOutput(updated, original);
+    if (block) {
+      // The model response cleaner trims the envelope. Keep the edit block's exact bytes.
+      if (cleaned.trim() !== clean.trim()) {
+        throw new SmartApplyError(`smartapply: model output differs from the edit block for ${path}`);
+      }
+      result.set(path, clean);
+      return 'llm';
+    }
     if (!diffOutputViolatesIntent(original, cleaned, patch)) {
       result.set(path, cleaned);
       return 'llm';
@@ -478,20 +481,20 @@ async function runSmartapply(diffText, files, opts, detailed) {
     return 'adapted';
   }
 
-  const jobs = parsedDiffs.map(([path, patch]) => applyFile(path, patch));
-  if (!detailed) {
-    await Promise.all(jobs);
-    return { files: Object.fromEntries(result), results: [] };
-  }
-
-  const settled = await Promise.allSettled(jobs);
   /** @type {SmartApplyFileResult[]} */
-  const results = settled.map((outcome, i) => {
-    const path = parsedDiffs[i][0];
-    if (outcome.status === 'fulfilled') return { path, status: outcome.value, error: null };
-    const reason = outcome.reason;
-    const error = reason instanceof Error ? reason.message : String(reason);
-    return { path, status: 'failed', error };
+  const results = [];
+  await mapLimit(parsedDiffs, concurrency, async ([path, patch], index) => {
+    throwIfAborted(opts.signal);
+    try {
+      const status = await applyFile(path, patch);
+      if (detailed) results[index] = { path, status, error: null };
+    } catch (reason) {
+      throwIfAborted(opts.signal);
+      if (!detailed) throw reason;
+      const error = reason instanceof Error ? reason.message : String(reason);
+      results[index] = { path, status: 'failed', error };
+    }
   });
+  throwIfAborted(opts.signal);
   return { files: Object.fromEntries(result), results };
 }

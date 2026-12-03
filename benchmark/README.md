@@ -6,7 +6,7 @@ patch does not apply cleanly. Each file is processed in parallel, so a diff
 touching ten files where nine apply cleanly makes a single LLM call instead of
 ten. Pass `{ forceLlm: true }` to disable the fast path.
 
-This directory measures how often the deterministic path wins.
+This directory measures how often the deterministic path wins. The [NanoGPT transformation benchmark](models/) measures generation and application together across eight models.
 
 ## Files
 
@@ -23,6 +23,28 @@ This directory measures how often the deterministic path wins.
   - **fallback** — could not apply (returned `null`), so `smartapply` calls the LLM
 
 Run it with `npm run benchmark` (or `node benchmark/run.js [corpus.json]`).
+
+## Cross-runtime CI
+
+Both repositories run the candidate checkout against the other runtime's
+`main` on pull requests and pushes to `main`. The job passes the same cases
+to `smartapplyDetailed` and `smartapply_detailed`. It compares the full
+file maps, including final newlines and absent versus empty files, the
+per-file clean/adapted/deleted/failed outcomes, and the paths that requested
+the model. A local stub stops each model call so mixed multi-file patches
+still expose the successful files.
+
+The inputs are this benchmark and every JSON file in `test/fixtures/parity/`.
+The four relevance contracts also serve as UTF-8 file creation cases and run
+in both native relevance suites. Additional apply fixtures contain
+`{"cases": [{"id": "...", "original": {"path": "text"}, "diff": "..."}]}`.
+The JS checkout supplies the shared inputs in either direction, so a companion
+Python implementation can land before the JS fixture that exercises it.
+
+With Node at the version in `.nvmrc` and a Python environment containing
+the sibling checkout (`python -m pip install -e '../patchling-py[test]'`),
+run `python benchmark/differential.py` from the JS repository. A mismatch
+prints the case name and a JS-to-Python diff and exits with status 1.
 
 ## Current results (128 examples, 135 file-patches)
 
@@ -79,24 +101,5 @@ The corpus is LLM-generated, so a few examples have inconsistent `expected`
 fields (see above). The numbers are a guide, not ground truth. Regenerate or
 hand-audit before treating any single percentage as exact.
 
-## Cross-runtime CI
-
-Both repositories run the candidate checkout against the other runtime's
-`main` on pull requests and pushes to `main`. The job passes the same cases
-to `smartapplyDetailed` and `smartapply_detailed`. It compares the full
-file maps, including final newlines and absent versus empty files, the
-per-file clean/adapted/deleted/failed outcomes, and the paths that requested
-the model. A local stub stops each model call so mixed multi-file patches
-still expose the successful files.
-
-The inputs are this benchmark and every JSON file in `test/fixtures/parity/`.
-The four relevance contracts also serve as UTF-8 file creation cases and run
-in both native relevance suites. Additional apply fixtures contain
-`{"cases": [{"id": "...", "original": {"path": "text"}, "diff": "..."}]}`.
-The JS checkout supplies the shared inputs in either direction, so a companion
-Python implementation can land before the JS fixture that exercises it.
-
-With Node at the version in `.nvmrc` and a Python environment containing
-the sibling checkout (`python -m pip install -e '../patchling-py[test]'`),
-run `python benchmark/differential.py` from the JS repository. A mismatch
-prints the case name and a JS-to-Python diff and exits with status 1.
+For byte-exact whole-project scoring, model latency and billed USD per 1,000
+applies, see the [fast-apply comparison](../docs/fast-apply-comparison.md).

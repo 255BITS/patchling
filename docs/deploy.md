@@ -30,6 +30,12 @@ Because the build output is `landing/` with no build step, everything the
 page loads must live under `landing/`. `landing/lib/*.js` are byte-identical
 copies of `src/*.js`.
 
+Python docs are published by the patchling-py GitHub Pages workflow at
+<https://gptdiff.255labs.xyz/>. The `landing/_redirects` file sends
+`/py` and `/docs`, including their subpaths, to the corresponding pages
+on that site. For example, `/py/api/` redirects to
+<https://gptdiff.255labs.xyz/api/>.
+
 ## What CI checks (from the repo alone)
 
 `test/deploy_config.test.js` asserts:

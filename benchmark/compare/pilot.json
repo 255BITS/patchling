@@ -1,0 +1,76 @@
+{
+  "corpusSha256": "9583de93efadec075fe52b262d7e635fa6e38238d85edad553b605665488729a",
+  "cohort": "First two verified G04 cases, 2026-12-03",
+  "runs": {
+    "frontier": {
+      "git": "13598f42384200004e85f1292f4eed609700603e",
+      "cases": [
+        {
+          "event": "case",
+          "id": "llm-patch-225d7d56-qwen2-5-coder-7b",
+          "method": "frontier",
+          "outcome": "wrong",
+          "fallbackFiles": 0,
+          "ms": 8091.263234999999,
+          "calls": [
+            {
+              "model": "openai/gpt-6.2-astra",
+              "usd": 0.04992629999999999,
+              "inputTokens": 1284,
+              "outputTokens": 993,
+              "servedModel": "openai/gpt-6.2-astra"
+            }
+          ]
+        },
+        {
+          "event": "case",
+          "id": "llm-patch-2bab967b-qwen2-5-coder-7b",
+          "method": "frontier",
+          "outcome": "correct",
+          "fallbackFiles": 0,
+          "ms": 6661.2397550000005,
+          "calls": [
+            {
+              "model": "openai/gpt-6.2-astra",
+              "usd": 0.0395998,
+              "inputTokens": 1137,
+              "outputTokens": 758,
+              "servedModel": "openai/gpt-6.2-astra"
+            }
+          ]
+        }
+      ]
+    },
+    "smartapply": {
+      "git": "556c35fd52d2ffb582c1486582ca1fdc7d64400e",
+      "cases": [
+        {
+          "event": "case",
+          "id": "llm-patch-225d7d56-qwen2-5-coder-7b",
+          "method": "smartapply",
+          "outcome": "wrong",
+          "fallbackFiles": 0,
+          "ms": 12.186987000000045,
+          "calls": []
+        },
+        {
+          "event": "case",
+          "id": "llm-patch-2bab967b-qwen2-5-coder-7b",
+          "method": "smartapply",
+          "outcome": "correct",
+          "fallbackFiles": 1,
+          "ms": 5827.079002999999,
+          "calls": [
+            {
+              "model": "deepseek/deepseek-v4.1-flash-1017",
+              "usd": 0.0005399309999999999,
+              "inputTokens": 1216,
+              "outputTokens": 819,
+              "servedModel": "deepseek/deepseek-v4.1-flash-1017"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

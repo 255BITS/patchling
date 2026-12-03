@@ -183,6 +183,7 @@ alone: paste its `/goal` line into an agent, hand it the entry, done.
   patchling.
 - **Acceptance:** list in a table; script with no leading questions; a
   one-page log template for each call.
+- [Prospect table](integrator-targets.md) · [20-minute interview script](integrator-interview.md) · [Call log template](integrator-call-log.md)
 
 ### G12 · Measure the NanoGPT referral revenue that already exists
 `/goal Find out what the NanoGPT referral code on patchling.app, the examples and nanoodle has earned to date and per month, and write it into docs/plans/ as the baseline revenue line.`

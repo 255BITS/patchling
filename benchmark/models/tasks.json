@@ -1,0 +1,212 @@
+[
+  {
+    "id": "code-default-timeout",
+    "category": "code",
+    "goal": "In timer.js raise the default timeout to 5000. Keep the exported name and the retry delay.",
+    "before": {"timer.js": "export const timeout = 3000;\nexport const retryDelay = 3000;\n"},
+    "after": {"timer.js": "export const timeout = 5000;\nexport const retryDelay = 3000;\n"}
+  },
+  {
+    "id": "code-rename-export",
+    "category": "code",
+    "goal": "Rename the export and every use of size to capacity in the two JS files. Keep the value and layout.",
+    "before": {"config.js": "export const size = 12;\n", "index.js": "import { size } from './config.js';\nconsole.log(size);\n"},
+    "after": {"config.js": "export const capacity = 12;\n", "index.js": "import { capacity } from './config.js';\nconsole.log(capacity);\n"}
+  },
+  {
+    "id": "code-boundary",
+    "category": "code",
+    "goal": "Allow guests aged exactly 18 through the guest check in gate.py. Preserve the member check.",
+    "before": {"gate.py": "def guest(age):\n    return age > 18\n\ndef member(age):\n    return age > 18\n"},
+    "after": {"gate.py": "def guest(age):\n    return age >= 18\n\ndef member(age):\n    return age > 18\n"}
+  },
+  {
+    "id": "code-insert-guard",
+    "category": "code",
+    "goal": "In first.py insert a two-line guard at the start of first: if not items: followed by return None.",
+    "before": {"first.py": "def first(items):\n    return items[0]\n"},
+    "after": {"first.py": "def first(items):\n    if not items:\n        return None\n    return items[0]\n"}
+  },
+  {
+    "id": "code-remove-trace",
+    "category": "code",
+    "goal": "Remove just the console.debug statement from render.js.",
+    "before": {"render.js": "export function render(name) {\n  console.debug(name);\n  return name.trim();\n}\n"},
+    "after": {"render.js": "export function render(name) {\n  return name.trim();\n}\n"}
+  },
+  {
+    "id": "code-swap-steps",
+    "category": "code",
+    "goal": "Swap the order of normalize() and validate() in job.js. Keep publish() last.",
+    "before": {"job.js": "validate();\nnormalize();\npublish();\n"},
+    "after": {"job.js": "normalize();\nvalidate();\npublish();\n"}
+  },
+  {
+    "id": "code-create-module",
+    "category": "code",
+    "goal": "Create flags.js with the single line export const enabled = true; and a final newline. Preserve index.js.",
+    "before": {"index.js": "export const version = 1;\n"},
+    "after": {"index.js": "export const version = 1;\n", "flags.js": "export const enabled = true;\n"}
+  },
+  {
+    "id": "code-select-column",
+    "category": "code",
+    "goal": "In active.sql select id and email in that order instead of *. Keep the filter and SQL layout.",
+    "before": {"active.sql": "SELECT *\nFROM users\nWHERE active = TRUE;\n"},
+    "after": {"active.sql": "SELECT id, email\nFROM users\nWHERE active = TRUE;\n"}
+  },
+  {
+    "id": "json-nested-flag",
+    "category": "json",
+    "goal": "Enable preview only for the editor, leaving the viewer unchanged.",
+    "before": {"settings.json": "{\n  \"editor\": {\"preview\": false},\n  \"viewer\": {\"preview\": false}\n}\n"},
+    "after": {"settings.json": "{\n  \"editor\": {\"preview\": true},\n  \"viewer\": {\"preview\": false}\n}\n"}
+  },
+  {
+    "id": "json-order",
+    "category": "json",
+    "goal": "Move beta to the front of the queue. Keep the remaining order.",
+    "before": {"queue.json": "{\"queue\":[\"alpha\",\"beta\",\"gamma\"]}\n"},
+    "after": {"queue.json": "{\"queue\":[\"beta\",\"alpha\",\"gamma\"]}\n"}
+  },
+  {
+    "id": "json-remove-field",
+    "category": "json",
+    "goal": "Remove the deprecated key while keeping its sibling fields.",
+    "before": {"meta.json": "{\n  \"name\": \"Pear\",\n  \"deprecated\": true,\n  \"year\": 2024\n}\n"},
+    "after": {"meta.json": "{\n  \"name\": \"Pear\",\n  \"year\": 2024\n}\n"}
+  },
+  {
+    "id": "json-type",
+    "category": "json",
+    "goal": "Make port a number, keeping its value and keeping build as a string.",
+    "before": {"service.json": "{\"port\":\"8080\",\"build\":\"8080\"}\n"},
+    "after": {"service.json": "{\"port\":8080,\"build\":\"8080\"}\n"}
+  },
+  {
+    "id": "json-rename-key",
+    "category": "json",
+    "goal": "Rename the top-level colour key to color and retain its value. Keep the nested spelling.",
+    "before": {"theme.json": "{\"colour\":\"red\",\"legacy\":{\"colour\":\"blue\"}}\n"},
+    "after": {"theme.json": "{\"color\":\"red\",\"legacy\":{\"colour\":\"blue\"}}\n"}
+  },
+  {
+    "id": "json-add-record",
+    "category": "json",
+    "goal": "Append a second station with id 2 and name Hill to the stations array.",
+    "before": {"stations.json": "{\"stations\":[{\"id\":1,\"name\":\"Lake\"}]}\n"},
+    "after": {"stations.json": "{\"stations\":[{\"id\":1,\"name\":\"Lake\"},{\"id\":2,\"name\":\"Hill\"}]}\n"}
+  },
+  {
+    "id": "json-split-range",
+    "category": "json",
+    "goal": "Replace range with top-level numeric min and max keys using the two ends of range; keep units.",
+    "before": {"range.json": "{\"range\":[4,12],\"units\":\"cm\"}\n"},
+    "after": {"range.json": "{\"min\":4,\"max\":12,\"units\":\"cm\"}\n"}
+  },
+  {
+    "id": "json-locale",
+    "category": "json",
+    "goal": "Change only the Danish greeting to Hej. Keep the English translation.",
+    "before": {"da.json": "{\"greeting\":\"Hello\"}\n", "en.json": "{\"greeting\":\"Hello\"}\n"},
+    "after": {"da.json": "{\"greeting\":\"Hej\"}\n", "en.json": "{\"greeting\":\"Hello\"}\n"}
+  },
+  {
+    "id": "svg-fill",
+    "category": "svg",
+    "goal": "In mark.svg change the circle's fill to navy. Keep the rectangle white.",
+    "before": {"mark.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\">\n  <rect width=\"20\" height=\"20\" fill=\"white\"/>\n  <circle cx=\"10\" cy=\"10\" r=\"7\" fill=\"white\"/>\n</svg>\n"},
+    "after": {"mark.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\">\n  <rect width=\"20\" height=\"20\" fill=\"white\"/>\n  <circle cx=\"10\" cy=\"10\" r=\"7\" fill=\"navy\"/>\n</svg>\n"}
+  },
+  {
+    "id": "svg-viewbox",
+    "category": "svg",
+    "goal": "Double the width and height inside the viewBox in canvas.svg. Keep all other attributes unchanged.",
+    "before": {"canvas.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"32\" viewBox=\"0 0 64 32\">\n</svg>\n"},
+    "after": {"canvas.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"32\" viewBox=\"0 0 128 64\">\n</svg>\n"}
+  },
+  {
+    "id": "svg-title",
+    "category": "svg",
+    "goal": "Insert <title>Harbor</title> on a new line, indented two spaces, immediately after the opening svg tag.",
+    "before": {"harbor.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\">\n  <path d=\"M0 0h5\"/>\n</svg>\n"},
+    "after": {"harbor.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\">\n  <title>Harbor</title>\n  <path d=\"M0 0h5\"/>\n</svg>\n"}
+  },
+  {
+    "id": "svg-translate",
+    "category": "svg",
+    "goal": "Move the group in group.svg 3 units further right without changing its vertical position or the rect.",
+    "before": {"group.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\">\n  <g transform=\"translate(2 7)\"><rect x=\"2\" y=\"7\" width=\"4\" height=\"4\"/></g>\n</svg>\n"},
+    "after": {"group.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\">\n  <g transform=\"translate(5 7)\"><rect x=\"2\" y=\"7\" width=\"4\" height=\"4\"/></g>\n</svg>\n"}
+  },
+  {
+    "id": "svg-layer-order",
+    "category": "svg",
+    "goal": "Move the text element after the circle in label.svg so the text paints last. Keep both elements intact.",
+    "before": {"label.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\">\n  <text y=\"8\">A</text>\n  <circle cx=\"5\" cy=\"5\" r=\"4\"/>\n</svg>\n"},
+    "after": {"label.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\">\n  <circle cx=\"5\" cy=\"5\" r=\"4\"/>\n  <text y=\"8\">A</text>\n</svg>\n"}
+  },
+  {
+    "id": "svg-gradient-id",
+    "category": "svg",
+    "goal": "Rename the gradient dawn to dusk in its definition and fill reference. Preserve all other markup.",
+    "before": {"sky.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\">\n  <defs><linearGradient id=\"dawn\"/></defs>\n  <rect width=\"8\" height=\"8\" fill=\"url(#dawn)\"/>\n</svg>\n"},
+    "after": {"sky.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\">\n  <defs><linearGradient id=\"dusk\"/></defs>\n  <rect width=\"8\" height=\"8\" fill=\"url(#dusk)\"/>\n</svg>\n"}
+  },
+  {
+    "id": "svg-remove-desc",
+    "category": "svg",
+    "goal": "Remove the desc element and its entire line in icon.svg. Keep the title.",
+    "before": {"icon.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\">\n  <title>Bell</title>\n  <desc>Bell</desc>\n</svg>\n"},
+    "after": {"icon.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\">\n  <title>Bell</title>\n</svg>\n"}
+  },
+  {
+    "id": "md-check-item",
+    "category": "markdown",
+    "goal": "Mark only Review as complete using [x].",
+    "before": {"todo.md": "# Release\n\n- [ ] Build\n- [ ] Review\n- [ ] Publish\n"},
+    "after": {"todo.md": "# Release\n\n- [ ] Build\n- [x] Review\n- [ ] Publish\n"}
+  },
+  {
+    "id": "md-rename-section",
+    "category": "markdown",
+    "goal": "Rename the Setup heading to Install and update its internal fragment link. Keep the link label First steps.",
+    "before": {"guide.md": "# Guide\n\n[First steps](#setup)\n\n## Setup\n\nStart here.\n"},
+    "after": {"guide.md": "# Guide\n\n[First steps](#install)\n\n## Install\n\nStart here.\n"}
+  },
+  {
+    "id": "md-table",
+    "category": "markdown",
+    "goal": "In the Size column change Lime from small to medium and leave Pear alone.",
+    "before": {"fruit.md": "| Fruit | Size |\n| --- | --- |\n| Lime | small |\n| Pear | small |\n"},
+    "after": {"fruit.md": "| Fruit | Size |\n| --- | --- |\n| Lime | medium |\n| Pear | small |\n"}
+  },
+  {
+    "id": "md-list-insert",
+    "category": "markdown",
+    "goal": "Insert - Rinse between - Wash and - Dry in the checklist.",
+    "before": {"list.md": "# Steps\n\n- Wash\n- Dry\n"},
+    "after": {"list.md": "# Steps\n\n- Wash\n- Rinse\n- Dry\n"}
+  },
+  {
+    "id": "md-code-fence",
+    "category": "markdown",
+    "goal": "Change just the language tag on the fenced block in example.md from text to sh.",
+    "before": {"example.md": "# Shell\n\n```text\necho text\n```\n"},
+    "after": {"example.md": "# Shell\n\n```sh\necho text\n```\n"}
+  },
+  {
+    "id": "md-remove-note",
+    "category": "markdown",
+    "goal": "Delete obsolete.md completely. Preserve current.md.",
+    "before": {"obsolete.md": "# Old notes\n", "current.md": "# Notes\n"},
+    "after": {"current.md": "# Notes\n"}
+  },
+  {
+    "id": "md-link-target",
+    "category": "markdown",
+    "goal": "Update the destination of the manual reference link to docs/guide.md. Keep its label and the sentence.",
+    "before": {"links.md": "See the [manual][guide].\n\n[guide]: guide.md\n"},
+    "after": {"links.md": "See the [manual][guide].\n\n[guide]: docs/guide.md\n"}
+  }
+]

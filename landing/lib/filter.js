@@ -13,6 +13,8 @@
  * The disk cache loads `node:fs` on demand so this module stays browser-safe.
  */
 
+import { modelUserPrompt } from './prompts.js';
+import { mapLimit, throwIfAborted, waitForRetry, withSignal } from './async.js';
 import { swallowReasoning } from './text.js';
 import { callLlm as defaultCallLlm, resolveApiKey, resolveBaseUrl } from './llm.js';
 import { getEnv } from './env.js';
@@ -44,7 +46,7 @@ export const DEFAULT_FILTER_REASONING_EFFORT = 'low';
  * not reused. The cache key stringifies this value. `PROMPT_VERSION` is the
  * shared name; `FILTER_PROMPT_VERSION` is the same number.
  */
-export const PROMPT_VERSION = 3;
+export const PROMPT_VERSION = 4;
 export const FILTER_PROMPT_VERSION = PROMPT_VERSION;
 
 /**
@@ -1168,27 +1170,6 @@ function reusableHit(hit) {
 }
 
 /**
- * @template T
- * @param {T[]} items
- * @param {number} limit
- * @param {(item: T) => Promise<void>} fn
- * @returns {Promise<void>}
- */
-async function mapLimit(items, limit, fn) {
-  if (!items.length) return;
-  let cursor = 0;
-  const workers = Math.min(limit, items.length);
-  const run = async () => {
-    while (cursor < items.length) {
-      const index = cursor;
-      cursor += 1;
-      await fn(items[index]);
-    }
-  };
-  await Promise.all(Array.from({ length: workers }, () => run()));
-}
-
-/**
  * @param {{ get: Function, put?: Function, set?: Function }} store
  * @param {string} key
  * @returns {Promise<RelevanceCacheRecord | undefined>}
@@ -1287,11 +1268,14 @@ function rejectSnakeCaseOptions(opts) {
  * @param {(decision: RelevanceDecision) => void} [opts.onDecision] called as each file finishes (completion order)
  * @param {string} [opts.apiKey] `PATCHLING_LLM_API_KEY` when omitted
  * @param {string} [opts.baseUrl] `PATCHLING_LLM_BASE_URL` when omitted
+ * @param {AbortSignal} [opts.signal] cancels classification and retry waits
  * @param {Function} [opts.callLlm] injectable client (tests)
  * @returns {Promise<FilterRelevantResult>}
  * @throws {TypeError} when an option uses the Python snake_case name (`on_binary`, `max_bytes`, ...)
  */
 export async function filterRelevant(files, task, opts = {}) {
+  const signal = opts?.signal;
+  throwIfAborted(signal);
   if (opts != null && typeof opts === 'object') rejectSnakeCaseOptions(opts);
   if (files == null || typeof files !== 'object' || Array.isArray(files)) {
     throw new TypeError('files must be an object of path -> content');
@@ -1343,6 +1327,7 @@ export async function filterRelevant(files, task, opts = {}) {
    * @returns {RelevanceDecision}
    */
   function emit(decision) {
+    throwIfAborted(signal);
     if (typeof onDecision === 'function') onDecision(decision);
     return decision;
   }
@@ -1417,8 +1402,9 @@ export async function filterRelevant(files, task, opts = {}) {
 
   if (store && typeof store.load === 'function') {
     try {
-      await store.load();
+      await withSignal(signal, () => store.load());
     } catch (err) {
+      throwIfAborted(signal);
       logCacheError(err);
     }
   }
@@ -1430,8 +1416,9 @@ export async function filterRelevant(files, task, opts = {}) {
   async function readCache(key) {
     if (!store) return undefined;
     try {
-      return await cacheGet(store, key);
+      return await withSignal(signal, () => cacheGet(store, key));
     } catch (err) {
+      throwIfAborted(signal);
       logCacheError(err);
       return undefined;
     }
@@ -1466,6 +1453,7 @@ export async function filterRelevant(files, task, opts = {}) {
    * @returns {Promise<{ hit: RelevanceCacheRecord, key: string } | null>}
    */
   async function loadReusable(item) {
+    throwIfAborted(signal);
     const primaryKey = await keyFor(item, configuredEffort);
     const primary = await readCache(primaryKey);
     if (primary && reusableHit(primary)) return { hit: primary, key: primaryKey };
@@ -1484,6 +1472,7 @@ export async function filterRelevant(files, task, opts = {}) {
       break;
     }
   }
+  throwIfAborted(signal);
   if (needsCall && !apiKey) {
     throw new Error(
       'PATCHLING_LLM_API_KEY is required for the relevance filter. '
@@ -1513,13 +1502,13 @@ export async function filterRelevant(files, task, opts = {}) {
     /** @type {string | null} */
     let effortUsed = configuredEffort;
     const userPrompt = buildUserPrompt(task, item.path, item.body, item.note);
-    let userContent = userPrompt;
-    if (model && model.includes('gemini')) userContent = `${SYSTEM_PROMPT}\n${userPrompt}`;
+    const userContent = modelUserPrompt(model, SYSTEM_PROMPT, userPrompt);
     const attempts = retries + 1;
     let strippedEffort = false;
     for (let attempt = 0; attempt < attempts; attempt++) {
       try {
-        const response = await callLlm({
+        const response = await withSignal(signal, () => callLlm({
+          signal,
           apiKey,
           baseUrl,
           model,
@@ -1532,11 +1521,12 @@ export async function filterRelevant(files, task, opts = {}) {
           budgetTokens: null,
           reasoningEffort: effortUsed,
           maxRetries: 0,
-        });
+        }));
         ({ raw, promptTokens, completionTokens, tokens: totalTokens } = usageAndText(response));
         lastError = null;
         break;
       } catch (err) {
+        throwIfAborted(signal);
         lastError = err;
         if (err && typeof err === 'object' && /** @type {{ envelope?: boolean }} */ (err).envelope) {
           break;
@@ -1550,7 +1540,7 @@ export async function filterRelevant(files, task, opts = {}) {
         const again = attempt + 1 < attempts && isTransientFilterError(err);
         if (!again) break;
         const wait = Math.min(retryBaseMs * 2 ** attempt, 30_000);
-        if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+        if (wait > 0) await waitForRetry(wait, signal);
       }
     }
     if (lastError) {
@@ -1597,6 +1587,7 @@ export async function filterRelevant(files, task, opts = {}) {
       cacheable = true;
     }
     const storeKey = await keyFor(item, effortUsed);
+    throwIfAborted(signal);
     if (store && cacheable) {
       /** @type {RelevanceCacheRecord} */
       const record = {
@@ -1612,8 +1603,9 @@ export async function filterRelevant(files, task, opts = {}) {
         failed_open: false,
       };
       try {
-        await cachePut(store, storeKey, record);
+        await withSignal(signal, () => cachePut(store, storeKey, record));
       } catch (err) {
+        throwIfAborted(signal);
         logCacheError(err);
       }
     }
@@ -1638,14 +1630,13 @@ export async function filterRelevant(files, task, opts = {}) {
     await mapLimit(pending, concurrency, runOne);
   } finally {
     if (store && typeof store.flush === 'function') {
-      try {
-        await store.flush();
-      } catch (err) {
-        logCacheError(err);
-      }
+      // Persist completed judgments, even if cancellation ends the caller's wait.
+      const flushed = Promise.resolve().then(() => store.flush()).catch(logCacheError);
+      await withSignal(signal, () => flushed);
     }
   }
 
+  throwIfAborted(signal);
   /** @type {RelevanceDecision[]} */
   const decisions = entries.map(([path]) => byPath.get(path));
   /** @type {Record<string, string | Uint8Array>} */
