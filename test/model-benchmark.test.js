@@ -48,7 +48,7 @@ test('empty, unrelated and wrong patches do not score', async () => {
 
 test('a stale patch can call the same model for repair; both calls count', async () => {
   const task = tasks[0];
-  const generated = '```diff\n--- a/timer.js\n+++ b/timer.js\n@@ -1,2 +1,2 @@\n-export const timeout = 3000;\n+export const timeout = 5000;\n // stale context\n```';
+  const generated = '```diff\n--- a/timer.js\n+++ b/timer.js\n@@ -1 +1 @@\n-export const timeout = 2500;\n+export const timeout = 5000;\n```';
   const result = await trial(task, models[0], async (options, metric) => {
     assert.equal(options.model, models[0]);
     return reply(metric.stage === 'generate' ? generated : task.after['timer.js']);
