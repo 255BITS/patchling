@@ -3,12 +3,15 @@
 JS and Python try each file in the same order. They first match the full hunk,
 then try an anchored edit that translates an added identifier to a name used
 in the file. Finally they try the changed lines at a unique deletion site or
-at an insertion boundary confirmed from both directions. An unresolved hunk
-sends the whole file to the model. Deletions take a separate deterministic path.
+at an insertion boundary confirmed from both directions. For model repair, a uniquely
+located hunk gets up to 60 source lines on each side. Ambiguous locations use the
+whole file. Deletions take a separate deterministic path.
 
 Pass `{ forceLlm: true }` in JS to bypass the fast path. The transformation
 benchmark measures generation and application together across eight models.
 [NanoGPT transformation benchmark](models/)
+
+The [rescued patch benchmark](rescued/README.md) compares Git, GNU patch, applyDiff and smartapply on recorded model output.
 
 ## Files
 
@@ -67,6 +70,30 @@ model. The other seven fallbacks are shared with the original Python path.
 The five reviewed cases and additional rename, ambiguity, indentation and
 multi-hunk cases run offline through public smartapply in both repositories.
 [Exact-output fixtures](../test/fixtures/parity/smartapply-fast-paths.json)
+
+## Model repair on larger files
+
+Two synthetic settings files contain one two-line hunk. Its deletion uses double
+quotes where the file uses single quotes, and its header names line 3 while the
+edit is in the middle of the file. Both require model fallback. Each excerpt
+contains 122 source lines.
+
+| File lines | Total tokens, whole → window | Token reduction | JS model call, whole → window | Python model call, whole → window |
+| ---: | ---: | ---: | ---: | ---: |
+| 360 | 5,831 → 2,094 | 64.1% | 13.29 → 4.79 s | 13.32 → 4.29 s |
+| 640 | 10,311 → 2,094 | 79.7% | 24.58 → 4.24 s | 24.28 → 4.59 s |
+
+A local llama.cpp server ran Qwen2.5-Coder-1.5B-Instruct Q4_K_M on an RTX A6000.
+The server reported prompt and completion token counts. The client timed each HTTP
+request once per runtime and mode, alternating the order and disabling prompt
+cache reuse. A grammar constrained generation to the correct returned text.
+All eight assembled files matched the expected bytes.
+
+In a separate unconstrained Python run, the same model attempted a quote-drift
+edit to the 351-line `src/llm.js` at `6d7f656`. The whole-file request used
+6,731 tokens in 15.18 s and the regional request used 2,551 in 5.63 s. Both
+replies failed validation. These measurements describe request cost and latency.
+The controlled run does not measure the model's repair accuracy.
 
 ## Strict baseline history
 

@@ -37,7 +37,7 @@ export function colorCodeDiff(diffText: string): string;
  * @param {string} fullResponse
  * @returns {[string, string]} tuple of [finalContent, reasoning]
  */
-export function swallowReasoning(fullResponse: string): [string, string];
+export function swallowReasoning(fullResponse: string, preserveWhitespace?: boolean): [string, string];
 /**
  * If the LLM wrapped the file content in a Markdown code fence, unwrap it.
  *
@@ -66,4 +66,4 @@ export function extractDiffBlocks(text: string): string[];
  * @param {string} response
  * @returns {string}
  */
-export function stripThinkTags(response: string): string;
+export function stripThinkTags(response: string, preserveWhitespace?: boolean): string;
