@@ -62,3 +62,10 @@ test('browser demos and the README use the pinned esm.sh release of Patchling', 
     }
   }
 });
+
+test('Cloudflare preserves the visible CDN install snippet', () => {
+  const html = readFileSync(join(landing, 'index.html'), 'utf8');
+  const protectedBlocks = [...html.matchAll(/<!--email_off-->([\s\S]*?)<!--\/email_off-->/g)];
+  assert.ok(protectedBlocks.some(([, block]) => block.includes('https://esm.sh/patchling@')),
+    'enclose the CDN install snippet in Cloudflare email_off comments');
+});

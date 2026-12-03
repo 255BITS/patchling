@@ -5,7 +5,7 @@
  * smartapply and their building blocks.
  */
 
-export { generateDiff, smartapply, buildEnvironment, callLlmForDiff, callLlmForApply, callLlmForApplyWithThink, SmartApplyError } from './gptdiff.js';
+export { generateDiff, smartapply, smartapplyDetailed, buildEnvironment, callLlmForDiff, callLlmForApply, callLlmForApplyWithThink, SmartApplyError } from './gptdiff.js';
 export { transform } from './transform.js';
 export {
   filterRelevant,
@@ -29,6 +29,8 @@ export {
 } from './filter.js';
 
 /**
+ * @typedef {import('./gptdiff.js').SmartApplyDetailedResult} SmartApplyDetailedResult
+ * @typedef {import('./gptdiff.js').SmartApplyFileResult} SmartApplyFileResult
  * @typedef {import('./filter.js').RelevanceDecision} RelevanceDecision
  * @typedef {import('./filter.js').FilterRelevantResult} FilterRelevantResult
  */

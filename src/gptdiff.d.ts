@@ -189,6 +189,21 @@ export function smartapply(diffText: string, files: Record<string, string>, opts
     callLlmForApply?: Function;
 }): Promise<Record<string, string>>;
 /**
+ * @typedef {'clean' | 'adapted' | 'llm' | 'deleted'} SmartApplySuccessStatus
+ * @typedef {{path: string, status: SmartApplySuccessStatus, error: null} |
+ *           {path: string, status: 'failed', error: string}} SmartApplyFileResult
+ * @typedef {{files: Record<string, string>, results: SmartApplyFileResult[]}} SmartApplyDetailedResult
+ */
+/**
+ * Apply every parsed file and return its outcome in diff order. Failed paths
+ * retain their original contents or stay absent if they were new.
+ * @param {string} diffText
+ * @param {Record<string, string>} files
+ * @param {Parameters<typeof smartapply>[2]} [opts]
+ * @returns {Promise<SmartApplyDetailedResult>}
+ */
+export function smartapplyDetailed(diffText: string, files: Record<string, string>, opts?: Parameters<typeof smartapply>[2]): Promise<SmartApplyDetailedResult>;
+/**
  * Thrown by {@link smartapply} when it refuses to write a file: the model's
  * rewrite changed lines the diff did not add or remove, and the edit could
  * not be replayed from the diff's `+`/`-` lines without guessing. Mirrors
@@ -199,3 +214,17 @@ export class SmartApplyError extends Error {
     /** @param {string} message */
     constructor(message: string);
 }
+export type SmartApplySuccessStatus = "clean" | "adapted" | "llm" | "deleted";
+export type SmartApplyFileResult = {
+    path: string;
+    status: SmartApplySuccessStatus;
+    error: null;
+} | {
+    path: string;
+    status: "failed";
+    error: string;
+};
+export type SmartApplyDetailedResult = {
+    files: Record<string, string>;
+    results: SmartApplyFileResult[];
+};

@@ -182,6 +182,23 @@ Applies a diff to an in-memory file map with per-file, LLM-assisted conflict res
 - `opts.onToken` — `(text, path) => void` streaming callback for LLM-resolved files. Files stream concurrently, so calls for different files interleave; use the `path` argument to demultiplex. Files applied by the deterministic fast path emit no tokens.
 - `opts.callLlmForApply` — inject a custom/mock single-file applier.
 
+### `smartapplyDetailed(diffText, files, opts?)`
+
+Use the same options as `smartapply` to keep successful edits when another file fails.
+
+```js
+const { files: updated, results } = await smartapplyDetailed(diff, files);
+for (const { path, status, error } of results) {
+  if (status === 'failed') console.error(path, error);
+}
+```
+
+Each parsed path has one outcome in diff order. `clean` means the patch applied directly,
+`adapted` means deterministic recovery supplied the final content, and `llm` means
+the model's rewrite was accepted. A `deleted` path is omitted from `updated`.
+A `failed` path keeps its original content or stays absent if it was new.
+The `error` field holds the failure message on failure and `null` on success.
+
 ### `transform(files, goal, { verify, maxRounds })`
 
 Generate a diff, apply it in memory, and check the result. This example stops as soon as the generated file is valid JSON with the requested value.
