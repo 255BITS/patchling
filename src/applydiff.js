@@ -4,10 +4,11 @@
  * plain `{ path: content }` map instead of a project directory on disk.
  */
 
+import { applyEditBlocks, isParsedEditBlock, readEditBlocks } from './editblocks.js';
 import { splitLines } from './text.js';
 
 /**
- * Parse unified diff text into individual per-file patches.
+ * Parse unified diffs, Aider SEARCH/REPLACE edits, or path-labelled whole-file blocks.
  *
  * Handles file creations (`+++ /dev/null`), deletions (`--- /dev/null` or
  * "deleted file mode"), standard modifications, headerless LLM diffs, and the
@@ -29,6 +30,9 @@ export function parseDiffPerFile(diffText) {
     }
     return Array.from(groups.entries()).map(([key, values]) => /** @type {[string, string]} */ ([key, values.join('\n')]));
   };
+
+  const edits = readEditBlocks(diffText);
+  if (edits !== null) return dedupDiffs(edits.map(({ path, patch }) => [path, patch]));
 
   // Special case: handle LLM-style patch delimiters.
   if (diffText.includes('*** Begin Patch')) {
@@ -171,7 +175,7 @@ export function parseDiffPerFile(diffText) {
 const HUNK_HEADER_RE = /^@@(?: -(\d+)(?:,(\d+))?)?(?: \+(\d+)(?:,(\d+))?)? @@/;
 
 /**
- * Apply a single-file unified diff patch to `originalContent`.
+ * Apply a single-file unified diff or edit block to `originalContent`.
  *
  * Each hunk is located by matching its context+deletion lines against the
  * original rather than trusting the `@@` line numbers, which LLM-generated
@@ -185,6 +189,9 @@ const HUNK_HEADER_RE = /^@@(?: -(\d+)(?:,(\d+))?)?(?: \+(\d+)(?:,(\d+))?)? @@/;
  * @returns {string | null} the patched content, or null if the patch fails
  */
 export function applyPatchToFile(originalContent, patch) {
+  const edits = readEditBlocks(patch, true);
+  if (edits !== null) return applyEditBlocks(originalContent || '', edits);
+
   // Work with newline-free lines and re-join with '\n' at the end. This keeps a
   // file's last line (which may lack a trailing newline) on equal footing with
   // the rest, so additions after it do not swallow a blank line.
@@ -353,7 +360,15 @@ export function applyPatchToFile(originalContent, patch) {
 }
 
 /**
- * Apply a unified diff to an in-memory file map.
+ * Check a per-file patch for deletion without interpreting literal edit-block content.
+ * @param {string} patch
+ */
+export function isDeletionPatch(patch) {
+  return patch.includes('+++ /dev/null') && !isParsedEditBlock(patch);
+}
+
+/**
+ * Apply a unified diff or path-labelled edit blocks to an in-memory file map.
  *
  * @param {Record<string, string>} files map of path -> content
  * @param {string} diffText unified diff string
@@ -368,10 +383,10 @@ export function applyDiff(files, diffText) {
   }
 
   const original = { ...files };
-  const working = { ...files };
+  const working = Object.assign(Object.create(null), files);
 
   for (const [filePath, patch] of filePatches) {
-    if (patch.includes('+++ /dev/null')) {
+    if (isDeletionPatch(patch)) {
       // Deletion patch.
       delete working[filePath];
     } else {
@@ -389,7 +404,7 @@ export function applyDiff(files, diffText) {
   // Verify that at least one file actually changed.
   let anyChange = false;
   for (const [filePath, patch] of filePatches) {
-    if (patch.includes('+++ /dev/null')) {
+    if (isDeletionPatch(patch)) {
       if (!Object.prototype.hasOwnProperty.call(working, filePath)) anyChange = true;
     } else {
       const had = Object.prototype.hasOwnProperty.call(original, filePath);
@@ -400,7 +415,7 @@ export function applyDiff(files, diffText) {
   if (!anyChange) {
     return { changed: false, files: { ...original } };
   }
-  return { changed: true, files: working };
+  return { changed: true, files: { ...working } };
 }
 
 /**

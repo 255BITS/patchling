@@ -19,7 +19,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
-import { parseDiffPerFile, applyPatchToFile, applyAdaptedIdentifiers, applyChangesOnly } from '../src/applydiff.js';
+import { parseDiffPerFile, applyPatchToFile, applyAdaptedIdentifiers, applyChangesOnly, isDeletionPatch } from '../src/applydiff.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -70,7 +70,7 @@ for (const ex of examples) {
   for (const [path, patch] of patches) {
     bucket.files += 1;
 
-    if (patch.includes('+++ /dev/null')) {
+    if (isDeletionPatch(patch)) {
       // Deletion: always deterministic, no LLM.
       delete result[path];
       const stillThere = Object.prototype.hasOwnProperty.call(ex.expected || {}, path);

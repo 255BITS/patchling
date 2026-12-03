@@ -158,7 +158,7 @@ export function callLlmForApply(filePath: string, originalContent: string, fileD
  */
 export function callLlmForApplyWithThink(filePath: string, originalContent: string, fileDiff: string, model: string, opts?: object): Promise<string>;
 /**
- * Apply unified diffs to a map of file contents. Handles creations,
+ * Apply unified diffs or path-labelled Aider edit blocks to a map of file contents. Handles creations,
  * modifications, and deletions. Returns a new map (the input is not mutated).
  * Deleted files are omitted.
  *

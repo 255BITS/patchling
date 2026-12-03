@@ -251,7 +251,7 @@ Each decision is `{ path, decision, reason, raw, tokens, promptTokens, completio
 
 Python (`filter_relevant` in [patchling-py](https://github.com/255BITS/patchling-py)) returns the same result. Its fields are snake_case: `max_bytes`, `max_tokens`, `on_oversize`, `on_binary`, `skipped_reason`, `prompt_tokens`, `completion_tokens`, `failed_open`. Prompt version 4, the prompt text, the cache-key encoding, the ignore list, and the code-point token estimate are the shared contract in `test/fixtures/parity/relevance.json`. The whole byte payload is validated as UTF-8. A leading BOM (U+FEFF) is kept. A truncated trailing sequence keeps its valid prefix only when the bytes present are a legal partial character (`0x61 0xC3` and `0x61 0xE0 0xA0` are `"a"`). A lead that cannot start a character (C0, C1, F5-FF), a continuation outside 80-BF, or a second byte outside its range (E0 is A0-BF, ED is 80-9F, F0 is 90-BF, F4 is 80-8F) takes the binary path, and so does any other invalid byte. Ignored paths are excluded before those bytes are decoded. A response that is not a chat-completion envelope, including non-string message content, fails that file open and is not cached.
 
-A pallets/flask labeling pass has been described as recall 1.0 for `xiaomi/mimo-v2.6-flash`, with the filter using about 0.8× the tokens of a full-context read. Those figures are **UNVERIFIED**.
+On one Flask CLI task (2026-12-03, Flask `182ce3d`), `xiaomi/mimo-v2.6-flash` with Python prompt version 3 (patchling-py `7d8231a`) kept 19 of 224 files, including all 3 edit targets (100% recall and 15.8% precision). The filter used 341,519 tokens, 1.031× the 331,234-token full-tree prompt. [Labels, decisions, and method](https://github.com/255BITS/patchling-py/tree/main/bench/relevance#flask-routes-fixture).
 
 ### `smartapply(diffText, files, opts?) → Promise<{ path: content }>`
 Applies a diff to an in-memory file map with per-file, LLM-assisted conflict resolution (runs files concurrently). Handles creation, modification, and deletion; `<think>…</think>` and reasoning preambles are stripped automatically. Returns a **new** map; deleted files are omitted.
@@ -260,6 +260,19 @@ Applies a diff to an in-memory file map with per-file, LLM-assisted conflict res
 - `opts.concurrency` — maximum files processed at once. Pass a positive integer. The default is 8.
 - `opts.onToken` — `(text, path) => void` streaming callback for LLM-resolved files. Files stream concurrently, so calls for different files interleave; use the `path` argument to demultiplex. Files applied by the deterministic fast path emit no tokens.
 - `opts.callLlmForApply` — inject a custom/mock single-file applier.
+
+**Aider edit blocks.** Pass a relative path on its own line, followed by a fenced SEARCH/REPLACE block or the complete file in a code fence. Wrap paths containing spaces in backticks.
+
+    src/config.py
+    ```python
+    <<<<<<< SEARCH
+    timeout = 10
+    =======
+    timeout = 30
+    >>>>>>> REPLACE
+    ```
+
+Blocks for a file run in order. SEARCH matches whole lines exactly first, then allows a uniform indentation shift and trailing spaces or tabs. A missing or ambiguous match raises `SmartApplyError`. An empty SEARCH creates a missing or empty file. A whole-file block replaces the named file with the exact text between its fences, including its final line ending.
 
 ### `smartapplyDetailed(diffText, files, opts?)`
 

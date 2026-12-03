@@ -10,6 +10,7 @@ import { mapLimit, throwIfAborted, withSignal } from './async.js';
 import {
   parseDiffPerFile,
   applyPatchToFile,
+  isDeletionPatch,
   applyAdaptedIdentifiers,
   applyChangesOnly,
   applyIntentIgnoringBadContext,
@@ -26,6 +27,7 @@ import {
   resolveApiKey,
   resolveBaseUrl,
 } from './llm.js';
+import { isParsedEditBlock, readEditBlocks } from './editblocks.js';
 import { diffToolPrompt, applySystemPrompt, applyReminder, modelUserPrompt } from './prompts.js';
 import { getEnv, DEFAULT_MODEL } from './env.js';
 import { countTokens } from './filter.js';
@@ -336,7 +338,7 @@ export async function callLlmForApplyWithThink(filePath, originalContent, fileDi
 }
 
 /**
- * Apply unified diffs to a map of file contents. Handles creations,
+ * Apply unified diffs or path-labelled Aider edit blocks to a map of file contents. Handles creations,
  * modifications, and deletions. Returns a new map (the input is not mutated).
  * Deleted files are omitted.
  *
@@ -408,6 +410,9 @@ async function runSmartapply(diffText, files, opts, detailed) {
     throw new RangeError('concurrency must be a positive integer');
   }
   const parsedDiffs = parseDiffPerFile(diffText);
+  if (!parsedDiffs.length && readEditBlocks(diffText) !== null) {
+    throw new SmartApplyError('smartapply: incomplete or unlabelled edit block');
+  }
   const result = new Map(Object.entries(files ?? {}));
 
   const applyOpts = {
@@ -421,13 +426,17 @@ async function runSmartapply(diffText, files, opts, detailed) {
   /** @returns {Promise<SmartApplySuccessStatus>} */
   async function applyFile(path, patch) {
     const original = result.has(path) ? result.get(path) : '';
-    if (patch.includes('+++ /dev/null')) {
+    if (isDeletionPatch(patch)) {
       result.delete(path);
       return 'deleted';
     }
     // Both runtimes try strict context, then renames, then anchored +/- edits.
+    const block = isParsedEditBlock(patch);
+    const clean = (!opts.forceLlm || block) ? applyPatchToFile(original, patch) : null;
+    if (block && clean === null) {
+      throw new SmartApplyError(`smartapply: SEARCH did not identify a unique target in ${path}`);
+    }
     if (!opts.forceLlm) {
-      const clean = applyPatchToFile(original, patch);
       if (clean !== null) {
         result.set(path, clean);
         return 'clean';
@@ -446,6 +455,14 @@ async function runSmartapply(diffText, files, opts, detailed) {
       : applyOpts;
     const updated = await callLlmForApplyWithThink(path, original, patch, model, fileOpts);
     const cleaned = stripBadOutput(updated, original);
+    if (block) {
+      // The model response cleaner trims the envelope. Keep the edit block's exact bytes.
+      if (cleaned.trim() !== clean.trim()) {
+        throw new SmartApplyError(`smartapply: model output differs from the edit block for ${path}`);
+      }
+      result.set(path, clean);
+      return 'llm';
+    }
     if (!diffOutputViolatesIntent(original, cleaned, patch)) {
       result.set(path, cleaned);
       return 'llm';
