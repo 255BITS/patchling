@@ -1,9 +1,15 @@
-# Show HN draft · Patchling’s editable stream overlay
+# Show HN: Patchling edits a stream overlay from a diff
 
-**Demo to lead with.** In the signed-out overlay studio, open `config.json`, change the title from `MIKKEL GARCIA` to `NIGHT SHIFT`, and click **↻ replay**. The name on the animated lower third changes. The subtitle still reads `TECH CONFLUENCE`. Use the studio itself as the submission URL. [Try the overlay](https://255bits.github.io/patchling-examples/overlay.html) · [Seed config and animation](https://github.com/255BITS/patchling-examples/tree/ef5e4bee7550f45dbe5c6f8e579b67f0d2f4c2d7/overlay)
+Submission URL: <https://255bits.github.io/patchling-examples/overlay.html>
 
-**Benchmark for the opening.** [G04 result pending. Insert the measured count, denominator, method and link to the frozen results here.]
+Open `config.json`, change `MIKKEL GARCIA` to `NIGHT SHIFT`, and click **↻ replay**. The name on the animated lower third changes. The subtitle still reads `TECH CONFLUENCE`. You can try this part signed out. [Seed config and animation](https://github.com/255BITS/patchling-examples/tree/ef5e4bee7550f45dbe5c6f8e579b67f0d2f4c2d7/overlay)
 
-**Angle for the founder comment.** Turning a name change into a demo makes a wrong edit easy to spot. With a NanoGPT sign-in or API key, try asking for “Change only the lower-third title to NIGHT SHIFT.” Open **Generated diff** to see which lines the model proposed, then check the title and subtitle in the preview. The page passes its project files to `generateDiff` and gives the diff and the original files to `smartapply`. The resulting file map drives the next preview. [Studio edit loop](https://github.com/255BITS/patchling-examples/blob/ef5e4bee7550f45dbe5c6f8e579b67f0d2f4c2d7/overlay.html#L852-L892)
+[G04 result pending. Insert the measured count, denominator, method and link to the frozen results here.]
 
-**Author note.** Use these facts to write an original `Show HN` title and first comment. Add the reason you chose a stream overlay and an edit you personally tried. HN asks submitters to write their own text. [Show HN guidelines](https://news.ycombinator.com/showhn.html) · [HN submission guidelines](https://news.ycombinator.com/newsguidelines.html)
+Here’s the same edit through a model. With a NanoGPT sign-in or API key, ask the studio to “change only the lower-third title to NIGHT SHIFT” on a fresh page. Open **Generated diff**. Did the model leave the subtitle alone? You can read the proposed lines and see what actually made it onto the screen. [Studio edit loop](https://github.com/255BITS/patchling-examples/blob/ef5e4bee7550f45dbe5c6f8e579b67f0d2f4c2d7/overlay.html#L852-L892)
+
+Patchling is the JavaScript library underneath this. The studio gives it the project as a map of filenames to text. `generateDiff` returns the model’s proposed patch. `smartapply` takes that patch and the original map, and the studio builds its next preview from the result. [Library interface](https://github.com/255BITS/patchling/blob/9e08992e1e3e24bfe1a141a7b9753a4ad1350d7b/README.md#L178-L193)
+
+---
+
+**For Mikkel.** This working draft is for reference. Write the HN title and first comment in your own words, including why you built the overlay or something you saw when trying an edit. HN asks submitters to write their own text. [Show HN guidelines](https://news.ycombinator.com/showhn.html) · [HN submission guidelines](https://news.ycombinator.com/newsguidelines.html)

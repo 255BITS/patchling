@@ -8,7 +8,7 @@ Open the stream overlay, select `config.json`, replace the title `MIKKEL GARCIA`
 
 [G04 result pending. Insert the measured count, denominator, method and link to the frozen results here.]
 
-## Give the applier the wrong address
+## Replay a diff with a stale line number
 
 Suppose a model read an earlier version of this config. Its diff puts the title on line 29, but the current file has it on line 2. The title and the adjacent subtitle still match. We can isolate what happens at apply time by writing that diff down once and replaying it. The example below uses a two-field excerpt of the overlay config.
 
@@ -40,7 +40,7 @@ console.log('Renamed the title and preserved the subtitle.');
 
 The space before the subtitle in the diff marks it as context. The applier looks for the old title and the subtitle together. A matching block gives it a location even when the line number is stale. The second assertion checks the whole output file map, so a stray file or a second edit would fail the example. The third checks that the input still holds the original file. [Hunk matching](https://github.com/255BITS/patchling/blob/9e08992e1e3e24bfe1a141a7b9753a4ad1350d7b/src/applydiff.js#L277-L345) · [File map handling](https://github.com/255BITS/patchling/blob/9e08992e1e3e24bfe1a141a7b9753a4ad1350d7b/src/applydiff.js#L357-L406)
 
-## Move the text as well as the line number
+## Change a context line
 
 For a second run, change only the subtitle **in `config`** to `AFTER HOURS`, leaving the diff as written. The first assertion now fails because `result.changed` is `false`. Inspect `result.files` and you’ll find the original title alongside the newer subtitle. The editor can keep rendering that original file while the user reviews the mismatch. [Matching and refusal](https://github.com/255BITS/patchling/blob/9e08992e1e3e24bfe1a141a7b9753a4ad1350d7b/src/applydiff.js#L284-L329)
 
