@@ -1071,8 +1071,9 @@ function modelDeletions(hunks, originalLines) {
     positions.set(key, positions.has(key) ? -1 : i);
   });
   const deletions = [];
-  for (const { ops } of hunks) {
+  for (const { hint, ops } of hunks) {
     const oldSide = ops.filter((op) => op.kind !== 'add');
+    const hasContext = oldSide.some((op) => op.kind === 'context');
     oldSide.forEach(({ kind, text }, i) => {
       if (kind !== 'del') return;
       let deletion = text;
@@ -1087,10 +1088,14 @@ function modelDeletions(hunks, originalLines) {
           const anchor = positions.get(changeKey(neighbor.text));
           if (anchor >= 0) candidates.add(anchor - offset);
         }
+        // A context-free hunk can identify a close spelling at its header.
+        if (!hasContext) candidates.add(hint + i);
         if (candidates.size === 1) {
           const [index] = candidates;
           const candidate = originalLines[index];
-          if (candidate !== undefined && contextAnchorScore(text, candidate) >= 0.8) {
+          const minScore = hasContext ? 0.8 : 0.91;
+          if (candidate !== undefined && (key.toLowerCase() === changeKey(candidate).toLowerCase()
+              || contextAnchorScore(text, candidate) >= minScore)) {
             deletion = candidate;
           }
         }
