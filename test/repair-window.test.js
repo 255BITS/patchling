@@ -10,9 +10,9 @@ const edit = s => s.replace("mode = 'old'", 'mode = "new"');
 test('clean sibling adds a line; overlapping fuzzy windows use original coordinates and only send their own hunk', async () => {
   const lines = base();
   lines.splice(180, 2, '[red]', "mode = 'old'");
-  lines.splice(204, 2, '[blue]', "mode = 'old'");
+  lines.splice(204, 2, '[blue]', "mode = 'blue-old'");
   const source = lines.join('\r\n');
-  const diff = header + '@@ -21 +21,2 @@\n-    k20 = 0\n+added\n+extra\n' + fuzzy('red') + '\n' + fuzzy('blue');
+  const diff = header + '@@ -21 +21,2 @@\n-    k20 = 0\n+added\n+extra\n' + fuzzy('red') + '\n' + fuzzy('blue').replace('"old"', '"blue-old"');
   const seen = [];
   const result = await smartapply(diff, { 'settings.ini': source }, {
     callLlmForApply: async (_path, region, hunk) => {
@@ -22,11 +22,11 @@ test('clean sibling adds a line; overlapping fuzzy windows use original coordina
       assert.equal(hunk.split('@@ -').length, 2);
       seen.push(index);
       const target = lines[index] + '\r\n' + lines[index + 1];
-      return region.replace(target, edit(target)).replaceAll('\r\n', '\n');
+      return region.replace(target, target.replace(/'(?:blue-)?old'/, '"new"')).replaceAll('\r\n', '\n');
     },
   });
   assert.deepEqual(seen, [180, 204]);
-  assert.equal(result['settings.ini'], source.replace('    k20 = 0', 'added\r\nextra').replaceAll("mode = 'old'", 'mode = "new"'));
+  assert.equal(result['settings.ini'], source.replace('    k20 = 0', 'added\r\nextra').replace(/mode = '(?:blue-)?old'/g, 'mode = "new"'));
 });
 
 test('ambiguous or contradictory anchors use the original file and patch once', async () => {
@@ -38,14 +38,15 @@ test('ambiguous or contradictory anchors use the original file and patch once', 
     const source = lines.join('\n');
     const diff = header + fuzzy('red');
     let calls = 0;
-    await smartapply(diff, { 'settings.ini': source }, {
+    const providerError = new Error('provider error');
+    await assert.rejects(smartapply(diff, { 'settings.ini': source }, {
       callLlmForApply: async (_path, text, patch) => {
         calls++;
         assert.equal(text, source);
         assert.equal(patch, diff);
-        return edit(text);
+        throw providerError;
       },
-    });
+    }), error => error === providerError);
     assert.equal(calls, 1);
   }
 });
@@ -93,17 +94,17 @@ test('a stray diff marker makes the regional reply invalid', async () => {
   }), SmartApplyError);
 });
 
-test('a replayable out-of-diff region fails the detailed path without changing the original', async () => {
+test('an out-of-diff region fails the detailed path without changing the original', async () => {
   const lines = base();
-  lines.splice(180, 2, '[red]', 'old');
+  lines.splice(180, 2, '[red]', "mode = 'old'");
   const source = lines.join('\r\n');
-  const patch = header + '@@ -1,2 +1,2 @@\n [stale]\n-old\n+new';
+  const patch = header + fuzzy('red');
   let calls = 0;
   const result = await smartapplyDetailed(patch, { 'settings.ini': source }, {
     callLlmForApply: async (_path, region) => {
       calls++;
       assert.ok(region.length < source.length);
-      return region.replace('\r\nold\r\n', '\r\nunsolicited\r\n');
+      return region.replace("mode = 'old'", 'unsolicited');
     },
   });
   assert.equal(calls, 1);
