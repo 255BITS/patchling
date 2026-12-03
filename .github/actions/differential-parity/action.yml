@@ -1,0 +1,21 @@
+name: Differential parity
+description: Check both Patchling implementations using the js and python checkouts
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version-file: js/.nvmrc
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+    - run: python -m pip install -e './python[test]'
+      shell: bash
+    - name: Compare deterministic apply and smartapply fallback
+      run: python js/benchmark/differential.py
+      shell: bash
+    - name: Run the shared relevance contracts in JS and Python
+      shell: bash
+      run: |
+        node --test js/test/parity_fixtures.test.js js/test/relevance_parity.test.js
+        python -m pytest -q python/tests/test_relevance.py -k 'parity or vendored_relevance_fixture'
