@@ -8,4 +8,5 @@
 export function modelUserPrompt(model: string | undefined, systemPrompt: string, userPrompt: string): string;
 export const diffToolPrompt: string;
 export const applySystemPrompt: string;
+export const applyRegionPrompt: string;
 export const applyReminder: string;
