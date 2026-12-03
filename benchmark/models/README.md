@@ -2,6 +2,10 @@
 
 Each model gets one attempt on each of [30 fixed public tasks](tasks.json). There are eight code edits, eight JSON edits, seven SVG edits and seven Markdown edits. Tasks cover insertion, deletion, duplicate text, edits to multiple files and preserving adjacent content. The prompts and small synthetic files are part of this repository.
 
+## Recorded run
+
+On 2026-12-03 UTC, eight models completed 240 trials. Four models passed all 30 tasks. The provider reported $0.010703365 for 250 generation and repair calls. Account coverage applied to six models. The journal records the exact Patchling source revision and the 30-task fixture hash. [Per-task measurements](results/2026-12-03.jsonl) · [Published table](../../README.md#model-benchmark) · [Source used for the run](https://github.com/255BITS/patchling/tree/8d0ad7a964ebe7033d19e33f728a07df34ad9e84)
+
 ## What the score measures
 
 The JS library builds the environment from the initial files, calls `generateDiff`, then passes the generated patch to `smartapply`. Repairs use the same model as generation. Patches targeting a path outside the task's before/after file names fail the trial. All edits stay in memory.

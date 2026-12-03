@@ -317,6 +317,13 @@
   .eco pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: .55rem; padding: .6rem .8rem; font-size: 12.5px; overflow-x: auto; margin: 0 0 .8rem; }
   .eco .links { font-size: .88rem; display: flex; gap: 1rem; flex-wrap: wrap; }
 
+  .model-results { margin-top: 2rem; overflow-x: auto; }
+  .model-results table { width: 100%; border-collapse: collapse; font-size: .88rem; font-variant-numeric: tabular-nums; }
+  .model-results caption { padding-bottom: .6rem; font-size: 1.05rem; font-weight: 700; text-align: left; }
+  .model-results th, .model-results td { padding: .5rem .65rem; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+  .model-results th:first-child, .model-results td:first-child { text-align: left; }
+  .model-results-note { margin-top: .7rem; color: var(--muted); font-size: .85rem; }
+
   footer { border-top: 1px solid var(--line); margin-top: 4.5rem; padding: 1.8rem 0 2.4rem; font-size: .88rem; color: var(--muted); }
   footer .frow { display: flex; flex-wrap: wrap; gap: 1.2rem; align-items: baseline; }
 
@@ -681,6 +688,23 @@ updated = smartapply(diff, files)</pre>
 <span class="kw">await</span> generateDiff(env, goal, { callLlm: myClient });</pre>
     </div>
   </div>
+  <div class="model-results" role="region" aria-label="NanoGPT benchmark results" tabindex="0">
+    <table>
+    <caption>Patchling JS · NanoGPT transformations · 2026-12-03 UTC</caption>
+    <thead><tr><th>NanoGPT model</th><th>Applied and correct</th><th>Repair calls</th><th>Billed USD</th><th>List-price USD¹</th><th>Median time²</th></tr></thead>
+    <tbody>
+    <tr><td>google/gemini-3.1-flash-lite</td><td>30/30 (100.0%)</td><td>0</td><td>$0.00490</td><td>$0.00516</td><td>1.95 s</td></tr>
+    <tr><td>minimax/minimax-m3.1-flash</td><td>30/30 (100.0%)</td><td>0</td><td>$0.00000</td><td>$0.00648</td><td>2.21 s</td></tr>
+    <tr><td>openai/gpt-5.4-nano</td><td>30/30 (100.0%)</td><td>0</td><td>$0.00580</td><td>$0.00611</td><td>3.20 s</td></tr>
+    <tr><td>xiaomi/mimo-v2.6-flash</td><td>30/30 (100.0%)</td><td>0</td><td>$0.00000</td><td>$0.00157</td><td>2.52 s</td></tr>
+    <tr><td>deepseek/deepseek-v4.1-flash-1017</td><td>29/30 (96.7%)</td><td>1</td><td>$0.00000</td><td>$0.00166</td><td>1.76 s</td></tr>
+    <tr><td>z-ai/glm-5.3-flash</td><td>27/30 (90.0%)</td><td>0</td><td>$0.00000</td><td>$0.00599</td><td>8.29 s</td></tr>
+    <tr><td>qwen/qwen3-coder-next</td><td>25/30 (83.3%)</td><td>2</td><td>$0.00000</td><td>$0.00244</td><td>2.15 s</td></tr>
+    <tr><td>meta-llama/llama-3.3-70b-instruct</td><td>18/30 (60.0%)</td><td>7</td><td>$0.00000</td><td>$0.00092</td><td>3.59 s</td></tr>
+    </tbody>
+    </table>
+  </div>
+  <p class="model-results-note">Each model received the same 30 small code, JSON, SVG and Markdown edits. A pass required the complete file map to match the expected result after generation and any repair. ¹ Costs cover all 30 tasks and repairs. Billed amounts reflect this account’s coverage. List price uses reported tokens at catalog rates. ² Median elapsed time includes failures. <a href="https://github.com/255BITS/patchling/tree/main/benchmark/models">Method and per-task measurements</a>.</p>
 </section>
 
 <section id="get">
