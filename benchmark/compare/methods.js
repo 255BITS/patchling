@@ -6,6 +6,7 @@ export const models = {
   smartapply: 'deepseek/deepseek-v4.1-flash-1017',
   morph: 'morph/morph-v3-fast',
   frontier: 'openai/gpt-6.2-astra',
+  glm: 'z-ai/glm-5.3',
 };
 
 class NeedsFallback extends Error {}
@@ -33,10 +34,22 @@ async function rewriteFiles(method, original, patch, complete) {
   const parsed = parseDiffPerFile(patch);
   // A file-level rewrite can still try an edit in a format the diff parser missed.
   // Only original paths and edit text are available to the model.
-  const targets = parsed.length ? parsed : Object.keys(original).map((path) => [path, patch]);
+  const paths = Object.keys(original);
+  const targets = parsed.length ? parsed : paths.map((path) => [path, patch]);
   if (!targets.length) throw new Refusal('No target file');
   const files = { ...original };
-  await Promise.all(targets.map(async ([path, filePatch]) => {
+  await Promise.all(targets.map(async ([destination, filePatch]) => {
+    // A unified diff can label its second file after.c or include a timestamp.
+    // In an existing-file edit, prefer an existing destination, then the source
+    // path in the --- header, then the sole supplied input. Keep creations and
+    // explicit git renames distinct.
+    const oldPath = /^--- ([^\t\n]+)/m.exec(filePatch)?.[1]?.replace(/^a\//, '');
+    const modifies = oldPath && oldPath !== '/dev/null' && !/^rename (from|to) /m.test(filePatch);
+    let path = destination;
+    if (modifies && !Object.hasOwn(original, destination)) {
+      if (Object.hasOwn(original, oldPath)) path = oldPath;
+      else if (paths.length === 1 && targets.length === 1) path = paths[0];
+    }
     if (parsed.length && filePatch.split('\n').includes('+++ /dev/null')) {
       delete files[path];
       return;
@@ -59,7 +72,7 @@ async function rewriteFiles(method, original, patch, complete) {
 export async function measure(method, item, request) {
   const calls = [];
   const inFlight = [];
-  let fallbackFiles = 0;
+  const fallbackPaths = new Set();
   function complete(input) {
     const call = { model: input.model, usd: null };
     calls.push(call);
@@ -89,10 +102,10 @@ export async function measure(method, item, request) {
     if (method === 'smartapply' || method === 'offline') {
       output = await smartapply(item.patch, item.original, {
         model: models.smartapply,
-        callLlmForApply: (path, content, diff, model) => {
-          fallbackFiles++;
+        callLlmForApply: (path, content, diff, model, options) => {
+          fallbackPaths.add(path);
           if (method === 'offline') throw new NeedsFallback();
-          return callLlmForApply(path, content, diff, model, { callLlm: complete });
+          return callLlmForApply(path, content, diff, model, { ...options, callLlm: complete });
         },
       });
     } else {
@@ -113,24 +126,24 @@ export async function measure(method, item, request) {
   else if (failure) outcome = 'error';
   else if (isDeepStrictEqual(output, item.expected)) outcome = 'correct';
   else outcome = 'wrong';
-  return { id: item.id, method, outcome, fallbackFiles, ms, calls,
-    ...(outcome === 'error' && { error: failure.message }) };
+  return { id: item.id, method, outcome, fallbackFiles: fallbackPaths.size, ms, calls,
+    ...(outcome === 'error' && { error: failure.message, httpStatus: failure.httpStatus }) };
 }
 
 export function table(rows) {
   const lines = [
-    '| Method | Exact / applies | Accuracy | Wrong | Refused | Deferred | API calls | p50 ms | p95 ms | USD / 1k applies |',
-    '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+    '| Method | Exact / applies | Accuracy | Wrong | Refused | Deferred | Errors | API calls | p50 ms | p95 ms | USD / 1k applies |',
+    '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
   ];
   for (const method of new Set(rows.map((row) => row.method))) {
     const group = rows.filter((row) => row.method === method);
-    if (group.some((row) => row.outcome === 'error')) throw new Error('Incomplete run');
     const count = (outcome) => group.filter((row) => row.outcome === outcome).length;
     const times = group.map((row) => row.ms).sort((a, b) => a - b);
     const percentile = (p) => times[Math.ceil(p * times.length) - 1].toFixed(3);
     const calls = group.flatMap((row) => row.calls);
     const usd = calls.reduce((sum, call) => sum + call.usd, 0);
-    lines.push(`| ${method} | ${count('correct')} / ${group.length} | ${(100 * count('correct') / group.length).toFixed(1)}% | ${count('wrong')} | ${count('refused')} | ${count('deferred')} | ${calls.length} | ${percentile(0.5)} | ${percentile(0.95)} | ${(1000 * usd / group.length).toFixed(4)} |`);
+    const cost = calls.every((call) => Number.isFinite(call.usd)) ? (1000 * usd / group.length).toFixed(4) : 'unknown';
+    lines.push(`| ${method} | ${count('correct')} / ${group.length} | ${(100 * count('correct') / group.length).toFixed(1)}% | ${count('wrong')} | ${count('refused')} | ${count('deferred')} | ${count('error')} | ${calls.length} | ${percentile(0.5)} | ${percentile(0.95)} | ${cost} |`);
   }
   return lines.join('\n');
 }
