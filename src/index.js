@@ -6,6 +6,7 @@
  */
 
 export { generateDiff, smartapply, buildEnvironment, callLlmForDiff, callLlmForApply, callLlmForApplyWithThink, SmartApplyError } from './gptdiff.js';
+export { transform } from './transform.js';
 export {
   filterRelevant,
   RelevanceCache,

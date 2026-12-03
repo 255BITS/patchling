@@ -1,3 +1,4 @@
+export { transform } from "./transform.js";
 export * as oauth from "./oauth.js";
 export type RelevanceDecision = import("./filter.js").RelevanceDecision;
 export type FilterRelevantResult = import("./filter.js").FilterRelevantResult;
