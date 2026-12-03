@@ -15,7 +15,7 @@ See it in action: **[patchling.app](https://patchling.app)** (live demo on the h
 > **The family** —
 > [**patchling.app**](https://patchling.app) (project home + live demo) ·
 > **patchling** (this package — the browser/Node runtime, [npm](https://www.npmjs.com/package/patchling)) ·
-> [**patchling for Python**](https://github.com/255BITS/patchling-py) (library + CLI, [PyPI](https://pypi.org/project/patchling/)) ·
+> [**patchling for Python**](https://github.com/255BITS/patchling-py) (library + CLI, [docs](https://gptdiff.255labs.xyz/), [PyPI](https://pypi.org/project/patchling/)) ·
 > [**nanoodle.com**](https://nanoodle.com) (visual AI workflow editor built on it)
 
 ```js
@@ -185,6 +185,8 @@ Low-level helpers are also exported: `generatePkce`, `buildAuthorizeUrl`, `excha
 
 ## API
 
+Pass an `AbortSignal` as `opts.signal` to `generateDiff`, `smartapply`, or `filterRelevant`. Aborting rejects the operation with `AbortError`, closes active streams, and stops queued requests and retries. Injected model clients receive the same signal so they can cancel their own work.
+
 ### `buildEnvironment(files, opts?) → string`
 
 The builder estimates the token count of the serialized environment, including filenames, headers and separators, after applying any relevance decisions. The estimate is one token per four Unicode code points, rounded up. Allow room in your model's context window for instructions, the task and the response.
@@ -255,6 +257,7 @@ A pallets/flask labeling pass has been described as recall 1.0 for `xiaomi/mimo-
 Applies a diff to an in-memory file map with per-file, LLM-assisted conflict resolution (runs files concurrently). Handles creation, modification, and deletion; `<think>…</think>` and reasoning preambles are stripped automatically. Returns a **new** map; deleted files are omitted.
 
 - `opts.model`, `opts.apiKey`, `opts.baseUrl`, `opts.maxTokens`
+- `opts.concurrency` — maximum files processed at once. Pass a positive integer. The default is 8.
 - `opts.onToken` — `(text, path) => void` streaming callback for LLM-resolved files. Files stream concurrently, so calls for different files interleave; use the `path` argument to demultiplex. Files applied by the deterministic fast path emit no tokens.
 - `opts.callLlmForApply` — inject a custom/mock single-file applier.
 
@@ -274,6 +277,28 @@ Each parsed path has one outcome in diff order. `clean` means the patch applied 
 the model's rewrite was accepted. A `deleted` path is omitted from `updated`.
 A `failed` path keeps its original content or stays absent if it was new.
 The `error` field holds the failure message on failure and `null` on success.
+
+### `transform(files, goal, { verify, maxRounds })`
+
+Generate a diff, apply it in memory, and check the result. This example stops as soon as the generated file is valid JSON with the requested value.
+
+```js
+import { transform } from 'patchling';
+
+const result = await transform({ 'config.json': '{}' }, 'Set the port to 8080', {
+  maxRounds: 3,
+  verify(files) {
+    const config = JSON.parse(files['config.json']);
+    if (config.port !== 8080) return 'Expected port 8080';
+  },
+});
+if (result.verified) console.log(result.files['config.json']);
+else console.error(result.log.at(-1).error);
+```
+
+`verify` receives a copy of the latest file map and can be async. Return `true` or `undefined` to pass. Return `false` or a diagnostic string, or throw an error, to request another round. Each retry uses the current files, the original goal and the latest failure. A `SmartApplyError` retries from the last applied files. Provider errors propagate.
+
+`maxRounds` is a positive integer and defaults to 3. The result contains `files`, `verified`, and a `log` of `{ round, diff, error }` entries, numbered from 1. A passing round has `error: null`. On exhaustion, `verified` is false and `files` holds the last applied candidate. Use the optional `generate` and `apply` options objects to configure `generateDiff` and `smartapply` separately.
 
 ### `applyDiff(files, diffText) → { changed, files }`
 Deterministic, no-LLM patch application (the strict "basic" applier). `changed` is `true` iff something was created, modified, or deleted; `files` is the updated map (equal to the input on failure — no partial writes).

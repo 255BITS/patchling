@@ -100,6 +100,7 @@ export function isIgnoredPath(filePath: string, patterns?: string[]): boolean;
  * @param {(decision: RelevanceDecision) => void} [opts.onDecision] called as each file finishes (completion order)
  * @param {string} [opts.apiKey] `PATCHLING_LLM_API_KEY` when omitted
  * @param {string} [opts.baseUrl] `PATCHLING_LLM_BASE_URL` when omitted
+ * @param {AbortSignal} [opts.signal] cancels classification and retry waits
  * @param {Function} [opts.callLlm] injectable client (tests)
  * @returns {Promise<FilterRelevantResult>}
  * @throws {TypeError} when an option uses the Python snake_case name (`on_binary`, `max_bytes`, ...)
@@ -124,6 +125,7 @@ export function filterRelevant(files: Record<string, string | Uint8Array>, task:
     onDecision?: (decision: RelevanceDecision) => void;
     apiKey?: string;
     baseUrl?: string;
+    signal?: AbortSignal;
     callLlm?: Function;
 }): Promise<FilterRelevantResult>;
 /**
