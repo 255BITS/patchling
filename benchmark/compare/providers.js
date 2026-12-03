@@ -21,10 +21,10 @@ export async function discover(methods, fetchImpl = fetch) {
     if (!entry) throw new Error(`Unavailable model: ${model}`);
     let price = entry.pricing;
     let provider;
-    if (method === 'smartapply') {
+    if (method === 'smartapply' || method === 'glm') {
       // Pin the same weights and provider across runs; automatic cheapest routing
       // can change the backend on each request, even on a single case.
-      provider = 'deepinfra';
+      provider = method === 'glm' ? 'reka' : 'deepinfra';
       const url = 'https://api.nano-gpt.com/api/models/' + encodeURIComponent(model) + '/providers';
       const response = await fetchImpl(url, { redirect: 'error', signal: AbortSignal.timeout(30_000) });
       if (!response.ok) throw new Error(`Provider discovery HTTP ${response.status}`);
@@ -70,7 +70,7 @@ export function meteredClient(routes, { budget, maxTokens, record, fetchImpl = f
       body.provider.max_price = { prompt: route.input, completion: route.output };
     }
     if (!morph) body.tool_choice = 'none';
-    if (model === models.frontier) body.reasoning_effort = 'low';
+    if (model === models.frontier || model === models.glm) body.reasoning_effort = 'low';
     const short = inputBound + maxTokens < route.price.highContextThresholdTokens;
     const inputRate = short ? route.shortInput : route.input;
     const outputRate = short ? route.price.completion : route.output;
@@ -89,7 +89,9 @@ export function meteredClient(routes, { budget, maxTokens, record, fetchImpl = f
     if (!response.ok) {
       const code = (await response.json().catch(() => ({}))).error?.code;
       const detail = typeof code === 'string' && /^[a-z0-9_-]{1,80}$/i.test(code) ? ' ' + code : '';
-      throw new Error(`Inference HTTP ${response.status}${detail} (${model})`);
+      const error = new Error(`Inference HTTP ${response.status}${detail} (${model})`);
+      error.httpStatus = response.status;
+      throw error;
     }
     const data = await response.json();
     const billing = data.x_nanogpt_pricing;

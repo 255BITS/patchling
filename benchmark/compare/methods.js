@@ -6,6 +6,7 @@ export const models = {
   smartapply: 'deepseek/deepseek-v4.1-flash-1017',
   morph: 'morph/morph-v3-fast',
   frontier: 'openai/gpt-6.2-astra',
+  glm: 'z-ai/glm-5.3',
 };
 
 class NeedsFallback extends Error {}
@@ -114,23 +115,23 @@ export async function measure(method, item, request) {
   else if (isDeepStrictEqual(output, item.expected)) outcome = 'correct';
   else outcome = 'wrong';
   return { id: item.id, method, outcome, fallbackFiles, ms, calls,
-    ...(outcome === 'error' && { error: failure.message }) };
+    ...(outcome === 'error' && { error: failure.message, httpStatus: failure.httpStatus }) };
 }
 
 export function table(rows) {
   const lines = [
-    '| Method | Exact / applies | Accuracy | Wrong | Refused | Deferred | API calls | p50 ms | p95 ms | USD / 1k applies |',
-    '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+    '| Method | Exact / applies | Accuracy | Wrong | Refused | Deferred | Errors | API calls | p50 ms | p95 ms | USD / 1k applies |',
+    '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
   ];
   for (const method of new Set(rows.map((row) => row.method))) {
     const group = rows.filter((row) => row.method === method);
-    if (group.some((row) => row.outcome === 'error')) throw new Error('Incomplete run');
     const count = (outcome) => group.filter((row) => row.outcome === outcome).length;
     const times = group.map((row) => row.ms).sort((a, b) => a - b);
     const percentile = (p) => times[Math.ceil(p * times.length) - 1].toFixed(3);
     const calls = group.flatMap((row) => row.calls);
     const usd = calls.reduce((sum, call) => sum + call.usd, 0);
-    lines.push(`| ${method} | ${count('correct')} / ${group.length} | ${(100 * count('correct') / group.length).toFixed(1)}% | ${count('wrong')} | ${count('refused')} | ${count('deferred')} | ${calls.length} | ${percentile(0.5)} | ${percentile(0.95)} | ${(1000 * usd / group.length).toFixed(4)} |`);
+    const cost = calls.every((call) => Number.isFinite(call.usd)) ? (1000 * usd / group.length).toFixed(4) : 'unknown';
+    lines.push(`| ${method} | ${count('correct')} / ${group.length} | ${(100 * count('correct') / group.length).toFixed(1)}% | ${count('wrong')} | ${count('refused')} | ${count('deferred')} | ${count('error')} | ${calls.length} | ${percentile(0.5)} | ${percentile(0.95)} | ${cost} |`);
   }
   return lines.join('\n');
 }
