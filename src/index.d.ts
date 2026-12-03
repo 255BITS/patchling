@@ -1,3 +1,4 @@
+export { transform } from "./transform.js";
 export * as oauth from "./oauth.js";
 export type SmartApplyDetailedResult = import("./gptdiff.js").SmartApplyDetailedResult;
 export type SmartApplyFileResult = import("./gptdiff.js").SmartApplyFileResult;

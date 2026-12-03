@@ -606,7 +606,7 @@ diff = generate_diff(env, task)
 updated = smartapply(diff, files)</pre>
     </div>
   </div>
-  <p class="lead" style="margin-top:1rem">Each decision is <code class="inline">{ path, decision, reason, raw, tokens, promptTokens, completionTokens, cached, skippedReason, error, failedOpen }</code>. <code class="inline">decision</code> is <code class="inline">yes</code> or <code class="inline">no</code>. A leading standalone yes or no is required; other wording fails open and is not cached. <code class="inline">skippedReason</code> is <code class="inline">binary</code>, <code class="inline">oversize</code>, <code class="inline">truncated</code>, <code class="inline">ignored</code>, or null. The default model is <code class="inline">xiaomi/mimo-v2.6-flash</code> (<code class="inline">PATCHLING_FILTER_MODEL</code>). The cache key hashes prompt version 3, the model, the output-token limit, the reasoning effort actually sent, the task, the file path, the mode (`full`, `truncated`, or `binary`), the preview note, and the body that was sent (`byteLength:utf8` for each field). Token estimates use `ceil(code points / 4)`. Python uses the same fields in snake_case (<code class="inline">skipped_reason</code>, <code class="inline">prompt_tokens</code>, <code class="inline">failed_open</code>, <code class="inline">max_bytes</code>, <code class="inline">max_tokens</code>, <code class="inline">on_oversize</code>, <code class="inline">on_binary</code>). Reported Flask recall 1.0 and 0.8× token figures are UNVERIFIED.</p>
+  <p class="lead" style="margin-top:1rem">Each decision is <code class="inline">{ path, decision, reason, raw, tokens, promptTokens, completionTokens, cached, skippedReason, error, failedOpen }</code>. <code class="inline">decision</code> is <code class="inline">yes</code> or <code class="inline">no</code>. A leading standalone yes or no is required; other wording fails open and is not cached. <code class="inline">skippedReason</code> is <code class="inline">binary</code>, <code class="inline">oversize</code>, <code class="inline">truncated</code>, <code class="inline">ignored</code>, or null. The default model is <code class="inline">xiaomi/mimo-v2.6-flash</code> (<code class="inline">PATCHLING_FILTER_MODEL</code>). The cache key hashes prompt version 4, the model, the output-token limit, the reasoning effort actually sent, the task, the file path, the mode (`full`, `truncated`, or `binary`), the preview note, and the body that was sent (`byteLength:utf8` for each field). Token estimates use `ceil(code points / 4)`. Python uses the same fields in snake_case (<code class="inline">skipped_reason</code>, <code class="inline">prompt_tokens</code>, <code class="inline">failed_open</code>, <code class="inline">max_bytes</code>, <code class="inline">max_tokens</code>, <code class="inline">on_oversize</code>, <code class="inline">on_binary</code>). Reported Flask recall 1.0 and 0.8× token figures are UNVERIFIED.</p>
 </section>
 
 <section id="why">
@@ -712,7 +712,7 @@ from patchling import (
       <div class="links">
         <a href="https://github.com/255BITS/patchling-py" target="_blank" rel="noopener">GitHub</a>
         <a href="https://pypi.org/project/patchling/" target="_blank" rel="noopener">PyPI</a>
-        <a href="https://255bits.github.io/patchling-py" target="_blank" rel="noopener">Docs</a>
+        <a href="https://gptdiff.255labs.xyz/" target="_blank" rel="noopener">Docs</a>
       </div>
     </div>
   </div>
@@ -724,7 +724,7 @@ from patchling import (
     <span><b>patchling</b> · MIT</span>
     <span>built by <a href="https://255labs.xyz" target="_blank" rel="noopener">255labs</a></span>
     <span>powers <a href="https://nanoodle.com" target="_blank" rel="noopener">nanoodle.com</a></span>
-    <span>formerly <a href="https://github.com/255BITS/gptdiff" target="_blank" rel="noopener">gptdiff</a></span>
+    <span>formerly <a href="https://github.com/255BITS/patchling-py" target="_blank" rel="noopener">gptdiff</a></span>
     <span><a href="https://255bits.github.io/patchling-examples/" target="_blank" rel="noopener">live demos</a></span>
   </div>
 </footer>
