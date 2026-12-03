@@ -1,10 +1,10 @@
 # Proposed hosted smartapply API
 
-A team that already generates diffs could call `POST https://api.patchling.app/v1/apply` from its backend. Patchling would manage the model provider and return edited files for the caller to review. One apply takes one diff across one or more UTF-8 text files.
+A team that already generates diffs could call `POST https://api.patchling.app/v1/apply` from its backend. Patchling would manage the model provider and return edited files for review. One apply takes one diff across one or more UTF-8 text files.
 
 ## Request and result
 
-Authenticate with a tenant-scoped bearer token and supply an `Idempotency-Key`. This request changes a title from “Draft” to “Ready”.
+The caller supplies a tenant-scoped bearer token and an `Idempotency-Key`. This request changes a title from “Draft” to “Ready”.
 
 ```json
 {
@@ -14,25 +14,24 @@ Authenticate with a tenant-scoped bearer token and supply an `Idempotency-Key`. 
 }
 ```
 
-This diff applies deterministically. The service would return HTTP 200 with the complete updated file map and the chargeable unit count.
+The diff applies deterministically. HTTP 200 would return the complete updated map and usage.
 
 ```json
-{
-  "files": { "title.txt": "Ready\n" },
-  "usage": { "llm_files": 0, "billable_applies": 0 }
-}
+{"files": {"title.txt": "Ready\n"}, "usage": {"llm_files": 0, "billable_applies": 0}}
 ```
 
-Try smartapply’s deterministic path per file. If any file needs a model, the default `allow_llm: false` returns `422 fallback_required` with the unresolved paths. With explicit opt-in, send only those files and their patches to the configured provider. Use `smartapplyDetailed` to distinguish clean, adapted, deleted, model-repaired and failed files. Return the updated map, omitting deleted files, only if all files succeeded. The caller decides whether to persist the edits.
+Try deterministic apply per file. With the default `allow_llm: false`, return `422 fallback_required` and the unresolved paths if any file needs a model. With opt-in, send only each unresolved file and its patch to the configured provider. Use `smartapplyDetailed` to check every result. Return the updated map, omitting deleted files, only when every file succeeds. The caller decides whether to persist the edits.
 
 ## Billing and retries
 
-A deterministic apply is free. Charge one unit for a successful request that used a model, even if several files needed repair. Failed requests cost the caller zero. Bound request bytes, file count and provider input/output tokens per request. Reserve tenant quota before making a provider call.
+Deterministic applies and failed requests are free. A successful request that used a model consumes one billable apply across all its files. Bound request bytes, file count and provider input/output tokens. Reserve tenant quota before a model call.
 
-Reserve each idempotency key per tenant and bind it to the request body. Concurrent or repeated submissions share one result and charge. Reusing a key with a different body returns `409`. Store the result encrypted for a disclosed retry window, expire it afterwards, and keep file contents and diffs out of logs.
+Reserve each idempotency key per tenant and bind it to the request body. Concurrent retries share one result and charge. Reusing a key with a different body returns `409`. Keep the result encrypted for the disclosed retry window, then expire it. Omit files and diffs from logs.
 
 ## Cost per apply
 
-For a G05 smartapply run, let **N** be distinct attempted requests, **B** successful requests that used a model and **S** total provider spend in USD, including failed attempts and internal retries. Average provider cost per incoming apply is **S/N**. Divide G05’s USD per 1,000 attempted applies by 1,000 to get this figure. To cover both free and metered traffic, the break-even price per billable apply is **(S + hosting cost for all N requests) / B**, provided B is positive.
+For **N** distinct requests, **B** successful requests that used a model and **S** total provider spend in USD (including failures and retries), provider cost per incoming apply is **S/N**. Break-even price per billable apply is **(S + hosting cost for all N requests) / B**, when B is positive.
 
-G05’s offline comparison on 128 generated diffs returned 98 exact file maps, deferred 23 requests to fallback and graded 7 other outcomes as refused or wrong. With model calls disabled, S and B were both zero. Paid fallback cost, success rate and hosting cost remain unknown. A live G05 result should identify the corpus revision, model, N, B and S before it informs pricing. [Corpus used on 2026-12-03](https://github.com/255BITS/patchling/blob/8299976c05c4ebaac0a9c9e02f494532d0847386/benchmark/diff-corpus.json)
+G05’s generated corpus deferred 23 of 128 diffs with fallback disabled (98 exact file maps). On two hand-checked C edits, smartapply returned one incorrect deterministic edit at zero provider cost and one exact model repair. With DeepSeek V4.1 Flash pinned to DeepInfra, **N = 2, B = 1 and S = $0.000539931**. That is **$0.0002699655 per incoming apply** and **$0.000539931 per billable apply** before hosting. GPT-6.2 Astra’s whole-file rewrite also matched one of two and averaged $0.04476305 per apply.
+
+Two earlier auto-routed fallback attempts returned HTTP 500 with unknown charges. The pinned-route result excludes those attempts. Production fallback frequency, failure costs and hosting cost remain open. [G05 measurements and per-case results](https://github.com/255BITS/patchling/blob/f17b8fceb23902562df35f7fd7a3423a861c3507/docs/fast-apply-comparison.md#pilot-on-verified-rescued-patches)
