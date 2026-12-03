@@ -1509,3 +1509,18 @@ test('code-point truncation keeps a whole emoji, CJK run, and combining mark', a
   assert.equal(countTokens('中'), 1);
   assert.equal(countTokens('e\u0301'), 1);
 });
+
+test('a truncated no from an injected client cannot exclude the file or enter the cache', async () => {
+  let calls = 0;
+  const files = { 'a.py': 'text' };
+  const opts = { apiKey: 'test', cache: new RelevanceCache(), callLlm: async () => {
+    calls++;
+    return { choices: [{ message: { content: 'no' }, finish_reason: calls === 1 ? 'length' : 'stop' }] };
+  } };
+  const first = await filterRelevant(files, 'task', opts);
+  assert.deepEqual(first.files, files);
+  assert.equal(first.decisions[0].failedOpen, true);
+  const next = await filterRelevant(files, 'task', opts);
+  assert.deepEqual(next.files, {});
+  assert.equal(calls, 2);
+});

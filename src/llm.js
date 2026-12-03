@@ -82,6 +82,7 @@ async function consumeSseStream(resp, onToken, signal) {
   let content = '';
   let usage = null;
   let dataLines = [];
+  let endedWithCR = false;
   let finishReason = null;
 
   // Dispatch one SSE event; returns true when the [DONE] sentinel is seen.
@@ -94,17 +95,19 @@ async function consumeSseStream(resp, onToken, signal) {
     try {
       json = JSON.parse(payload);
     } catch {
-      return false; // ignore keep-alives / unparseable fragments
+      if (!payload.trim()) return false;
+      throw incompleteCompletion('Invalid JSON data in LLM stream.');
     }
     if (json.error) {
       throw new Error(`LLM API error (stream): ${JSON.stringify(json.error)}`);
     }
     const reason = json.choices?.[0]?.finish_reason;
+    const text = json.choices?.[0]?.delta?.content;
+    if (finishReason != null && text) throw incompleteCompletion('Received content after the final choice.');
     if (reason != null) {
       rejectIncompleteReason(reason);
       finishReason = reason;
     }
-    const text = json.choices?.[0]?.delta?.content;
     if (typeof text === 'string' && text.length) {
       content += text;
       onToken(text);
@@ -115,8 +118,7 @@ async function consumeSseStream(resp, onToken, signal) {
   };
 
   // Process one line; returns true when the stream is logically finished.
-  const handleLine = (rawLine) => {
-    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+  const handleLine = (line) => {
     if (line === '') return dispatch(); // blank line terminates an event
     if (line.startsWith('data:')) {
       dataLines.push(line.startsWith('data: ') ? line.slice(6) : line.slice(5));
@@ -143,7 +145,12 @@ async function consumeSseStream(resp, onToken, signal) {
       const { value, done } = await reader.read();
       throwIfAborted(signal);
       if (done) break;
-      buffer += decoder.decode(value, { stream: true });
+      let chunk = decoder.decode(value, { stream: true });
+      if (!chunk) continue;
+      // A CR ends the line immediately. Consume its optional LF even across reads.
+      if (endedWithCR && chunk.startsWith('\n')) chunk = chunk.slice(1);
+      endedWithCR = chunk.endsWith('\r');
+      buffer += chunk.replace(/\r\n?/g, '\n');
       let idx;
       while ((idx = buffer.indexOf('\n')) !== -1) {
         const line = buffer.slice(0, idx);
@@ -178,7 +185,8 @@ function incompleteCompletion(message) {
   return error;
 }
 
-function rejectIncompleteReason(reason) {
+/** @param {unknown} reason */
+export function rejectIncompleteReason(reason) {
   if (reason === 'length' || reason === 'content_filter') {
     throw incompleteCompletion(`LLM completion was incomplete (finish_reason: ${reason}).`);
   }
@@ -230,6 +238,21 @@ export async function callLlm({
   }
   const url = baseUrl || DEFAULT_BASE_URL;
 
+  async function post(endpoint, headers, body) {
+    for (let attempt = 0; ; attempt++) {
+      const resp = await withSignal(signal, () => doFetch(endpoint, { method: 'POST', signal, headers, body }));
+      const transient = resp.status === 429 || (resp.status >= 500 && resp.status < 600);
+      if (resp.ok || !transient || attempt >= maxRetries) return resp;
+      // Release the previous response before scheduling the next attempt.
+      // A slow transport cancellation must not hold the retry or an abort.
+      resp.body?.cancel?.()?.catch(() => {});
+      const retryAfter = resp.headers.get?.('retry-after');
+      const seconds = retryAfter?.trim() ? Number(retryAfter) : NaN;
+      const waitMs = Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : retryBaseMs * 2 ** attempt;
+      await waitForRetry(Math.min(waitMs, 30_000), signal);
+    }
+  }
+
   if (url.includes('api.anthropic.com')) {
     const anthropicUrl = 'https://api.anthropic.com/v1/messages';
     let systemMessage = null;
@@ -246,26 +269,29 @@ export async function callLlm({
       data.temperature = 1;
       data.thinking = { budget_tokens: budgetTokens, type: 'enabled' };
     }
-    const resp = await withSignal(signal, () => doFetch(anthropicUrl, {
-      signal,
-      method: 'POST',
-      headers: {
-        'x-api-key': apiKey,
-        'Content-Type': 'application/json',
-        'anthropic-version': '2023-06-01',
-      },
-      body: JSON.stringify(data),
-    }));
+    const resp = await post(anthropicUrl, {
+      'x-api-key': apiKey,
+      'Content-Type': 'application/json',
+      'anthropic-version': '2023-06-01',
+    }, JSON.stringify(data));
+    if (!resp.ok) {
+      const body = await withSignal(signal, () => resp.text().catch(() => ''));
+      throw new Error(`Anthropic request failed (${resp.status}): ${body}`);
+    }
     const responseData = await withSignal(signal, () => resp.json());
     if (responseData.error) {
       throw new Error(`Error from Anthropic API: ${JSON.stringify(responseData)}`);
     }
+    const reason = responseData.stop_reason;
+    if (['max_tokens', 'model_context_window_exceeded', 'pause_turn', 'refusal'].includes(reason)) {
+      throw incompleteCompletion(`LLM completion was incomplete (stop_reason: ${reason}).`);
+    }
     const thinkingItems = responseData.content.filter((c) => c.type === 'thinking').map((c) => c.thinking);
     const textItems = responseData.content.filter((c) => c.type === 'text').map((c) => c.text);
     if (!textItems.length) throw new Error("No 'text' type found in response content");
-    let messageContent = textItems[0];
+    let messageContent = textItems.join('');
     if (thinkingItems.length) {
-      messageContent = `<think>${thinkingItems[0]}</think>\n${messageContent}`;
+      messageContent = `<think>${thinkingItems.join('')}</think>\n${messageContent}`;
     }
     const inputTokens = responseData.usage.input_tokens;
     const outputTokens = responseData.usage.output_tokens;
@@ -291,26 +317,10 @@ export async function callLlm({
     // Streaming: ask for SSE deltas plus a final usage chunk.
     ...(onToken ? { stream: true, stream_options: { include_usage: true } } : {}),
   });
-  let resp;
-  for (let attempt = 0; ; attempt++) {
-    resp = await withSignal(signal, () => doFetch(endpoint, {
-      signal,
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: requestBody,
-    }));
-    // Retry transient overload / rate-limit / server errors with backoff.
-    const transient = resp.status === 429 || resp.status >= 500;
-    if (resp.ok || !transient || attempt >= maxRetries) break;
-    const retryAfter = parseFloat(resp.headers.get?.('retry-after'));
-    const waitMs = Number.isFinite(retryAfter)
-      ? Math.min(retryAfter * 1000, 30000)
-      : Math.min(retryBaseMs * 2 ** attempt, 30000);
-    await waitForRetry(waitMs, signal);
-  }
+  const resp = await post(endpoint, {
+    Authorization: `Bearer ${apiKey}`,
+    'Content-Type': 'application/json',
+  }, requestBody);
   if (!resp.ok) {
     const body = await withSignal(signal, () => resp.text().catch(() => ''));
     throw new Error(`LLM request failed (${resp.status}) from ${domainForUrl(url)}: ${body}`);

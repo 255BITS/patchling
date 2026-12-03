@@ -87,3 +87,59 @@ for (const complete of [true, false]) {
     assert.deepEqual(stream.state, { cancelled: 1, released: 1 });
   });
 }
+
+test('a malformed content event cannot silently drop a fragment before DONE', async () => {
+  const stream = response([frame({ choices: [{ delta: { content: 'prefix' } }] }),
+    'data: {"choices":\n\ndata: [DONE]\n\n']);
+  await assert.rejects(callLlm({ ...options, onToken() {}, fetchImpl: async () => stream.value }),
+    { name: 'IncompleteCompletionError' });
+  assert.deepEqual(stream.state, { cancelled: 1, released: 1 });
+});
+
+test('CR and split CRLF frame content and usage without duplicate dispatch', async () => {
+  const stream = response([': comment\r', '\ndata: {"choices":\r', 'data: [{"delta":{"content":"ok"}}]}\r\r',
+    'data: {"choices":[],"usage":{"total_tokens":4}}\r', '\n\r', '\ndata: [DONE]\r\r']);
+  const tokens = [];
+  const result = await callLlm({ ...options, onToken: t => tokens.push(t), fetchImpl: async () => stream.value });
+  assert.deepEqual(tokens, ['ok']);
+  assert.equal(result.usage.total_tokens, 4);
+});
+
+for (const reason of ['max_tokens', 'refusal', 'model_context_window_exceeded', 'pause_turn']) {
+  test(`Anthropic ${reason} cannot publish a partial text result`, async () => {
+    await assert.rejects(callLlm({ ...options, baseUrl: 'https://api.anthropic.com',
+      fetchImpl: async () => Response.json({ stop_reason: reason, usage: { input_tokens: 2, output_tokens: 5 },
+        content: [{ type: 'text', text: 'partial' }] }),
+    }), { name: 'IncompleteCompletionError' });
+  });
+}
+
+test('Anthropic retries a transient response and assembles every text block in order', async () => {
+  let requests = 0, cancelled = 0;
+  const reply = await callLlm({ ...options, baseUrl: 'https://api.anthropic.com', maxRetries: 1,
+    fetchImpl: async () => ++requests === 1
+      ? { ok: false, status: 503, headers: new Headers({ 'retry-after': '0' }),
+          body: { async cancel() { cancelled++; } }, json: async () => ({ error: 'busy' }) }
+      : Response.json({ stop_reason: 'end_turn', content: [{ type: 'text', text: 'first\n' },
+        { type: 'text', text: 'second' }], usage: { input_tokens: 1, output_tokens: 2 } }),
+  });
+  assert.equal(reply.choices[0].message.content, 'first\nsecond');
+  assert.equal(requests, 2);
+  assert.equal(cancelled, 1);
+});
+
+test('injected generation and repair clients cannot return a length-limited choice as complete', async () => {
+  const { callLlmForApply } = await import('../src/gptdiff.js');
+  const callLlm = async () => ({ choices: [{ message: { content: 'prefix' }, finish_reason: 'length' }] });
+  await assert.rejects(generateDiff('source', 'edit', { callLlm }), { name: 'IncompleteCompletionError' });
+  await assert.rejects(callLlmForApply('f', 'before', 'diff', 'test', { callLlm }), { name: 'IncompleteCompletionError' });
+});
+
+test('a final choice accepts its last token but rejects later content', async () => {
+  const stream = response([frame({ choices: [{ delta: { content: 'final' }, finish_reason: 'stop' }] }),
+    frame({ choices: [{ delta: { content: 'late' } }] }) + 'data: [DONE]\n\n']);
+  const tokens = [];
+  await assert.rejects(callLlm({ ...options, onToken: t => tokens.push(t), fetchImpl: async () => stream.value }),
+    { name: 'IncompleteCompletionError' });
+  assert.deepEqual(tokens, ['final']);
+});

@@ -179,3 +179,24 @@ test('filterRelevant can abort a pending cache read before contacting the provid
   controller.abort();
   await assert.rejects(result, abortError);
 });
+
+for (const phase of ['generate', 'apply']) {
+  test(`${phase} ignores tokens emitted by a client after cancellation`, async () => {
+    const controller = new AbortController(), tokens = [], started = Promise.withResolvers();
+    const client = options => {
+      started.resolve(options.onToken);
+      return new Promise(() => {});
+    };
+    const options = { signal: controller.signal, onToken: text => tokens.push(text) };
+    const pending = phase === 'generate'
+      ? generateDiff('files', 'edit', { ...options, callLlm: client })
+      : smartapply('--- a/f\n+++ b/f\n@@ -1 +1 @@\n-old\n+new', { f: 'old\n' }, {
+        ...options, forceLlm: true, callLlmForApply: (_p, _o, _d, _m, opts) => client(opts),
+      });
+    const emit = await started.promise;
+    emit('before abort'); controller.abort();
+    await assert.rejects(pending, abortError);
+    emit('late');
+    assert.deepEqual(tokens, ['before abort']);
+  });
+}
