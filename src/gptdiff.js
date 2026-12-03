@@ -26,6 +26,7 @@ import {
 } from './llm.js';
 import { diffToolPrompt, applySystemPrompt, applyReminder, modelUserPrompt } from './prompts.js';
 import { getEnv, DEFAULT_MODEL } from './env.js';
+import { countTokens } from './filter.js';
 
 /**
  * Thrown by {@link smartapply} when it refuses to write a file: the model's
@@ -43,19 +44,6 @@ export class SmartApplyError extends Error {
 }
 
 /**
- * Decisions from `filterRelevant`, or a bare array of them.
- * `null` means "include every file" (the default).
- * @param {object | Array<{ path?: string, decision?: string }> | undefined} opts
- * @returns {Array<{ path?: string, decision?: string }> | null}
- */
-function decisionsFrom(opts) {
-  if (!opts) return null;
-  if (Array.isArray(opts)) return opts;
-  if (Array.isArray(opts.decisions)) return opts.decisions;
-  return null;
-}
-
-/**
  * Rebuild the environment string from a `{ path: content }` map.
  *
  * Opt-in relevance filter: pass `{ decisions }` from `filterRelevant` and
@@ -64,15 +52,33 @@ function decisionsFrom(opts) {
  * is included, in insertion order. Every other file stays out of the
  * string that `generateDiff` sees.
  *
+ * `onTokenEstimate` receives the estimated tokens in the serialized string.
+ * Above `tokenBudget` (default 128,000, null disables), the builder warns
+ * or throws a RangeError when `onOverBudget` is "error".
+ *
  * @param {Record<string, string>} filesDict
- * @param {{ decisions?: Array<{ path?: string, decision?: string }> } | Array<{ path?: string, decision?: string }>} [opts]
- *   `{ decisions }` from `filterRelevant`, or that array itself.
+ * @param {{
+ *   decisions?: Array<{ path?: string, decision?: string }>,
+ *   tokenBudget?: number | null,
+ *   onOverBudget?: 'warn' | 'error',
+ *   onTokenEstimate?: (estimatedTokens: number) => void
+ * } | Array<{ path?: string, decision?: string }>} [opts]
  * @returns {string}
  */
 export function buildEnvironment(filesDict, opts) {
+  const { decisions, tokenBudget = 128_000, onOverBudget = 'warn', onTokenEstimate } =
+    Array.isArray(opts) ? { decisions: opts } : (opts || {});
+  if (tokenBudget !== null && (!Number.isSafeInteger(tokenBudget) || tokenBudget < 0)) {
+    throw new RangeError('tokenBudget must be a non-negative safe integer or null');
+  }
+  if (onOverBudget !== 'warn' && onOverBudget !== 'error') {
+    throw new TypeError('onOverBudget must be "warn" or "error"');
+  }
+  if (onTokenEstimate != null && typeof onTokenEstimate !== 'function') {
+    throw new TypeError('onTokenEstimate must be a function');
+  }
   let entries = Object.entries(filesDict || {});
-  const decisions = decisionsFrom(opts);
-  if (decisions) {
+  if (Array.isArray(decisions)) {
     const yes = new Set();
     for (const decision of decisions) {
       if (decision && decision.decision === 'yes' && decision.path) yes.add(decision.path);
@@ -85,7 +91,18 @@ export function buildEnvironment(filesDict, opts) {
     env.push('Content:');
     env.push(content);
   }
-  return env.join('\n');
+  const environment = env.join('\n');
+  if (tokenBudget !== null || onTokenEstimate) {
+    const estimatedTokens = countTokens(environment);
+    onTokenEstimate?.(estimatedTokens);
+    if (tokenBudget !== null && estimatedTokens > tokenBudget) {
+      const message = `Environment is estimated at ${estimatedTokens} tokens, exceeding the budget of ${tokenBudget}. `
+        + 'Use filterRelevant to select files for the task.';
+      if (onOverBudget === 'error') throw new RangeError(message);
+      console.warn(message);
+    }
+  }
+  return environment;
 }
 
 function resolveModel(model) {
@@ -350,9 +367,33 @@ export async function callLlmForApplyWithThink(filePath, originalContent, fileDi
  *   Provider and network errors propagate unchanged.
  */
 export async function smartapply(diffText, files, opts = {}) {
+  return (await runSmartapply(diffText, files, opts, false)).files;
+}
+
+/**
+ * @typedef {'clean' | 'adapted' | 'llm' | 'deleted'} SmartApplySuccessStatus
+ * @typedef {{path: string, status: SmartApplySuccessStatus, error: null} |
+ *           {path: string, status: 'failed', error: string}} SmartApplyFileResult
+ * @typedef {{files: Record<string, string>, results: SmartApplyFileResult[]}} SmartApplyDetailedResult
+ */
+
+/**
+ * Apply every parsed file and return its outcome in diff order. Failed paths
+ * retain their original contents or stay absent if they were new.
+ * @param {string} diffText
+ * @param {Record<string, string>} files
+ * @param {Parameters<typeof smartapply>[2]} [opts]
+ * @returns {Promise<SmartApplyDetailedResult>}
+ */
+export async function smartapplyDetailed(diffText, files, opts = {}) {
+  return runSmartapply(diffText, files, opts, true);
+}
+
+/** @returns {Promise<SmartApplyDetailedResult>} */
+async function runSmartapply(diffText, files, opts, detailed) {
   const model = resolveModel(opts.model);
   const parsedDiffs = parseDiffPerFile(diffText);
-  const result = { ...files };
+  const result = new Map(Object.entries(files ?? {}));
 
   const applyOpts = {
     apiKey: opts.apiKey,
@@ -361,48 +402,67 @@ export async function smartapply(diffText, files, opts = {}) {
     callLlmForApply: opts.callLlmForApply,
   };
 
-  await Promise.all(
-    parsedDiffs.map(async ([path, patch]) => {
-      const original = Object.prototype.hasOwnProperty.call(result, path) ? result[path] : '';
-      if (patch.includes('+++ /dev/null')) {
-        delete result[path];
-        return;
+  /** @returns {Promise<SmartApplySuccessStatus>} */
+  async function applyFile(path, patch) {
+    const original = result.has(path) ? result.get(path) : '';
+    if (patch.includes('+++ /dev/null')) {
+      result.delete(path);
+      return 'deleted';
+    }
+    // Fast path: try to apply the patch deterministically, no LLM call.
+    // A clean hunk wins first. A rename that the diff's context already
+    // reveals (`user_id` in the hunk, `uid` in the file) is applied from
+    // the +/- lines alone, so the model cannot leave the diff's name behind.
+    if (!opts.forceLlm) {
+      const clean = applyPatchToFile(original, patch);
+      if (clean !== null) {
+        result.set(path, clean);
+        return 'clean';
       }
-      // Fast path: try to apply the patch deterministically, no LLM call.
-      // A clean hunk wins first. A rename that the diff's context already
-      // reveals (`user_id` in the hunk, `uid` in the file) is applied from
-      // the +/- lines alone, so the model cannot leave the diff's name behind.
-      if (!opts.forceLlm) {
-        const deterministic = applyPatchToFile(original, patch)
-          ?? applyAdaptedIdentifiers(original, patch);
-        if (deterministic !== null) {
-          result[path] = deterministic;
-          return;
-        }
+      const adapted = applyAdaptedIdentifiers(original, patch);
+      if (adapted !== null) {
+        result.set(path, adapted);
+        return 'adapted';
       }
-      // Fallback: the patch did not apply cleanly, let the LLM resolve it.
-      // Bind the file path into the stream callback so concurrent per-file
-      // streams can be told apart by the caller: onToken(text, path).
-      const fileOpts = opts.onToken
-        ? { ...applyOpts, onToken: (text) => opts.onToken(text, path) }
-        : applyOpts;
-      const updated = await callLlmForApplyWithThink(path, original, patch, model, fileOpts);
-      const cleaned = stripBadOutput(updated, original);
-      if (!diffOutputViolatesIntent(original, cleaned, patch)) {
-        result[path] = cleaned;
-        return;
-      }
-      // The model copied stale context or edited a line the diff did not
-      // add or remove. Replay only the +/- lines, or refuse the write.
-      const intent = applyIntentIgnoringBadContext(original, patch);
-      if (intent == null || diffOutputViolatesIntent(original, intent, patch)) {
-        throw new SmartApplyError(
-          `smartapply: refusing to write ${JSON.stringify(path)}: the model changed lines the diff did not add or remove`,
-        );
-      }
-      result[path] = intent;
-    }),
-  );
+    }
+    // Fallback: the patch did not apply cleanly, let the LLM resolve it.
+    // Bind the file path into the stream callback so concurrent per-file
+    // streams can be told apart by the caller: onToken(text, path).
+    const fileOpts = opts.onToken
+      ? { ...applyOpts, onToken: (text) => opts.onToken(text, path) }
+      : applyOpts;
+    const updated = await callLlmForApplyWithThink(path, original, patch, model, fileOpts);
+    const cleaned = stripBadOutput(updated, original);
+    if (!diffOutputViolatesIntent(original, cleaned, patch)) {
+      result.set(path, cleaned);
+      return 'llm';
+    }
+    // The model copied stale context or edited a line the diff did not
+    // add or remove. Replay only the +/- lines, or refuse the write.
+    const intent = applyIntentIgnoringBadContext(original, patch);
+    if (intent == null || diffOutputViolatesIntent(original, intent, patch)) {
+      throw new SmartApplyError(
+        `smartapply: refusing to write ${JSON.stringify(path)}: the model changed lines the diff did not add or remove`,
+      );
+    }
+    result.set(path, intent);
+    return 'adapted';
+  }
 
-  return result;
+  const jobs = parsedDiffs.map(([path, patch]) => applyFile(path, patch));
+  if (!detailed) {
+    await Promise.all(jobs);
+    return { files: Object.fromEntries(result), results: [] };
+  }
+
+  const settled = await Promise.allSettled(jobs);
+  /** @type {SmartApplyFileResult[]} */
+  const results = settled.map((outcome, i) => {
+    const path = parsedDiffs[i][0];
+    if (outcome.status === 'fulfilled') return { path, status: outcome.value, error: null };
+    const reason = outcome.reason;
+    const error = reason instanceof Error ? reason.message : String(reason);
+    return { path, status: 'failed', error };
+  });
+  return { files: Object.fromEntries(result), results };
 }

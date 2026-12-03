@@ -633,8 +633,9 @@ function resolveCache(cache) {
  */
 export function countTokens(text) {
   if (text == null || text === '') return 0;
-  const codePoints = Array.from(String(text)).length;
-  if (!codePoints) return 0;
+  // Whole environments can be large. Count without allocating an array per input.
+  let codePoints = 0;
+  for (const _ of String(text)) codePoints++;
   return Math.ceil(codePoints / 4);
 }
 
