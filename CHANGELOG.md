@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `smartapply` now throws `SmartApplyError` as soon as a model rewrite fails
+  validation, including when a deterministic replay could recover the change.
+  This matches Python. A rewrite that collapses a nonblank file also fails.
+
 - Diff generation and model-backed apply use the same prompt contract in Python
   and JavaScript. Diff, apply and relevance requests repeat system instructions
   for the listed Gemini families. The relevance cache uses prompt version 4 so

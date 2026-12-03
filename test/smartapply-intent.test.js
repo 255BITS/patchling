@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { smartapply, applyDiff, callLlmForApply } from '../src/index.js';
+import { smartapply, applyDiff, callLlmForApply, SmartApplyError } from '../src/index.js';
 import { diffOutputViolatesIntent } from '../src/applydiff.js';
 import { gradeSmartapplyCase } from './grade-smartapply-case.js';
 
@@ -48,48 +48,30 @@ test('the live harness cases all apply deterministically', async () => {
   }
 });
 
-test('wrong context: stale lines are not copied and unrelated lines stay', async () => {
-  const c = cases.find((item) => item.id === 'sloppy_wrong_context');
-  const original = c.files['cfg.py'];
-  const corrupt = "TIMEOUT=30\nRETRIES = 5\nDEBUG = false\n";
-  const result = await smartapply(c.diff, { 'cfg.py': original }, {
+async function assertRefused(c, modelOutput) {
+  const files = { ...c.files };
+  let calls = 0;
+  await assert.rejects(smartapply(c.diff, files, {
     forceLlm: true,
-    callLlmForApply: async () => corrupt,
-  });
-  const got = result['cfg.py'];
-  assert.ok(got.includes('RETRIES = 5'));
-  assert.ok(!got.includes('RETRIES = 3'));
-  assert.ok(got.includes('TIMEOUT = 30'));
-  assert.ok(!got.includes('TIMEOUT=30'));
-  assert.ok(got.includes('DEBUG = False'));
-  assert.ok(!got.includes('DEBUG = false'));
-  assert.ok(got.includes("NAME = 'svc'"));
-  assert.equal(c.files['cfg.py'], original, 'input map is not mutated');
-});
+    callLlmForApply: () => {
+      calls++;
+      return modelOutput;
+    },
+  }), SmartApplyError);
+  assert.equal(calls, 1);
+  assert.deepEqual(files, c.files);
+}
 
-test('wrong context: a model that only drops unrelated lines is corrected', async () => {
-  const c = cases.find((item) => item.id === 'sloppy_wrong_context');
-  const result = await smartapply(c.diff, c.files, {
-    forceLlm: true,
-    callLlmForApply: async () => "TIMEOUT = 30\nRETRIES = 5\nDEBUG = False\n",
+for (const id of ['sloppy_wrong_context', 'sloppy_ellipsis', 'hard_moved_block']) {
+  test(`${id}: refuses a model rewrite that echoes hunk context`, async () => {
+    const c = cases.find((item) => item.id === id);
+    await assertRefused(c, corruptApply(c.diff));
   });
-  assert.ok(result['cfg.py'].includes("NAME = 'svc'"));
-  assert.ok(result['cfg.py'].includes('DEBUG = False'));
-  assert.ok(result['cfg.py'].includes('RETRIES = 5'));
-  assert.ok(!result['cfg.py'].includes('RETRIES = 3'));
-});
+}
 
-test('wrong context: echoing the original file still applies the +/- lines', async () => {
+test('wrong context: refuses a model that just echoes the original file', async () => {
   const c = cases.find((item) => item.id === 'sloppy_wrong_context');
-  const result = await smartapply(c.diff, c.files, {
-    forceLlm: true,
-    callLlmForApply: async () => c.files['cfg.py'],
-  });
-  assert.ok(result['cfg.py'].includes('RETRIES = 5'));
-  assert.ok(result['cfg.py'].includes('TIMEOUT = 30'));
-  assert.ok(result['cfg.py'].includes('DEBUG = False'));
-  assert.ok(result['cfg.py'].includes("NAME = 'svc'"));
-  assert.ok(!result['cfg.py'].includes('RETRIES = 3'));
+  await assertRefused(c, c.files['cfg.py']);
 });
 
 test('wrong context: a model result that already respects +/- lines is kept', async () => {
@@ -101,20 +83,6 @@ test('wrong context: a model result that already respects +/- lines is kept', as
   });
   // stripThinkTags trims; the exact model text (not a rebuilt file) is kept.
   assert.equal(result['cfg.py'], good.trim());
-});
-
-test('ellipsis context: unrelated methods survive a model that copies "..."', async () => {
-  const c = cases.find((item) => item.id === 'sloppy_ellipsis');
-  const result = await smartapply(c.diff, c.files, {
-    forceLlm: true,
-    callLlmForApply: async (_path, _original, fileDiff) => corruptApply(fileDiff),
-  });
-  const got = result['m.py'];
-  assert.ok(got.includes('return 33'));
-  assert.ok(got.includes('return 1'));
-  assert.ok(got.includes('return 2'));
-  assert.ok(!got.includes('...'));
-  assert.ok(!got.includes('return 3\n') && !got.endsWith('return 3'), 'old return 3 is removed');
 });
 
 test('refuses to write when the model corrupts the file and the diff cannot be anchored', async () => {
@@ -129,8 +97,7 @@ test('refuses to write when the model corrupts the file and the diff cannot be a
   const files = { 'f.py': 'alpha\nbeta\n' };
   await assert.rejects(
     () => smartapply(diff, files, {
-      forceLlm: true,
-    callLlmForApply: async () => 'NOT_A_REAL_LINE\nadded\n',
+      callLlmForApply: async () => 'NOT_A_REAL_LINE\nadded\n',
     }),
     /did not add or remove/,
   );
@@ -184,23 +151,6 @@ test('hard_moved_block: indent-shifted class method is accepted, not refused', a
   assert.equal(result['calc.py'], corrected.trim());
 });
 
-test('hard_moved_block: a relocated hunk is replayed at the method indent', async () => {
-  const c = cases.find((item) => item.id === 'hard_moved_block');
-  const result = await smartapply(c.diff, c.files, {
-    forceLlm: true,
-    callLlmForApply: async (_path, _original, fileDiff) => corruptApply(fileDiff),
-  });
-  assert.equal(gradeSmartapplyCase(result, c), '');
-  const got = result['calc.py'];
-  assert.ok(got.includes('def total(self, items)'));
-  assert.ok(got.includes('s = 0.0'));
-  assert.ok(got.includes('self.history.append(s)'));
-  assert.ok(got.includes('return round(s, self.precision)'));
-  assert.ok(got.includes('def clear(self):'));
-  assert.ok(!got.includes('def total(items)'));
-  assert.ok(!got.includes('return s\n') && !got.endsWith('return s'));
-});
-
 test('hard_moved_block: deleting unrelated lines is still a violation', async () => {
   const c = cases.find((item) => item.id === 'hard_moved_block');
   const original = c.files['calc.py'];
@@ -212,14 +162,7 @@ test('hard_moved_block: deleting unrelated lines is still a violation', async ()
     .replace(/\n\n    def clear\(self\):\n        self\.history = \[\]\n?$/, '\n');
   assert.ok(!dropped.includes('def clear(self)'), 'fixture drops the unrelated method');
   assert.equal(diffOutputViolatesIntent(original, dropped, c.diff), true);
-  const result = await smartapply(c.diff, c.files, {
-    forceLlm: true,
-    callLlmForApply: async () => dropped,
-  });
-  assert.ok(result['calc.py'].includes('def clear(self):'));
-  assert.ok(result['calc.py'].includes('self.history.append(s)'));
-  assert.ok(result['calc.py'].includes("(1 - getattr(it, 'discount', 0))"));
-  assert.equal(c.files['calc.py'], original);
+  await assertRefused(c, dropped);
 });
 
 test('hard_moved_block: empty model output is still a violation', async () => {
@@ -227,13 +170,7 @@ test('hard_moved_block: empty model output is still a violation', async () => {
   const original = c.files['calc.py'];
   assert.equal(diffOutputViolatesIntent(original, '', c.diff), true);
   assert.equal(diffOutputViolatesIntent(original, '   \n', c.diff), true);
-  const result = await smartapply(c.diff, c.files, {
-    forceLlm: true,
-    callLlmForApply: async () => '',
-  });
-  assert.ok(result['calc.py'].trim().length > 0);
-  assert.equal(gradeSmartapplyCase(result, c), '');
-  assert.equal(c.files['calc.py'], original);
+  await assertRefused(c, '');
 });
 
 test('refuses empty output when the diff cannot be anchored', async () => {
@@ -309,16 +246,8 @@ test('hard_renamed_fn: diff identifiers are rewritten onto the file without a mo
   assert.equal(c.files['svc.py'], original);
 });
 
-test('hard_renamed_fn: a model that copies user_id verbatim is still rewritten to uid', async () => {
+test('hard_renamed_fn: refuses a forced model rewrite that uses the stale identifier', async () => {
   const c = cases.find((item) => item.id === 'hard_renamed_fn');
-  const original = c.files['svc.py'];
-  const verbatim = original.replace('        return None\n', '        raise KeyError(user_id)\n');
-  const result = await smartapply(c.diff, c.files, {
-    forceLlm: true,
-    callLlmForApply: async () => verbatim,
-  });
-  assert.equal(gradeSmartapplyCase(result, c), '');
-  assert.ok(result['svc.py'].includes('raise KeyError(uid)'));
-  assert.ok(!result['svc.py'].includes('user_id'));
-  assert.ok(!result['svc.py'].includes('def get_user'));
+  const verbatim = c.files['svc.py'].replace('        return None\n', '        raise KeyError(user_id)\n');
+  await assertRefused(c, verbatim);
 });

@@ -10,7 +10,8 @@ function generator(prompts) {
     callLlm: async ({ messages }) => {
       prompts.push(messages[1].content);
       const n = prompts.length;
-      const diff = `--- a/n.json\n+++ b/n.json\n@@ -1 +1 @@\n-${n - 1}\n+${n}\n`;
+      const [, current] = /File: n\.json\nContent:\n(\d+)\n/.exec(messages[1].content);
+      const diff = `--- a/n.json\n+++ b/n.json\n@@ -1 +1 @@\n-${current}\n+${n}\n`;
       return { choices: [{ message: { content: '```diff\n' + diff + '```' } }] };
     },
   };
