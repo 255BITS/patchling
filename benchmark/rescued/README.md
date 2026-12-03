@@ -1,6 +1,6 @@
 # Rescued patches
 
-**On these 200 deliberately difficult model-emitted patches, smartapply produced the exact expected files in 161 cases, returned wrong files in 12 and refused 27.** Of the 162 cases Git refused, smartapply recovered 124 exactly. Its fallback used a local Qwen2.5-Coder-1.5B-Instruct model and was invoked on 36 cases.
+**On these 200 deliberately difficult model-emitted patches, smartapply produced the exact expected files in 160 cases, returned wrong files in 5 and refused 35.** Of the 162 cases Git refused, smartapply recovered 123 exactly. Its fallback used a local Qwen2.5-Coder-1.5B-Instruct model and was invoked on 36 cases.
 
 The sample contains 42 archived compiler-repair benchmark attempts, one failed Aider edit from SWE-bench Lite, and 157 controlled `generateDiff` trials on historical edits. The counts measure file application on this selection. A typical project's success rate, whether the submitted code compiles, and the behavior of other fallback models require separate measurements.
 
@@ -9,7 +9,7 @@ The sample contains 42 archived compiler-repair benchmark attempts, one failed A
 | git apply | 31 | 7 | 162 |
 | GNU patch --fuzz=2 | 84 | 21 | 95 |
 | applyDiff | 82 | 0 | 118 |
-| smartapply | 161 | 12 | 27 |
+| smartapply | 160 | 5 | 35 |
 
 ### Archived attempts · 43 cases
 
@@ -27,7 +27,7 @@ The sample contains 42 archived compiler-repair benchmark attempts, one failed A
 | git apply | 31 | 7 | 119 |
 | GNU patch --fuzz=2 | 74 | 10 | 73 |
 | applyDiff | 75 | 0 | 82 |
-| smartapply | 146 | 10 | 1 |
+| smartapply | 145 | 3 | 9 |
 
 ## Replay the measurement
 
@@ -43,7 +43,7 @@ node --test benchmark/rescued/*.test.js
 - [corpus.json](corpus.json) is an array of single-file cases. Each has a stable `id`, an `original` file map, the emitted `patch`, an `expected` file map and `provenance`. Source links, original paths, revisions and applicable license notices are in each record.
 - [results.json](results.json) records each tool's outcome, the cohort and whether smartapply called its model. Join to the corpus by `id`.
 - [replies.json](replies.json) contains actual local model responses keyed by a SHA-256 digest of the model, messages, temperature and output limit. The runner calls the public `smartapply` and `callLlmForApply` APIs and injects playback only at the completion transport. It recomputes parsing, deterministic application, intent checks, refusals and file comparisons. A changed prompt with no recording stops replay.
-- The reference run used Node 24.22.1, Git 2.53.0 and GNU patch 2.7.6 on Linux. The engine source is pinned at [Patchling 2d42c5b9c1](https://github.com/255BITS/patchling/tree/2d42c5b9c1095d948a631c152e3720b35bf57a9b/src). The scorer in this directory is [run.js](run.js).
+- The reference run used Node 24.22.1, Git 2.53.0 and GNU patch 2.7.6 on Linux. The engine source is pinned at [Patchling e14ebe07ae](https://github.com/255BITS/patchling/tree/e14ebe07ae98e07a00808ab5e478ae55fa70e06d/src). The scorer in this directory is [run.js](run.js).
 
 ## Scoring
 

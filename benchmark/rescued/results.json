@@ -500,7 +500,7 @@
     "git": "refused",
     "patch": "refused",
     "applyDiff": "refused",
-    "smartapply": "correct",
+    "smartapply": "refused",
     "fallback": true
   },
   {
@@ -527,7 +527,7 @@
     "git": "refused",
     "patch": "correct",
     "applyDiff": "refused",
-    "smartapply": "wrong",
+    "smartapply": "refused",
     "fallback": true
   },
   {
@@ -536,7 +536,7 @@
     "git": "refused",
     "patch": "refused",
     "applyDiff": "refused",
-    "smartapply": "wrong",
+    "smartapply": "refused",
     "fallback": true
   },
   {
@@ -968,7 +968,7 @@
     "git": "refused",
     "patch": "correct",
     "applyDiff": "refused",
-    "smartapply": "wrong",
+    "smartapply": "refused",
     "fallback": true
   },
   {
@@ -1004,7 +1004,7 @@
     "git": "refused",
     "patch": "refused",
     "applyDiff": "refused",
-    "smartapply": "wrong",
+    "smartapply": "refused",
     "fallback": true
   },
   {
@@ -1103,7 +1103,7 @@
     "git": "refused",
     "patch": "refused",
     "applyDiff": "refused",
-    "smartapply": "wrong",
+    "smartapply": "refused",
     "fallback": true
   },
   {
@@ -1337,7 +1337,7 @@
     "git": "refused",
     "patch": "wrong",
     "applyDiff": "refused",
-    "smartapply": "wrong",
+    "smartapply": "refused",
     "fallback": true
   },
   {
@@ -1607,7 +1607,7 @@
     "git": "refused",
     "patch": "wrong",
     "applyDiff": "refused",
-    "smartapply": "wrong",
+    "smartapply": "refused",
     "fallback": true
   },
   {
