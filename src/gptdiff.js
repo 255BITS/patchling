@@ -6,6 +6,7 @@
  * the logic is fully unit-testable without network access.
  */
 
+import { mapLimit, throwIfAborted, withSignal } from './async.js';
 import {
   parseDiffPerFile,
   applyPatchToFile,
@@ -25,6 +26,7 @@ import {
   resolveBaseUrl,
 } from './llm.js';
 import { getEnv, DEFAULT_MODEL } from './env.js';
+import { countTokens } from './filter.js';
 
 /**
  * Thrown by {@link smartapply} when it refuses to write a file: the model's
@@ -63,19 +65,6 @@ const APPLY_SYSTEM_PROMPT = `Please apply the diff to this file. Return the full
 5. You must return the entire file. It overwrites the existing file.`;
 
 /**
- * Decisions from `filterRelevant`, or a bare array of them.
- * `null` means "include every file" (the default).
- * @param {object | Array<{ path?: string, decision?: string }> | undefined} opts
- * @returns {Array<{ path?: string, decision?: string }> | null}
- */
-function decisionsFrom(opts) {
-  if (!opts) return null;
-  if (Array.isArray(opts)) return opts;
-  if (Array.isArray(opts.decisions)) return opts.decisions;
-  return null;
-}
-
-/**
  * Rebuild the environment string from a `{ path: content }` map.
  *
  * Opt-in relevance filter: pass `{ decisions }` from `filterRelevant` and
@@ -84,15 +73,33 @@ function decisionsFrom(opts) {
  * is included, in insertion order. Every other file stays out of the
  * string that `generateDiff` sees.
  *
+ * `onTokenEstimate` receives the estimated tokens in the serialized string.
+ * Above `tokenBudget` (default 128,000, null disables), the builder warns
+ * or throws a RangeError when `onOverBudget` is "error".
+ *
  * @param {Record<string, string>} filesDict
- * @param {{ decisions?: Array<{ path?: string, decision?: string }> } | Array<{ path?: string, decision?: string }>} [opts]
- *   `{ decisions }` from `filterRelevant`, or that array itself.
+ * @param {{
+ *   decisions?: Array<{ path?: string, decision?: string }>,
+ *   tokenBudget?: number | null,
+ *   onOverBudget?: 'warn' | 'error',
+ *   onTokenEstimate?: (estimatedTokens: number) => void
+ * } | Array<{ path?: string, decision?: string }>} [opts]
  * @returns {string}
  */
 export function buildEnvironment(filesDict, opts) {
+  const { decisions, tokenBudget = 128_000, onOverBudget = 'warn', onTokenEstimate } =
+    Array.isArray(opts) ? { decisions: opts } : (opts || {});
+  if (tokenBudget !== null && (!Number.isSafeInteger(tokenBudget) || tokenBudget < 0)) {
+    throw new RangeError('tokenBudget must be a non-negative safe integer or null');
+  }
+  if (onOverBudget !== 'warn' && onOverBudget !== 'error') {
+    throw new TypeError('onOverBudget must be "warn" or "error"');
+  }
+  if (onTokenEstimate != null && typeof onTokenEstimate !== 'function') {
+    throw new TypeError('onTokenEstimate must be a function');
+  }
   let entries = Object.entries(filesDict || {});
-  const decisions = decisionsFrom(opts);
-  if (decisions) {
+  if (Array.isArray(decisions)) {
     const yes = new Set();
     for (const decision of decisions) {
       if (decision && decision.decision === 'yes' && decision.path) yes.add(decision.path);
@@ -105,7 +112,18 @@ export function buildEnvironment(filesDict, opts) {
     env.push('Content:');
     env.push(content);
   }
-  return env.join('\n');
+  const environment = env.join('\n');
+  if (tokenBudget !== null || onTokenEstimate) {
+    const estimatedTokens = countTokens(environment);
+    onTokenEstimate?.(estimatedTokens);
+    if (tokenBudget !== null && estimatedTokens > tokenBudget) {
+      const message = `Environment is estimated at ${estimatedTokens} tokens, exceeding the budget of ${tokenBudget}. `
+        + 'Use filterRelevant to select files for the task.';
+      if (onOverBudget === 'error') throw new RangeError(message);
+      console.warn(message);
+    }
+  }
+  return environment;
 }
 
 function resolveModel(model) {
@@ -137,6 +155,7 @@ function usageFrom(response) {
  * @param {number} [opts.budgetTokens]
  * @param {Array} [opts.images]
  * @param {(text: string) => void} [opts.onToken] stream callback, called per content delta
+ * @param {AbortSignal} [opts.signal] cancels the operation
  * @param {Function} [opts.callLlm]
  * @returns {Promise<{ fullResponse: string, diff: string, promptTokens: number,
  *   completionTokens: number, totalTokens: number }>}
@@ -178,7 +197,8 @@ export async function callLlmForDiff(systemPrompt, userPrompt, filesContent, mod
     { role: 'user', content: userContent },
   ];
 
-  const response = await callLlm({
+  const response = await withSignal(opts.signal, () => callLlm({
+    signal: opts.signal,
     apiKey: resolveApiKey(apiKey),
     baseUrl: resolveBaseUrl(baseUrl),
     model,
@@ -187,7 +207,7 @@ export async function callLlmForDiff(systemPrompt, userPrompt, filesContent, mod
     temperature,
     budgetTokens,
     onToken,
-  });
+  }));
 
   const { promptTokens, completionTokens, totalTokens } = usageFrom(response);
 
@@ -219,6 +239,7 @@ export async function callLlmForDiff(systemPrompt, userPrompt, filesContent, mod
  *   (content delta) as it arrives. Tokens are the raw model output (which may
  *   include prose around the ```diff block); the resolved value is still the
  *   extracted diff.
+ * @param {AbortSignal} [opts.signal] cancels the operation
  * @param {Function} [opts.callLlm]  injectable LLM client (for testing)
  * @param {(usage: { promptTokens: number, completionTokens: number,
  *   totalTokens: number }) => void} [opts.onUsage]  optional callback invoked
@@ -247,6 +268,7 @@ export async function generateDiff(environment, goal, opts = {}) {
       images: opts.images ?? null,
       onToken: opts.onToken ?? null,
       callLlm: opts.callLlm,
+      signal: opts.signal,
     },
   );
 
@@ -274,6 +296,7 @@ export async function generateDiff(environment, goal, opts = {}) {
  *   per token of the rewritten file as it arrives. Note the streamed text is
  *   the raw model output — `<think>` blocks are only stripped from the final
  *   result by {@link callLlmForApplyWithThink}.
+ * @param {AbortSignal} [opts.signal] cancels the operation
  * @param {Function} [opts.callLlm] injectable LLM client (for testing)
  * @returns {Promise<string>}
  */
@@ -310,7 +333,8 @@ Apply only the '-' and '+' lines. Context lines may be wrong; never copy them in
     { role: 'user', content: userPrompt },
   ];
 
-  const response = await callLlm({
+  const response = await withSignal(opts.signal, () => callLlm({
+    signal: opts.signal,
     apiKey: resolveApiKey(apiKey),
     baseUrl: resolveBaseUrl(baseUrl),
     model,
@@ -318,7 +342,7 @@ Apply only the '-' and '+' lines. Context lines may be wrong; never copy them in
     maxTokens,
     temperature: 0.0,
     onToken,
-  });
+  }));
   return response.choices[0].message.content;
 }
 
@@ -335,7 +359,7 @@ Apply only the '-' and '+' lines. Context lines may be wrong; never copy them in
  */
 export async function callLlmForApplyWithThink(filePath, originalContent, fileDiff, model, opts = {}) {
   const applyFn = opts.callLlmForApply || callLlmForApply;
-  const fullResponse = await applyFn(filePath, originalContent, fileDiff, model, opts);
+  const fullResponse = await withSignal(opts.signal, () => applyFn(filePath, originalContent, fileDiff, model, opts));
   return stripThinkTags(fullResponse);
 }
 
@@ -373,65 +397,116 @@ export async function callLlmForApplyWithThink(filePath, originalContent, fileDi
  *   token calls for different files interleave; the second argument is the
  *   file path the token belongs to, letting callers demultiplex. Files taken
  *   by the deterministic fast path emit no tokens (no LLM call is made).
+ * @param {number} [opts.concurrency] maximum files processed at once (default 8)
+ * @param {AbortSignal} [opts.signal] cancels active requests and skips queued files
  * @param {Function} [opts.callLlmForApply] injectable single-file applier
  * @returns {Promise<Record<string, string>>}
  * @throws {SmartApplyError} when a model rewrite is refused (see above).
  *   Provider and network errors propagate unchanged.
  */
 export async function smartapply(diffText, files, opts = {}) {
+  return (await runSmartapply(diffText, files, opts, false)).files;
+}
+
+/**
+ * @typedef {'clean' | 'adapted' | 'llm' | 'deleted'} SmartApplySuccessStatus
+ * @typedef {{path: string, status: SmartApplySuccessStatus, error: null} |
+ *           {path: string, status: 'failed', error: string}} SmartApplyFileResult
+ * @typedef {{files: Record<string, string>, results: SmartApplyFileResult[]}} SmartApplyDetailedResult
+ */
+
+/**
+ * Apply every parsed file and return its outcome in diff order. Failed paths
+ * retain their original contents or stay absent if they were new.
+ * @param {string} diffText
+ * @param {Record<string, string>} files
+ * @param {Parameters<typeof smartapply>[2]} [opts]
+ * @returns {Promise<SmartApplyDetailedResult>}
+ */
+export async function smartapplyDetailed(diffText, files, opts = {}) {
+  return runSmartapply(diffText, files, opts, true);
+}
+
+/** @returns {Promise<SmartApplyDetailedResult>} */
+async function runSmartapply(diffText, files, opts, detailed) {
   const model = resolveModel(opts.model);
+  throwIfAborted(opts.signal);
+  const concurrency = opts.concurrency === undefined ? 8 : opts.concurrency;
+  if (!Number.isInteger(concurrency) || concurrency < 1) {
+    throw new RangeError('concurrency must be a positive integer');
+  }
   const parsedDiffs = parseDiffPerFile(diffText);
-  const result = { ...files };
+  const result = new Map(Object.entries(files ?? {}));
 
   const applyOpts = {
+    signal: opts.signal,
     apiKey: opts.apiKey,
     baseUrl: opts.baseUrl,
     maxTokens: opts.maxTokens,
     callLlmForApply: opts.callLlmForApply,
   };
 
-  await Promise.all(
-    parsedDiffs.map(async ([path, patch]) => {
-      const original = Object.prototype.hasOwnProperty.call(result, path) ? result[path] : '';
-      if (patch.includes('+++ /dev/null')) {
-        delete result[path];
-        return;
+  /** @returns {Promise<SmartApplySuccessStatus>} */
+  async function applyFile(path, patch) {
+    const original = result.has(path) ? result.get(path) : '';
+    if (patch.includes('+++ /dev/null')) {
+      result.delete(path);
+      return 'deleted';
+    }
+    // Fast path: try to apply the patch deterministically, no LLM call.
+    // A clean hunk wins first. A rename that the diff's context already
+    // reveals (`user_id` in the hunk, `uid` in the file) is applied from
+    // the +/- lines alone, so the model cannot leave the diff's name behind.
+    if (!opts.forceLlm) {
+      const clean = applyPatchToFile(original, patch);
+      if (clean !== null) {
+        result.set(path, clean);
+        return 'clean';
       }
-      // Fast path: try to apply the patch deterministically, no LLM call.
-      // A clean hunk wins first. A rename that the diff's context already
-      // reveals (`user_id` in the hunk, `uid` in the file) is applied from
-      // the +/- lines alone, so the model cannot leave the diff's name behind.
-      if (!opts.forceLlm) {
-        const deterministic = applyPatchToFile(original, patch)
-          ?? applyAdaptedIdentifiers(original, patch);
-        if (deterministic !== null) {
-          result[path] = deterministic;
-          return;
-        }
+      const adapted = applyAdaptedIdentifiers(original, patch);
+      if (adapted !== null) {
+        result.set(path, adapted);
+        return 'adapted';
       }
-      // Fallback: the patch did not apply cleanly, let the LLM resolve it.
-      // Bind the file path into the stream callback so concurrent per-file
-      // streams can be told apart by the caller: onToken(text, path).
-      const fileOpts = opts.onToken
-        ? { ...applyOpts, onToken: (text) => opts.onToken(text, path) }
-        : applyOpts;
-      const updated = await callLlmForApplyWithThink(path, original, patch, model, fileOpts);
-      const cleaned = stripBadOutput(updated, original);
-      if (!diffOutputViolatesIntent(original, cleaned, patch)) {
-        result[path] = cleaned;
-        return;
-      }
-      // The model copied stale context or edited a line the diff did not
-      // add or remove. Replay only the +/- lines, or refuse the write.
-      const intent = applyIntentIgnoringBadContext(original, patch);
-      if (intent == null || diffOutputViolatesIntent(original, intent, patch)) {
-        throw new SmartApplyError(
-          `smartapply: refusing to write ${JSON.stringify(path)}: the model changed lines the diff did not add or remove`,
-        );
-      }
-      result[path] = intent;
-    }),
-  );
+    }
+    // Fallback: the patch did not apply cleanly, let the LLM resolve it.
+    // Bind the file path into the stream callback so concurrent per-file
+    // streams can be told apart by the caller: onToken(text, path).
+    const fileOpts = opts.onToken
+      ? { ...applyOpts, onToken: (text) => opts.onToken(text, path) }
+      : applyOpts;
+    const updated = await callLlmForApplyWithThink(path, original, patch, model, fileOpts);
+    const cleaned = stripBadOutput(updated, original);
+    if (!diffOutputViolatesIntent(original, cleaned, patch)) {
+      result.set(path, cleaned);
+      return 'llm';
+    }
+    // The model copied stale context or edited a line the diff did not
+    // add or remove. Replay only the +/- lines, or refuse the write.
+    const intent = applyIntentIgnoringBadContext(original, patch);
+    if (intent == null || diffOutputViolatesIntent(original, intent, patch)) {
+      throw new SmartApplyError(
+        `smartapply: refusing to write ${JSON.stringify(path)}: the model changed lines the diff did not add or remove`,
+      );
+    }
+    result.set(path, intent);
+    return 'adapted';
+  }
 
-  return result;
+  /** @type {SmartApplyFileResult[]} */
+  const results = [];
+  await mapLimit(parsedDiffs, concurrency, async ([path, patch], index) => {
+    throwIfAborted(opts.signal);
+    try {
+      const status = await applyFile(path, patch);
+      if (detailed) results[index] = { path, status, error: null };
+    } catch (reason) {
+      throwIfAborted(opts.signal);
+      if (!detailed) throw reason;
+      const error = reason instanceof Error ? reason.message : String(reason);
+      results[index] = { path, status: 'failed', error };
+    }
+  });
+  throwIfAborted(opts.signal);
+  return { files: Object.fromEntries(result), results };
 }

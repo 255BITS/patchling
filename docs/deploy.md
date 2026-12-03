@@ -30,6 +30,12 @@ Because the build output is `landing/` with no build step, everything the
 page loads must live under `landing/`. `landing/lib/*.js` are byte-identical
 copies of `src/*.js`.
 
+Python docs are published by the patchling-py GitHub Pages workflow at
+<https://gptdiff.255labs.xyz/>. The `landing/_redirects` file sends
+`/py` and `/docs`, including their subpaths, to the corresponding pages
+on that site. For example, `/py/api/` redirects to
+<https://gptdiff.255labs.xyz/api/>.
+
 ## What CI checks (from the repo alone)
 
 `test/deploy_config.test.js` asserts:
@@ -69,6 +75,15 @@ or live envelope that is not `success: true` with an object `result`
 invalid JSON), even when the project data would match. It never writes.
 `npm test` runs it offline against `test/fixtures/pages/` with a negative case
 for each check.
+
+## Release checklist
+
+- **Bump the demo pin after npm publication.** Confirm the target version with
+  `npm view patchling@X.Y.Z version` and check that esm.sh serves the package
+  root and `/oauth` at that version. Update the CDN URLs and the expected pin
+  in `test/deploy_config.test.js` here and `test/demo-pin.test.mjs` in
+  `255BITS/patchling-examples`. Run `npm test` here and
+  `node --test test/demo-pin.test.mjs` in the examples checkout before merging.
 
 ## Verify a production merge
 

@@ -15,7 +15,7 @@ See it in action: **[patchling.app](https://patchling.app)** (live demo on the h
 > **The family** —
 > [**patchling.app**](https://patchling.app) (project home + live demo) ·
 > **patchling** (this package — the browser/Node runtime, [npm](https://www.npmjs.com/package/patchling)) ·
-> [**patchling for Python**](https://github.com/255BITS/patchling-py) (library + CLI, [PyPI](https://pypi.org/project/patchling/)) ·
+> [**patchling for Python**](https://github.com/255BITS/patchling-py) (library + CLI, [docs](https://gptdiff.255labs.xyz/), [PyPI](https://pypi.org/project/patchling/)) ·
 > [**nanoodle.com**](https://nanoodle.com) (visual AI workflow editor built on it)
 
 ```js
@@ -44,13 +44,14 @@ import { generateDiff, smartapply } from 'patchling';
 **Browser, no build step** — it's zero-dependency ESM, so a CDN import works directly:
 
 ```js
-import { generateDiff, smartapply } from 'https://esm.sh/patchling';
+import { generateDiff, smartapply } from 'https://esm.sh/patchling@0.3.2';
 ```
 
 **Run from source** — point an import at `src/index.js`, or open `index.html` from a static server:
 
 ```bash
 npx serve .        # then visit the printed URL and try the demo
+npm ci && npm run test:ui  # run the optional React and custom-element checks
 npm test           # run the unit suite (Node's built-in test runner)
 npm run test:live  # hit NanoGPT for real (requires env vars, see below)
 ```
@@ -83,6 +84,67 @@ new path. Merging the JS fix does not upgrade installed npm clients. See
 [cache coordination and compatibility](https://github.com/255BITS/patchling/blob/main/CACHE_PROTOCOL.md)
 for lock recovery and timeout behavior. Browser and memory-only caches keep
 their existing behavior.
+
+## Review changes in an app
+
+The `element` and `react` subpaths are available in the source tree. Use a build
+containing these exports. The element works with native ES modules. React 18+
+is an optional peer for the hook.
+
+```html
+<describe-change></describe-change>
+<script type="module">
+  import 'patchling/element'; // resolve with your bundler or import map
+
+  const editor = document.querySelector('describe-change');
+  editor.files = { 'greeting.txt': 'Hello\n' };
+  editor.goal = 'Greet the reader in Italian';
+  editor.options = { apiKey: userProvidedKey };
+  editor.addEventListener('patchling-change', ({ detail }) => {
+    renderProject(detail.files); // detail.action is "apply" or "undo"
+  });
+</script>
+```
+
+`usePatchling(initialFiles, options)` owns the file map for the lifetime of the
+component. Render from `files` and call `setFiles(nextFiles)` for manual edits.
+
+```jsx
+import { useState } from 'react';
+import { usePatchling } from 'patchling/react';
+
+function Editor({ initialFiles, apiKey }) {
+  const [goal, setGoal] = useState('');
+  const edit = usePatchling(initialFiles, { apiKey });
+  return <>
+    <label>Describe a change <input value={goal} onChange={e => {
+      setGoal(e.target.value);
+      edit.discard();
+    }} /></label>
+    <button disabled={!goal.trim()} onClick={() => edit.generate(goal)}>Generate diff</button>
+    <pre>{edit.diff}</pre>
+    {edit.proposedFiles && <section>
+      <details><summary>Proposed files</summary><pre>{JSON.stringify(edit.proposedFiles, null, 2)}</pre></details>
+      <button onClick={edit.apply}>Apply changes</button>
+      <button onClick={edit.discard}>Discard</button>
+    </section>}
+    <button disabled={!edit.canUndo} onClick={edit.undo}>Undo</button>
+    <p role="status">{edit.error || edit.status}</p>
+    <pre>{JSON.stringify(edit.files, null, 2)}</pre>
+  </>;
+}
+```
+
+Both adapters stream the model response into `diff` while generating. Once
+generation finishes, they extract the diff and run `smartapply` in memory.
+The approval view includes the exact proposed files, including any model
+repair. Approval installs that snapshot. Undo restores the previous file map.
+Changing files invalidates a pending preview and undo. Starting another
+request, discarding, or removing the UI invalidates outstanding results.
+
+Pass `generateDiff` options through `options`. The key, endpoint, model and token
+limit also apply to `smartapply`. Use `options.apply` for overrides such as a
+separate repair model. Assign credentials through JavaScript properties.
 
 ## Configuration
 
@@ -122,6 +184,22 @@ await beginSignIn({ clientId: client_id }); // redirects to NanoGPT
 Low-level helpers are also exported: `generatePkce`, `buildAuthorizeUrl`, `exchangeCodeForToken`, `generateCodeChallenge`.
 
 ## API
+
+Pass an `AbortSignal` as `opts.signal` to `generateDiff`, `smartapply`, or `filterRelevant`. Aborting rejects the operation with `AbortError`, closes active streams, and stops queued requests and retries. Injected model clients receive the same signal so they can cancel their own work.
+
+### `buildEnvironment(files, opts?) → string`
+
+The builder estimates the token count of the serialized environment, including filenames, headers and separators, after applying any relevance decisions. The estimate is one token per four Unicode code points, rounded up. Allow room in your model's context window for instructions, the task and the response.
+
+```js
+const environment = buildEnvironment(files, {
+  tokenBudget: 32_000,
+  onTokenEstimate: tokens => console.log(`Environment: ${tokens} estimated tokens`),
+  onOverBudget: 'error',
+});
+```
+
+The default budget is 128,000 tokens. Exceeding it calls `console.warn` and returns the full environment. Set `onOverBudget: 'error'` to throw a `RangeError`, or `tokenBudget: null` to disable the limit. The optional callback receives the estimate before any warning or error. To reduce the size, pass the decisions from `filterRelevant` or build from its `result.files`.
 
 ### `generateDiff(environment, goal, opts?) → Promise<string>`
 Builds the prompt, calls the LLM, and returns the unified diff extracted from the ` ```diff ` block(s) of the response.
@@ -179,8 +257,48 @@ On one Flask CLI task (2026-12-03, Flask `182ce3d`), the Python benchmark of `xi
 Applies a diff to an in-memory file map with per-file, LLM-assisted conflict resolution (runs files concurrently). Handles creation, modification, and deletion; `<think>…</think>` and reasoning preambles are stripped automatically. Returns a **new** map; deleted files are omitted.
 
 - `opts.model`, `opts.apiKey`, `opts.baseUrl`, `opts.maxTokens`
+- `opts.concurrency` — maximum files processed at once. Pass a positive integer. The default is 8.
 - `opts.onToken` — `(text, path) => void` streaming callback for LLM-resolved files. Files stream concurrently, so calls for different files interleave; use the `path` argument to demultiplex. Files applied by the deterministic fast path emit no tokens.
 - `opts.callLlmForApply` — inject a custom/mock single-file applier.
+
+### `smartapplyDetailed(diffText, files, opts?)`
+
+Use the same options as `smartapply` to keep successful edits when another file fails.
+
+```js
+const { files: updated, results } = await smartapplyDetailed(diff, files);
+for (const { path, status, error } of results) {
+  if (status === 'failed') console.error(path, error);
+}
+```
+
+Each parsed path has one outcome in diff order. `clean` means the patch applied directly,
+`adapted` means deterministic recovery supplied the final content, and `llm` means
+the model's rewrite was accepted. A `deleted` path is omitted from `updated`.
+A `failed` path keeps its original content or stays absent if it was new.
+The `error` field holds the failure message on failure and `null` on success.
+
+### `transform(files, goal, { verify, maxRounds })`
+
+Generate a diff, apply it in memory, and check the result. This example stops as soon as the generated file is valid JSON with the requested value.
+
+```js
+import { transform } from 'patchling';
+
+const result = await transform({ 'config.json': '{}' }, 'Set the port to 8080', {
+  maxRounds: 3,
+  verify(files) {
+    const config = JSON.parse(files['config.json']);
+    if (config.port !== 8080) return 'Expected port 8080';
+  },
+});
+if (result.verified) console.log(result.files['config.json']);
+else console.error(result.log.at(-1).error);
+```
+
+`verify` receives a copy of the latest file map and can be async. Return `true` or `undefined` to pass. Return `false` or a diagnostic string, or throw an error, to request another round. Each retry uses the current files, the original goal and the latest failure. A `SmartApplyError` retries from the last applied files. Provider errors propagate.
+
+`maxRounds` is a positive integer and defaults to 3. The result contains `files`, `verified`, and a `log` of `{ round, diff, error }` entries, numbered from 1. A passing round has `error: null`. On exhaustion, `verified` is false and `files` holds the last applied candidate. Use the optional `generate` and `apply` options objects to configure `generateDiff` and `smartapply` separately.
 
 ### `applyDiff(files, diffText) → { changed, files }`
 Deterministic, no-LLM patch application (the strict "basic" applier). `changed` is `true` iff something was created, modified, or deleted; `files` is the updated map (equal to the input on failure — no partial writes).
