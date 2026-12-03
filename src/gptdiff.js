@@ -25,6 +25,7 @@ import {
   resolveApiKey,
   resolveBaseUrl,
 } from './llm.js';
+import { diffToolPrompt, applySystemPrompt, applyReminder, modelUserPrompt } from './prompts.js';
 import { getEnv, DEFAULT_MODEL } from './env.js';
 import { countTokens } from './filter.js';
 
@@ -42,27 +43,6 @@ export class SmartApplyError extends Error {
     this.name = 'SmartApplyError';
   }
 }
-
-const DIFF_TOOL_PROMPT = `Save the calculated diff as used in 'git apply'. Should include the file and line number. For example:
-\`\`\`diff
-a/file.py b/file.py
---- a/file.py
-+++ b/file.py
-@@ -1,2 +1,2 @@
--def old():
-+def new():
-\`\`\`
-
-You must include the '--- file' and/or '+++ file' part of the diff. File modifications should include both.
-`;
-
-const APPLY_SYSTEM_PROMPT = `Please apply the diff to this file. Return the full file contents.
-
-1. Apply ONLY the changed lines. A line beginning with '-' is removed and a line beginning with '+' is inserted. Those are the only edits you may make.
-2. Context lines (a leading space, or a bare line that is not '+' or '-') are location hints and are often wrong: wrong whitespace, stale values, or ellipsis ("..."). Never copy a context line from the diff into the file. If a context line does not already match the file exactly, keep the file's original line character for character.
-3. Do not delete, rewrite, reorder, or drop any line the diff does not remove with a '-' line. Lines the diff never mentions, including lines before and after the hunk, must be preserved verbatim.
-4. Only return the final file content. Do not add any additional markup and do not add a code block.
-5. You must return the entire file. It overwrites the existing file.`;
 
 /**
  * Rebuild the environment string from a `{ path: content }` map.
@@ -172,13 +152,9 @@ export async function callLlmForDiff(systemPrompt, userPrompt, filesContent, mod
     callLlm = defaultCallLlm,
   } = opts;
 
-  const fullSystemPrompt = systemPrompt + '\n' + DIFF_TOOL_PROMPT;
+  const fullSystemPrompt = systemPrompt + '\n' + diffToolPrompt;
 
-  let effectiveUserPrompt = userPrompt;
-  if (model && model.includes('gemini')) {
-    effectiveUserPrompt = fullSystemPrompt + '\n' + userPrompt;
-  }
-
+  const effectiveUserPrompt = modelUserPrompt(model, fullSystemPrompt, userPrompt);
   const userText = effectiveUserPrompt + '\n' + filesContent;
   /** @type {string | Array<{type: string, text?: string, image_url?: {url: string}}>} */
   let userContent = userText;
@@ -320,17 +296,12 @@ Diff to apply:
 \`\`\`diff
 ${fileDiff}
 \`\`\``;
-  userPrompt += `
-
-Apply only the '-' and '+' lines. Context lines may be wrong; never copy them into the file, and do not delete or rewrite any line the diff does not remove.`;
+  userPrompt += `\n\n${applyReminder}`;
   if (extraPrompt) userPrompt += `\n\n${extraPrompt}`;
-  if (model && model.includes('gemini')) {
-    userPrompt = APPLY_SYSTEM_PROMPT + '\n' + userPrompt;
-  }
 
   const messages = [
-    { role: 'system', content: APPLY_SYSTEM_PROMPT },
-    { role: 'user', content: userPrompt },
+    { role: 'system', content: applySystemPrompt },
+    { role: 'user', content: modelUserPrompt(model, applySystemPrompt, userPrompt) },
   ];
 
   const response = await withSignal(opts.signal, () => callLlm({
