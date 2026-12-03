@@ -6,7 +6,7 @@ patch does not apply cleanly. Each file is processed in parallel, so a diff
 touching ten files where nine apply cleanly makes a single LLM call instead of
 ten. Pass `{ forceLlm: true }` to disable the fast path.
 
-This directory measures how often the deterministic path wins.
+This directory measures how often the deterministic path wins. The [NanoGPT transformation benchmark](models/) measures generation and application together across eight models.
 
 ## Files
 
