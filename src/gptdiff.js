@@ -12,7 +12,7 @@ import {
   applyPatchToFile,
   isDeletionPatch,
   applyAdaptedIdentifiers,
-  applyIntentIgnoringBadContext,
+  applyChangesOnly,
   diffOutputViolatesIntent,
 } from './applydiff.js';
 import {
@@ -33,11 +33,9 @@ import { getEnv, DEFAULT_MODEL } from './env.js';
 import { countTokens } from './filter.js';
 
 /**
- * Thrown by {@link smartapply} when it refuses to write a file: the model's
- * rewrite changed lines the diff did not add or remove, and the edit could
- * not be replayed from the diff's `+`/`-` lines without guessing. Mirrors
- * `SmartApplyError` in the Python package. Provider and network failures are
- * not wrapped; they propagate as the original error.
+ * Thrown by {@link smartapply} when the model rewrite fails validation.
+ * The Python package raises the same error. Provider and network errors
+ * propagate unchanged.
  */
 export class SmartApplyError extends Error {
   /** @param {string} message */
@@ -351,15 +349,9 @@ export async function callLlmForApplyWithThink(filePath, originalContent, fileDi
  * lines on each side). Ambiguous locations use the full file. Set `opts.forceLlm`
  * to skip the deterministic fast path and send every full file to the LLM.
  *
- * When the diff's context lines are not in the file, the model result is
- * checked against the diff's `+`/`-` lines. An indentation shift, or a hunk
- * that matches somewhere other than its `@@` line, still counts as context.
- * A diff name that pairs with a different name already in the file
- * (`user_id` beside `uid`) is rewritten onto the file's name before any
- * model call. A result that copies stale context, deletes any other line,
- * or is empty is discarded. The same edit is then replayed from the `+`/`-`
- * lines (at the file's indent, with those names); if that cannot be done
- * without guessing, this throws instead of writing the file.
+ * As in Python, a model rewrite that changes lines outside the diff or
+ * collapses a nonblank file causes an immediate SmartApplyError. This
+ * also applies with forceLlm. The caller's file map is preserved.
  *
  * @param {string} diffText
  * @param {Record<string, string>} files
@@ -433,10 +425,7 @@ async function runSmartapply(diffText, files, opts, detailed) {
       result.delete(path);
       return 'deleted';
     }
-    // Fast path: try to apply the patch deterministically, no LLM call.
-    // A clean hunk wins first. A rename that the diff's context already
-    // reveals (`user_id` in the hunk, `uid` in the file) is applied from
-    // the +/- lines alone, so the model cannot leave the diff's name behind.
+    // Both runtimes try strict context, then renames, then anchored +/- edits.
     const block = isParsedEditBlock(patch);
     const clean = (!opts.forceLlm || block) ? applyPatchToFile(original, patch) : null;
     if (block && clean === null) {
@@ -447,7 +436,7 @@ async function runSmartapply(diffText, files, opts, detailed) {
         result.set(path, clean);
         return 'clean';
       }
-      const adapted = applyAdaptedIdentifiers(original, patch);
+      const adapted = applyAdaptedIdentifiers(original, patch) ?? applyChangesOnly(original, patch);
       if (adapted !== null) {
         result.set(path, adapted);
         return 'adapted';
@@ -475,21 +464,15 @@ async function runSmartapply(diffText, files, opts, detailed) {
       result.set(path, clean);
       return 'llm';
     }
-    if (!diffOutputViolatesIntent(original, cleaned, patch)) {
-      result.set(path, cleaned);
-      return 'llm';
-    }
-    // The model copied stale context or edited a line the diff did not
-    // add or remove. Replay only the +/- lines, or refuse the write.
-    const intent = applyIntentIgnoringBadContext(original, patch);
-    if (intent == null || diffOutputViolatesIntent(original, intent, patch)) {
+    if (diffOutputViolatesIntent(original, cleaned, patch)) {
       throw new SmartApplyError(
         `smartapply: refusing to write ${JSON.stringify(path)}: the model changed lines the diff did not add or remove`,
       );
     }
-    result.set(path, intent);
-    return 'adapted';
+    result.set(path, cleaned);
+    return 'llm';
   }
+
 
   /** @type {SmartApplyFileResult[]} */
   const results = [];

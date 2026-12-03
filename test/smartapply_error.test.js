@@ -5,6 +5,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { smartapply, callLlmForApply, SmartApplyError } from '../src/index.js';
 import { SmartApplyError as SmartApplyErrorFromModule } from '../src/gptdiff.js';
 
@@ -104,3 +105,28 @@ test('the deterministic fast path never throws SmartApplyError or calls the mode
   });
   assert.equal(result['f.py'], 'alpha\ngamma\n');
 });
+
+const rewriteCases = JSON.parse(readFileSync(
+  new URL('./fixtures/parity/smartapply-rewrite.json', import.meta.url), 'utf8',
+)).cases;
+for (const { id, original, diff, modelOutput, expected } of rewriteCases) {
+  test(`model rewrite parity: ${id}`, async () => {
+    const files = { ...original };
+    let calls = 0;
+    const apply = smartapply(diff, files, {
+      forceLlm: true,
+      callLlmForApply: () => {
+        calls++;
+        return modelOutput;
+      },
+    });
+    if (expected === 'SmartApplyError') {
+      await assert.rejects(apply, SmartApplyError);
+    } else {
+      assert.equal(expected, 'accept');
+      assert.deepEqual(await apply, { 'f.txt': modelOutput });
+    }
+    assert.equal(calls, 1);
+    assert.deepEqual(files, original);
+  });
+}
