@@ -13,6 +13,7 @@
  * The disk cache loads `node:fs` on demand so this module stays browser-safe.
  */
 
+import { modelUserPrompt } from './prompts.js';
 import { mapLimit, throwIfAborted, waitForRetry, withSignal } from './async.js';
 import { swallowReasoning } from './text.js';
 import { callLlm as defaultCallLlm, resolveApiKey, resolveBaseUrl } from './llm.js';
@@ -45,7 +46,7 @@ export const DEFAULT_FILTER_REASONING_EFFORT = 'low';
  * not reused. The cache key stringifies this value. `PROMPT_VERSION` is the
  * shared name; `FILTER_PROMPT_VERSION` is the same number.
  */
-export const PROMPT_VERSION = 3;
+export const PROMPT_VERSION = 4;
 export const FILTER_PROMPT_VERSION = PROMPT_VERSION;
 
 /**
@@ -1501,8 +1502,7 @@ export async function filterRelevant(files, task, opts = {}) {
     /** @type {string | null} */
     let effortUsed = configuredEffort;
     const userPrompt = buildUserPrompt(task, item.path, item.body, item.note);
-    let userContent = userPrompt;
-    if (model && model.includes('gemini')) userContent = `${SYSTEM_PROMPT}\n${userPrompt}`;
+    const userContent = modelUserPrompt(model, SYSTEM_PROMPT, userPrompt);
     const attempts = retries + 1;
     let strippedEffort = false;
     for (let attempt = 0; attempt < attempts; attempt++) {
