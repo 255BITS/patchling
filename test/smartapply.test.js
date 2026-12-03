@@ -64,14 +64,15 @@ test('test_smartapply_think_then_modify', async () => {
 
   // forceLlm: the patch applies cleanly, but this test exercises the LLM
   // think-stripping path specifically.
-  const mock = async () => "<think>Hello from thoughts</think>\ndef goodbye():\n    print('Goodbye')";
+  const expected = originalFiles['hello.py'] + "\n\ndef goodbye():\n    print('Goodbye')";
+  const mock = async () => `<think>Hello from thoughts</think>\n${expected}`;
   const updatedFiles = await smartapply(diffText, originalFiles, {
     callLlmForApply: mock,
     forceLlm: true,
   });
 
   assert.ok('hello.py' in updatedFiles);
-  assert.equal(updatedFiles['hello.py'], "def goodbye():\n    print('Goodbye')");
+  assert.equal(updatedFiles['hello.py'], expected);
 });
 
 test('test_smartapply_new_file_creation', async () => {

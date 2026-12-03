@@ -65,17 +65,9 @@ export function parsePatchHunks(patch: string): Array<{
  * Whether `updatedContent` does something other than apply this diff's
  * `+`/`-` lines to `originalContent`.
  *
- * Armed when a context line does not occur anywhere in the original file —
- * the case where a model copies the diff's stale context in, or drops lines
- * the hunk never removed. A context line that differs only by a uniform
- * indentation shift, or a hunk that matches somewhere other than its `@@`
- * line, still counts as context: the edit is accepted at the file's indent.
- * A result that deletes any other line, or an empty rewrite of a non-empty
- * file, is still a violation.
- *
- * A `-` line that merely fails to match (quotes, whitespace) does not by
- * itself arm the check when every context line is present as written, so a
- * fuzzy model rewrite of that line can still stand.
+ * Aligned hunks use file-side additions and deletions, including indentation
+ * shifts and identifier translations. For unaligned hunks, fuzzy matching
+ * is limited to the named edits. Every surviving line stays in order.
  *
  * @param {string} originalContent
  * @param {string} updatedContent

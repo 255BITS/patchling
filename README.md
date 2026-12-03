@@ -277,6 +277,10 @@ On one Flask CLI task (2026-12-03, Flask `182ce3d`), `xiaomi/mimo-v2.6-flash` wi
 ### `smartapply(diffText, files, opts?) → Promise<{ path: content }>`
 Applies a diff to an in-memory file map with per-file, LLM-assisted conflict resolution (runs files concurrently). Handles creation, modification, and deletion; `<think>…</think>` and reasoning preambles are stripped automatically. Returns a **new** map; deleted files are omitted.
 
+JavaScript and Python both raise `SmartApplyError` immediately when a model rewrite fails validation. For a parseable hunk, the model may resolve the named `-` and `+` lines. Other lines must keep their text and order. For example, changing a setting and dropping an unrelated footer rejects the whole call, even if the setting could be recovered from the diff. The caller keeps the original file map.
+
+A model rewrite of a nonblank file also fails if it is blank or contains less than half the expected non-whitespace text after the diff. Explicit file deletions bypass the model.
+
 - `opts.model`, `opts.apiKey`, `opts.baseUrl`, `opts.maxTokens`
 - `opts.concurrency` — maximum files processed at once. Pass a positive integer. The default is 8.
 - `opts.onToken` — `(text, path) => void` streaming callback for LLM-resolved files. Files stream concurrently, so calls for different files interleave; use the `path` argument to demultiplex. Files applied by the deterministic fast path emit no tokens.
