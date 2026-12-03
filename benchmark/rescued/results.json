@@ -1,0 +1,1802 @@
+[
+  {
+    "id": "llm-patch-225d7d56-qwen2-5-coder-7b",
+    "cohort": "archive",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "wrong",
+    "fallback": false
+  },
+  {
+    "id": "llm-patch-2bab967b-qwen2-5-coder-7b",
+    "cohort": "archive",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "llm-patch-2cad5c4d-qwen2-5-coder-7b",
+    "cohort": "archive",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "llm-patch-42294b65-llama3-2-3b",
+    "cohort": "archive",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "refused",
+    "fallback": true
+  },
+  {
+    "id": "llm-patch-42294b65-qwen2-5-coder-7b",
+    "cohort": "archive",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "wrong",
+    "fallback": false
+  },
+  {
+    "id": "llm-patch-4d730b75-llama3-2-3b",
+    "cohort": "archive",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "refused",
+    "fallback": true
+  },
+  {
+    "id": "llm-patch-60134777-qwen2-5-coder-7b",
+    "cohort": "archive",
+    "git": "refused",
+    "patch": "wrong",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "llm-patch-6601eff8-llama3-2-3b",
+    "cohort": "archive",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "refused",
+    "fallback": true
+  },
+  {
+    "id": "llm-patch-7b451b53-qwen2-5-coder-7b",
+    "cohort": "archive",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "refused",
+    "fallback": true
+  },
+  {
+    "id": "llm-patch-7db95169-llama3-2-3b",
+    "cohort": "archive",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "refused",
+    "fallback": true
+  },
+  {
+    "id": "llm-patch-98f845f3-llama3-2-3b",
+    "cohort": "archive",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "refused",
+    "fallback": true
+  },
+  {
+    "id": "llm-patch-99bb5d93-llama3-2-3b",
+    "cohort": "archive",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "refused",
+    "smartapply": "refused",
+    "fallback": true
+  },
+  {
+    "id": "llm-patch-a375c001-qwen2-5-coder-7b",
+    "cohort": "archive",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "llm-patch-a87d5251-llama3-2-3b",
+    "cohort": "archive",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "refused",
+    "fallback": true
+  },
+  {
+    "id": "llm-patch-a87d5251-qwen2-5-coder-7b",
+    "cohort": "archive",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "llm-patch-bcc4e144-qwen2-5-coder-7b",
+    "cohort": "archive",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "llm-patch-c426e33a-qwen2-5-coder-7b",
+    "cohort": "archive",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "llm-patch-cb9c9bc8-llama3-2-3b",
+    "cohort": "archive",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "refused",
+    "fallback": true
+  },
+  {
+    "id": "llm-patch-cb9c9bc8-qwen2-5-coder-7b",
+    "cohort": "archive",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "llm-patch-02afc76a-qwen2-5-coder-7b",
+    "cohort": "archive",
+    "git": "refused",
+    "patch": "wrong",
+    "applyDiff": "refused",
+    "smartapply": "refused",
+    "fallback": true
+  },
+  {
+    "id": "llm-patch-16834dff-qwen2-5-coder-7b",
+    "cohort": "archive",
+    "git": "refused",
+    "patch": "wrong",
+    "applyDiff": "refused",
+    "smartapply": "refused",
+    "fallback": true
+  },
+  {
+    "id": "llm-patch-1d47abd2-qwen2-5-coder-7b",
+    "cohort": "archive",
+    "git": "refused",
+    "patch": "wrong",
+    "applyDiff": "refused",
+    "smartapply": "refused",
+    "fallback": true
+  },
+  {
+    "id": "llm-patch-386801c4-qwen2-5-coder-7b",
+    "cohort": "archive",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "refused",
+    "smartapply": "refused",
+    "fallback": true
+  },
+  {
+    "id": "llm-patch-554a7739-qwen2-5-coder-7b",
+    "cohort": "archive",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "refused",
+    "smartapply": "refused",
+    "fallback": true
+  },
+  {
+    "id": "llm-patch-6abc6431-llama3-2-3b",
+    "cohort": "archive",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "refused",
+    "fallback": true
+  },
+  {
+    "id": "llm-patch-98468bc3-qwen2-5-coder-7b",
+    "cohort": "archive",
+    "git": "refused",
+    "patch": "wrong",
+    "applyDiff": "refused",
+    "smartapply": "refused",
+    "fallback": true
+  },
+  {
+    "id": "llm-patch-a0697c1e-qwen2-5-coder-7b",
+    "cohort": "archive",
+    "git": "refused",
+    "patch": "wrong",
+    "applyDiff": "refused",
+    "smartapply": "refused",
+    "fallback": true
+  },
+  {
+    "id": "llm-patch-b6e507cf-qwen2-5-coder-7b",
+    "cohort": "archive",
+    "git": "refused",
+    "patch": "wrong",
+    "applyDiff": "refused",
+    "smartapply": "refused",
+    "fallback": true
+  },
+  {
+    "id": "llm-patch-d9606f1c-qwen2-5-coder-7b",
+    "cohort": "archive",
+    "git": "refused",
+    "patch": "wrong",
+    "applyDiff": "refused",
+    "smartapply": "refused",
+    "fallback": true
+  },
+  {
+    "id": "llm-patch-3962f974-llama3-2-3b",
+    "cohort": "archive",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "refused",
+    "fallback": true
+  },
+  {
+    "id": "llm-patch-41fc087d-qwen2-5-coder-7b",
+    "cohort": "archive",
+    "git": "refused",
+    "patch": "wrong",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "llm-patch-459ad31c-qwen2-5-coder-7b",
+    "cohort": "archive",
+    "git": "refused",
+    "patch": "wrong",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "llm-patch-4e4757d9-llama3-2-3b",
+    "cohort": "archive",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "refused",
+    "fallback": true
+  },
+  {
+    "id": "llm-patch-5bb88215-llama3-2-3b",
+    "cohort": "archive",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "refused",
+    "fallback": true
+  },
+  {
+    "id": "llm-patch-95af8f39-qwen2-5-coder-7b",
+    "cohort": "archive",
+    "git": "refused",
+    "patch": "wrong",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "llm-patch-a5e5c7f4-llama3-2-3b",
+    "cohort": "archive",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "refused",
+    "fallback": true
+  },
+  {
+    "id": "llm-patch-af3b79af-llama3-2-3b",
+    "cohort": "archive",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "refused",
+    "smartapply": "refused",
+    "fallback": true
+  },
+  {
+    "id": "llm-patch-b070d144-qwen2-5-coder-7b",
+    "cohort": "archive",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "llm-patch-ba17eff2-llama3-2-3b",
+    "cohort": "archive",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "refused",
+    "fallback": true
+  },
+  {
+    "id": "llm-patch-3815a2e1-qwen2-5-coder-7b",
+    "cohort": "archive",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "llm-patch-8cbdf49b-qwen2-5-coder-7b",
+    "cohort": "archive",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "llm-patch-af5c7f29-qwen2-5-coder-7b",
+    "cohort": "archive",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "aider-django-django-15400-1281",
+    "cohort": "archive",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "refused",
+    "fallback": false
+  },
+  {
+    "id": "generated-ramda-2d37290352-1-5b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-5178f61da1-0-5b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "refused",
+    "smartapply": "wrong",
+    "fallback": false
+  },
+  {
+    "id": "generated-ramda-7c492b64e0-1-5b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-80046646ea-0-5b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-ramda-870d15b63b-1-5b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-rustlings-8beb290842-1-5b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-ramda-c9c8811e83-1-5b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-ramda-4f7a10843a-0-5b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "refused",
+    "smartapply": "wrong",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-7e11685360-1-5b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-ramda-f4d7d06d6b-1-5b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-ramda-5a64ff51d4-0-5b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-ramda-0670286db7-1-5b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-rustlings-65dc019fa6-0-5b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": true
+  },
+  {
+    "id": "generated-python-fcd023db31-1-5b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-2c80c7942f-0-5b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-c137fcff42-1-5b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "refused",
+    "smartapply": "wrong",
+    "fallback": true
+  },
+  {
+    "id": "generated-python-828cb3b9be-1-5b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "wrong",
+    "fallback": true
+  },
+  {
+    "id": "generated-python-9520f5b8ba-1-5b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-708a6354c5-1-5b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-a9fc0b5dd7-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-rustlings-18e0bfef1d-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-rustlings-a6509cc4d5-7b",
+    "cohort": "controlled",
+    "git": "correct",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-8664d6090a-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-4d2f306e38-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "wrong",
+    "fallback": true
+  },
+  {
+    "id": "generated-ramda-852e252041-7b",
+    "cohort": "controlled",
+    "git": "wrong",
+    "patch": "wrong",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-30670151e0-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": true
+  },
+  {
+    "id": "generated-rustlings-c86b217e1d-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-rustlings-6d4a87227d-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-0f8af4d610-7b",
+    "cohort": "controlled",
+    "git": "correct",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-rustlings-197d3a3d89-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-ramda-2d812aded8-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-rustlings-572dd2e9f3-7b",
+    "cohort": "controlled",
+    "git": "correct",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-rustlings-d75759e829-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-aa3e379ff1-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-14758694e0-7b",
+    "cohort": "controlled",
+    "git": "correct",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-ramda-e05ec3cfb6-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-rustlings-5116a812fb-7b",
+    "cohort": "controlled",
+    "git": "correct",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-145b291ed4-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-ramda-ea5e76d73d-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-rustlings-918f310674-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-be794198e1-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-ramda-f64685b1a3-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-rustlings-956ffa9d7c-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-2a3dda0b82-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-ramda-dffd39b96d-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-1df592d38c-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-ramda-dda83a61e5-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-rustlings-199150fda2-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-ad890c134c-7b",
+    "cohort": "controlled",
+    "git": "correct",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-ramda-59bf8fbbfd-7b",
+    "cohort": "controlled",
+    "git": "correct",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-ramda-5996fa6738-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-b0459ef53b-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-5b211b6944-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-rustlings-bcba928f17-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-166a0d803e-7b",
+    "cohort": "controlled",
+    "git": "wrong",
+    "patch": "wrong",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-rustlings-3adea8f45d-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-ramda-feb2749b62-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-rustlings-a2f0401c4c-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "wrong",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-rustlings-5f16469807-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-ramda-171b34e9d3-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-8b377a889d-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-rustlings-47f8199a99-7b",
+    "cohort": "controlled",
+    "git": "wrong",
+    "patch": "wrong",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-c8defd903d-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-rustlings-5e1d7c3076-7b",
+    "cohort": "controlled",
+    "git": "correct",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-0ff9f3d7cf-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "refused",
+    "smartapply": "wrong",
+    "fallback": true
+  },
+  {
+    "id": "generated-rustlings-e9a835c1c0-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-rustlings-0f71e12235-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-926ddeb63f-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-rustlings-277e369826-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "wrong",
+    "fallback": true
+  },
+  {
+    "id": "generated-ramda-00bfc62033-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-9c42625bb0-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-rustlings-9f4b5566db-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-121c1a975b-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-ramda-85c649d56e-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-ramda-5096a992c2-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-de26301b66-7b",
+    "cohort": "controlled",
+    "git": "correct",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-ramda-46431585af-7b",
+    "cohort": "controlled",
+    "git": "correct",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-477be913de-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-ramda-a09581f9b1-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-0f0c01e077-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "wrong",
+    "fallback": true
+  },
+  {
+    "id": "generated-python-568dedd64e-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-rustlings-af8550f68c-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-ramda-7876b56984-7b",
+    "cohort": "controlled",
+    "git": "correct",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-rustlings-554301b8e9-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-27c8c1efc4-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-ramda-fca93b6d90-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-rustlings-360605e284-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-rustlings-0ef95947cc-7b",
+    "cohort": "controlled",
+    "git": "correct",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-81705f4093-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-45be59e521-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-rustlings-e2fa512e86-7b",
+    "cohort": "controlled",
+    "git": "wrong",
+    "patch": "wrong",
+    "applyDiff": "refused",
+    "smartapply": "refused",
+    "fallback": true
+  },
+  {
+    "id": "generated-rustlings-3dfced8c67-7b",
+    "cohort": "controlled",
+    "git": "wrong",
+    "patch": "wrong",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-cd108514a2-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-rustlings-96fc301764-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-ramda-33de5cd090-7b",
+    "cohort": "controlled",
+    "git": "wrong",
+    "patch": "wrong",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-16c4b394da-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-a4c497ee95-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-ramda-7cd2b874b0-7b",
+    "cohort": "controlled",
+    "git": "correct",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-ramda-07379d2d82-7b",
+    "cohort": "controlled",
+    "git": "correct",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-ramda-81991771c0-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-a2ade37ff8-7b",
+    "cohort": "controlled",
+    "git": "correct",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-a8fd1b23ad-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-ramda-78cf62ab8a-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-5bd28aa7fc-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-41b3c044bf-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-86ac5442fe-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "wrong",
+    "applyDiff": "refused",
+    "smartapply": "wrong",
+    "fallback": true
+  },
+  {
+    "id": "generated-python-ec3bf0d4c6-7b",
+    "cohort": "controlled",
+    "git": "correct",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-22e0f3341b-7b",
+    "cohort": "controlled",
+    "git": "correct",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-89768eff9b-7b",
+    "cohort": "controlled",
+    "git": "correct",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-rustlings-9379d06275-7b",
+    "cohort": "controlled",
+    "git": "correct",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-185fbdfac9-7b",
+    "cohort": "controlled",
+    "git": "correct",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-aa638625f3-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-rustlings-0d894e6ff7-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-6f699a12e4-7b",
+    "cohort": "controlled",
+    "git": "correct",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-rustlings-b3de1b77bf-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-ramda-ee0bb91a92-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-rustlings-4521aed23b-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-f205b8c9e7-7b",
+    "cohort": "controlled",
+    "git": "correct",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-ramda-de77106af0-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-714e4f5358-7b",
+    "cohort": "controlled",
+    "git": "correct",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-ramda-5b0ea82c88-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-ramda-23fce4a7f9-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-410da0872d-7b",
+    "cohort": "controlled",
+    "git": "correct",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-rustlings-db5911eb73-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-ramda-8e31346f1d-7b",
+    "cohort": "controlled",
+    "git": "correct",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-ebe556e5a7-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-eae579aade-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-rustlings-b017b87866-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-56911e4793-7b",
+    "cohort": "controlled",
+    "git": "correct",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-7c015c4f5c-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-20a0f84678-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-18ab02de9c-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-38d55217e3-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-ramda-e1e1cf8b0b-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-0b52b40155-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-4c5cdbf5c1-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "wrong",
+    "applyDiff": "refused",
+    "smartapply": "wrong",
+    "fallback": true
+  },
+  {
+    "id": "generated-ramda-82cc5d506b-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-ff0a8b649e-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-bac3c1361d-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-539c8f3a0f-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-851eea0523-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-ramda-246fbacab0-7b",
+    "cohort": "controlled",
+    "git": "correct",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-43294ee336-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-ramda-eca8a852f6-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-e09fee45c3-7b",
+    "cohort": "controlled",
+    "git": "correct",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-623d2581f2-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-ramda-076194aa8d-7b",
+    "cohort": "controlled",
+    "git": "correct",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-5f5bf89abb-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-913cf1f66c-7b",
+    "cohort": "controlled",
+    "git": "correct",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-ramda-512826be9b-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-ramda-33062fc1e2-7b",
+    "cohort": "controlled",
+    "git": "wrong",
+    "patch": "wrong",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-e248503d3f-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-ramda-a6b5af3887-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-f8f495ca4a-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "refused",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-c4f188ff5c-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-python-ecd8de7679-7b",
+    "cohort": "controlled",
+    "git": "refused",
+    "patch": "correct",
+    "applyDiff": "refused",
+    "smartapply": "correct",
+    "fallback": false
+  },
+  {
+    "id": "generated-ramda-8eb3f84248-7b",
+    "cohort": "controlled",
+    "git": "correct",
+    "patch": "correct",
+    "applyDiff": "correct",
+    "smartapply": "correct",
+    "fallback": false
+  }
+]
