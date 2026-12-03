@@ -54,6 +54,7 @@ export function meteredClient(routes, { budget, maxTokens, record, fetchImpl = f
       body.provider.max_price = { prompt: route.input, completion: route.output };
     }
     if (!morph) body.tool_choice = 'none';
+    if (model === models.frontier) body.reasoning_effort = 'low';
     const reserved = Math.ceil(inputBound * route.input + maxTokens * route.output) / 1_000_000;
     if (committed + reserved > budget) throw new Error('Remaining budget is below the maximum cost of the next call');
     const seq = ++sequence;
@@ -65,6 +66,7 @@ export function meteredClient(routes, { budget, maxTokens, record, fetchImpl = f
       method: 'POST', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
       body: JSON.stringify(body), redirect: 'error', signal: AbortSignal.timeout(180_000),
     });
+    record({ event: 'http', seq, status: response.status, requestId: response.headers.get('x-request-id') });
     if (!response.ok) throw new Error(`Inference HTTP ${response.status} (${model})`);
     const data = await response.json();
     const billing = data.x_nanogpt_pricing;
