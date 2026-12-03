@@ -8,6 +8,8 @@ ten. Pass `{ forceLlm: true }` to disable the fast path.
 
 This directory measures how often the deterministic path wins. The [NanoGPT transformation benchmark](models/) measures generation and application together across eight models.
 
+The [rescued patch benchmark](rescued/README.md) compares Git, GNU patch, applyDiff and smartapply on recorded model output.
+
 ## Files
 
 - `diff-corpus.json` — 128 generated `(original, diff, expected)` examples
