@@ -16,7 +16,7 @@
 import { modelUserPrompt } from './prompts.js';
 import { mapLimit, throwIfAborted, waitForRetry, withSignal } from './async.js';
 import { swallowReasoning } from './text.js';
-import { callLlm as defaultCallLlm, resolveApiKey, resolveBaseUrl } from './llm.js';
+import { callLlm as defaultCallLlm, rejectIncompleteReason, resolveApiKey, resolveBaseUrl } from './llm.js';
 import { getEnv } from './env.js';
 
 /** Cheap default for yes/no classification. Override with PATCHLING_FILTER_MODEL. */
@@ -993,7 +993,8 @@ function usageAndText(response) {
   if (!Array.isArray(body.choices) || body.choices.length === 0) {
     throw envelopeError('relevance response envelope was incomplete');
   }
-  const message = /** @type {{ message?: { content?: unknown } }} */ (body.choices[0]).message;
+  rejectIncompleteReason(body.choices[0]?.finish_reason);
+  const message = body.choices[0]?.message;
   if (!message || typeof message.content !== 'string') {
     throw envelopeError('relevance response envelope was incomplete');
   }

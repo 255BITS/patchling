@@ -73,3 +73,32 @@ test('a host echo preserves undo; a different map invalidates it', async () => {
   session.setFiles({ 'manual.txt': '' });
   assert.equal(session.undo(), false);
 });
+
+test('discard aborts pending generation and the returned promise settles', { timeout: 1000 }, async () => {
+  const session = createChangeSession(before);
+  let request;
+  const pending = session.generate('one', { callLlm: options => {
+    request = options; return new Promise(() => {});
+  } });
+  session.discard();
+  assert.equal(request.signal?.aborted, true);
+  request.onToken('late');
+  await pending;
+  assert.equal(session.getSnapshot().status, 'idle');
+  assert.equal(session.getSnapshot().diff, '');
+});
+
+test('aborting the overall change during preparation cannot publish a review', async () => {
+  const controller = new AbortController(), session = createChangeSession(before);
+  let calls = 0;
+  session.subscribe(() => {
+    if (session.getSnapshot().status === 'preparing') controller.abort();
+  });
+  await session.generate('edit', { ...ok, signal: controller.signal, apply: {
+    signal: new AbortController().signal, forceLlm: true,
+    callLlmForApply: async () => { calls++; return 'after'; },
+  } });
+  assert.equal(calls, 0);
+  assert.equal(session.apply(), false);
+  assert.deepEqual(session.getSnapshot().files, before);
+});

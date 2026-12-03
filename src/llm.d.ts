@@ -1,3 +1,5 @@
+/** @param {unknown} reason */
+export function rejectIncompleteReason(reason: unknown): void;
 /**
  * Call a chat-completions endpoint.
  *

@@ -69,11 +69,12 @@ is working apply to the next run. Model catalogs retry after temporary failures
 and reload when the saved credential changes.
 
 OpenAI-compatible streaming completions must include `[DONE]` or a successful terminal finish
-reason. A truncated stream, `finish_reason: length`, or `content_filter` rejects
-with an `IncompleteCompletionError`; length/filter failures also reject on the
-non-streaming path. Tokens may already have reached `onToken`, so publish file
-changes only after the completion promise resolves. Partial streams are not
-automatically retried, avoiding replay of a possibly billed request.
+reason. A truncated stream, malformed JSON data, or text received after the
+terminal choice raises `IncompleteCompletionError`. The same error covers
+`finish_reason: length` and `content_filter` on streaming and non-streaming paths.
+Tokens may already have reached `onToken`, so publish file changes only after
+the completion promise resolves. Partial streams are not automatically retried,
+avoiding replay of a possibly billed request.
 
 Disk-backed relevance caches retain version-1 JSON and coordinate updated
 Node/Python writers through a persistent `.lock/` sidecar directory. Published

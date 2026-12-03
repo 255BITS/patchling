@@ -23,6 +23,7 @@ import {
 } from './text.js';
 import {
   callLlm as defaultCallLlm,
+  rejectIncompleteReason,
   resolveApiKey,
   resolveBaseUrl,
 } from './llm.js';
@@ -43,6 +44,13 @@ export class SmartApplyError extends Error {
     super(message);
     this.name = 'SmartApplyError';
   }
+}
+
+function tokensUntilAbort(onToken, signal) {
+  if (!signal || !onToken) return onToken;
+  return (text) => {
+    if (!signal.aborted) onToken(text);
+  };
 }
 
 /**
@@ -183,9 +191,10 @@ export async function callLlmForDiff(systemPrompt, userPrompt, filesContent, mod
     maxTokens,
     temperature,
     budgetTokens,
-    onToken,
+    onToken: tokensUntilAbort(onToken, opts.signal),
   }));
 
+  rejectIncompleteReason(response.choices?.[0]?.finish_reason);
   const { promptTokens, completionTokens, totalTokens } = usageFrom(response);
 
   let fullResponse = (response.choices[0].message.content || '').trim();
@@ -315,8 +324,9 @@ ${fileDiff}
     messages,
     maxTokens,
     temperature: 0.0,
-    onToken,
+    onToken: tokensUntilAbort(onToken, opts.signal),
   }));
+  rejectIncompleteReason(response.choices?.[0]?.finish_reason);
   return response.choices[0].message.content;
 }
 
@@ -333,7 +343,10 @@ ${fileDiff}
  */
 export async function callLlmForApplyWithThink(filePath, originalContent, fileDiff, model, opts = {}) {
   const applyFn = opts.callLlmForApply || callLlmForApply;
-  const fullResponse = await withSignal(opts.signal, () => applyFn(filePath, originalContent, fileDiff, model, opts));
+  const clientOpts = opts.callLlmForApply
+    ? { ...opts, onToken: tokensUntilAbort(opts.onToken, opts.signal) }
+    : opts;
+  const fullResponse = await withSignal(opts.signal, () => applyFn(filePath, originalContent, fileDiff, model, clientOpts));
   return stripThinkTags(fullResponse, opts.windowed);
 }
 

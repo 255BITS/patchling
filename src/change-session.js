@@ -32,7 +32,8 @@ export function createChangeSession(initialFiles) {
     files: Object.freeze({ ...initialFiles }), status: 'idle', diff: '',
     proposedFiles: null, canUndo: false, error: '',
   });
-  let revision = 0;
+  /** @type {AbortController|null} */
+  let activeRun = null;
   /** @type {Files|null} */
   let undoFiles = null;
   const listeners = new Set();
@@ -43,8 +44,14 @@ export function createChangeSession(initialFiles) {
     for (const listener of listeners) listener();
   }
 
+  function cancelRun() {
+    const run = activeRun;
+    activeRun = null;
+    run?.abort();
+  }
+
   function discard() {
-    revision++;
+    cancelRun();
     update({ status: 'idle', diff: '', proposedFiles: null, error: '' });
   }
 
@@ -58,7 +65,7 @@ export function createChangeSession(initialFiles) {
     /** @param {Files} files */
     setFiles(files) {
       if (!changedPaths(state.files, files).length) return;
-      revision++;
+      cancelRun();
       undoFiles = null;
       update({ files: Object.freeze({ ...files }), status: 'idle', diff: '',
         proposedFiles: null, canUndo: false, error: '' });
@@ -66,49 +73,56 @@ export function createChangeSession(initialFiles) {
     discard,
     /** @param {string} goal @param {ChangeOptions} options */
     async generate(goal, options = {}) {
-      const run = ++revision;
+      cancelRun();
+      const run = new AbortController();
+      activeRun = run;
       const files = state.files;
       const { apply, onToken, onUsage, ...generateOptions } = options;
       const { model, apiKey, baseUrl, maxTokens } = generateOptions;
-      const applyOptions = { model, apiKey, baseUrl, maxTokens, ...apply };
+      const signal = generateOptions.signal ? AbortSignal.any([run.signal, generateOptions.signal]) : run.signal;
+      const applySignal = apply?.signal ? AbortSignal.any([signal, apply.signal]) : signal;
+      const applyOptions = { model, apiKey, baseUrl, maxTokens, ...apply, signal: applySignal };
       if (apply?.onToken) {
         applyOptions.onToken = (text, path) => {
-          if (run === revision) apply.onToken(text, path);
+          if (activeRun === run && !applySignal.aborted) apply.onToken(text, path);
         };
       }
       update({ status: 'generating', diff: '', proposedFiles: null, error: '' });
       try {
         if (!goal.trim()) throw new Error('Enter a change to generate a diff.');
         const diff = await generateDiff(buildEnvironment(files), goal, {
-          ...generateOptions,
+          ...generateOptions, signal,
           onToken(text) {
-            if (run !== revision || state.status !== 'generating') return;
+            if (activeRun !== run || signal.aborted || state.status !== 'generating') return;
             update({ diff: state.diff + text });
-            onToken?.(text);
+            if (activeRun === run && !signal.aborted) onToken?.(text);
           },
-          onUsage(usage) { if (run === revision) onUsage?.(usage); },
+          onUsage(usage) { if (activeRun === run && !signal.aborted) onUsage?.(usage); },
         });
-        if (run !== revision) return;
+        if (activeRun !== run) return;
         if (!parseDiffPerFile(diff).length) throw new Error('The model returned no applicable diff.');
         update({ status: 'preparing', diff });
         const result = await smartapply(diff, files, applyOptions);
-        if (run !== revision) return;
+        if (activeRun !== run) return;
+        applySignal.throwIfAborted();
         if (!changedPaths(files, result).length) throw new Error('The diff produced no changes.');
         update({ status: 'review', proposedFiles: Object.freeze(result) });
       } catch (error) {
-        if (run === revision) update({ status: 'error', error: error instanceof Error ? error.message : String(error) });
+        if (activeRun === run) update({ status: 'error', error: error instanceof Error ? error.message : String(error) });
+      } finally {
+        if (activeRun === run) activeRun = null;
       }
     },
     apply() {
       if (state.status !== 'review') return false;
-      revision++;
+      cancelRun();
       undoFiles = state.files;
       update({ files: state.proposedFiles, status: 'applied', proposedFiles: null, canUndo: true });
       return true;
     },
     undo() {
       if (!undoFiles) return false;
-      revision++;
+      cancelRun();
       const files = undoFiles;
       undoFiles = null;
       update({ files, status: 'undone', proposedFiles: null, diff: '', canUndo: false, error: '' });
