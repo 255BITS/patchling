@@ -24,6 +24,7 @@ export function measuredClient(roster, budgetUsd, apiKey, fetchImpl = fetch) {
     // One byte per input token plus room for hidden chat framing. Refuse
     // oversize messages before transport, including model-generated repairs.
     if (!model || inputBytes + 512 > inputTokenAllowance || options.maxTokens !== maxOutputTokens) {
+      stopped = true;
       throw new Error('Request outside benchmark limits');
     }
     if (stopped || count >= model.maxCalls || reservedUsd + model.perCallUsd > budgetUsd) {
@@ -97,7 +98,7 @@ async function main([mode, file, arg, ...rest]) {
       for (let j = 0; j < ordered.length; j += concurrency) {
         const batch = await Promise.all(ordered.slice(j, j + concurrency).map(m => trial(task, m.id, client.complete)));
         await journal.writeFile(batch.map(row => JSON.stringify(row) + '\n').join(''));
-        if (client.isStopped()) throw new Error('Stopped after a budget, credential, balance or rate-limit signal. Partial trials retained.');
+        if (client.isStopped()) throw new Error('Stopped at a request limit, budget, credential, balance or rate-limit signal. Partial trials retained.');
       }
       console.error((i + 1) + '/' + tasks.length + ' ' + task.id);
     }

@@ -88,6 +88,13 @@ test('transport reserves before concurrent sends, uses standard routing and reco
   assert.deepEqual(metric, { input: 7, output: 3, billedUsd: 0.00001, status: 200 });
 });
 
+test('an oversized repair stops the run before making a request', async () => {
+  const client = measuredClient(plan(catalog), 1, 'offline', () => assert.fail('unexpected transport'));
+  const options = { model: models[0], messages: [{ content: 'x'.repeat(6200) }], maxTokens: maxOutputTokens };
+  await assert.rejects(client.complete(options, {}), /outside benchmark limits/);
+  assert.equal(client.isStopped(), true);
+});
+
 test('reports require one row per task/model; missing billing stays unknown and failures count', () => {
   const manifest = { schema: 1, suiteSha256, startedAt: '2026-01-01T00:00:00Z', roster: plan(catalog) };
   const rows = models.flatMap(model => tasks.map((task, i) => ({ model, task: task.id, latencyMs: i * 1000,
