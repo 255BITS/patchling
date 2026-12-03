@@ -1,6 +1,8 @@
 # Can your local model rename a stream overlay without touching the subtitle?
 
-In the Patchling overlay studio, open `config.json`, change `MIKKEL GARCIA` to `NIGHT SHIFT`, and hit **↻ replay**. The name changes on screen while `TECH CONFLUENCE` stays underneath. [G04 result pending. Insert the measured count, denominator, method and link to the frozen results here.] [Try the overlay](https://255bits.github.io/patchling-examples/overlay.html)
+In the Patchling overlay studio, open `config.json`, change `MIKKEL GARCIA` to `NIGHT SHIFT`, and hit **↻ replay**. The name changes on screen while `TECH CONFLUENCE` stays underneath. [Try the overlay](https://255bits.github.io/patchling-examples/overlay.html)
+
+Of 162 patches `git apply` refused, the tested revision of Patchling’s `smartapply` recovered 124 exactly. Across the whole selected set of 200 difficult patches, it produced 161 exact results, 12 wrong results and 27 refusals. Its fallback used local Qwen2.5-Coder-1.5B-Instruct on 36/200. The split was 15/43 exact matches on archived attempts and 146/157 on controlled historical edits. [Per-tool and per-cohort results](https://github.com/255BITS/patchling/blob/df5241814a6def932995679537a58686d6612302/benchmark/rescued/README.md)
 
 I work on Patchling. Here’s a small way to try the same edit with a model you already run. Give it the studio’s seed `config.json` and ask for a unified diff that changes only the title. Save the diff itself as `edit.diff` next to the original `config.json`. The hosted studio uses NanoGPT for generation. This replay uses your saved output and runs entirely in Node. [Seed config](https://github.com/255BITS/patchling-examples/blob/ef5e4bee7550f45dbe5c6f8e579b67f0d2f4c2d7/overlay/config.json) · [Studio’s model call](https://github.com/255BITS/patchling-examples/blob/ef5e4bee7550f45dbe5c6f8e579b67f0d2f4c2d7/overlay.html#L852-L879)
 
