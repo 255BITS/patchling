@@ -39,23 +39,12 @@ function corruptApply(fileDiff) {
   return out.join('\n');
 }
 
-test('mocked LLM: harness cases stay correct even when the model copies bad context', async () => {
-  // hard_renamed_fn / hard_drifted_js need a model that adapts names and
-  // anchors; a context-copy cannot be repaired into the graded file.
-  const needsLlm = new Set(['sloppy_wrong_context', 'sloppy_ellipsis', 'hard_moved_block']);
-  const semantic = new Set(['hard_renamed_fn', 'hard_drifted_js']);
+test('the live harness cases all apply deterministically', async () => {
   for (const c of cases) {
-    if (semantic.has(c.id)) continue;
-    let calls = 0;
-    const mock = async (_path, _original, fileDiff) => {
-      calls += 1;
-      return corruptApply(fileDiff);
-    };
-    const result = await smartapply(c.diff, c.files, { callLlmForApply: mock });
-    const why = gradeSmartapplyCase(result, c);
-    assert.equal(why, '', `${c.id}: ${why}\n${JSON.stringify(result)}`);
-    if (needsLlm.has(c.id)) assert.ok(calls > 0, `${c.id} should reach the LLM`);
-    else assert.equal(calls, 0, `${c.id} should stay on the deterministic path`);
+    const result = await smartapply(c.diff, c.files, {
+      callLlmForApply: async () => { throw new Error(c.id + ' requested the model'); },
+    });
+    assert.equal(gradeSmartapplyCase(result, c), '', c.id);
   }
 });
 
@@ -64,6 +53,7 @@ test('wrong context: stale lines are not copied and unrelated lines stay', async
   const original = c.files['cfg.py'];
   const corrupt = "TIMEOUT=30\nRETRIES = 5\nDEBUG = false\n";
   const result = await smartapply(c.diff, { 'cfg.py': original }, {
+    forceLlm: true,
     callLlmForApply: async () => corrupt,
   });
   const got = result['cfg.py'];
@@ -80,6 +70,7 @@ test('wrong context: stale lines are not copied and unrelated lines stay', async
 test('wrong context: a model that only drops unrelated lines is corrected', async () => {
   const c = cases.find((item) => item.id === 'sloppy_wrong_context');
   const result = await smartapply(c.diff, c.files, {
+    forceLlm: true,
     callLlmForApply: async () => "TIMEOUT = 30\nRETRIES = 5\nDEBUG = False\n",
   });
   assert.ok(result['cfg.py'].includes("NAME = 'svc'"));
@@ -91,6 +82,7 @@ test('wrong context: a model that only drops unrelated lines is corrected', asyn
 test('wrong context: echoing the original file still applies the +/- lines', async () => {
   const c = cases.find((item) => item.id === 'sloppy_wrong_context');
   const result = await smartapply(c.diff, c.files, {
+    forceLlm: true,
     callLlmForApply: async () => c.files['cfg.py'],
   });
   assert.ok(result['cfg.py'].includes('RETRIES = 5'));
@@ -104,6 +96,7 @@ test('wrong context: a model result that already respects +/- lines is kept', as
   const c = cases.find((item) => item.id === 'sloppy_wrong_context');
   const good = "TIMEOUT = 30\nRETRIES = 5\nDEBUG = False\nNAME = 'svc'\n";
   const result = await smartapply(c.diff, c.files, {
+    forceLlm: true,
     callLlmForApply: async () => good,
   });
   // stripThinkTags trims; the exact model text (not a rebuilt file) is kept.
@@ -113,6 +106,7 @@ test('wrong context: a model result that already respects +/- lines is kept', as
 test('ellipsis context: unrelated methods survive a model that copies "..."', async () => {
   const c = cases.find((item) => item.id === 'sloppy_ellipsis');
   const result = await smartapply(c.diff, c.files, {
+    forceLlm: true,
     callLlmForApply: async (_path, _original, fileDiff) => corruptApply(fileDiff),
   });
   const got = result['m.py'];
@@ -135,7 +129,8 @@ test('refuses to write when the model corrupts the file and the diff cannot be a
   const files = { 'f.py': 'alpha\nbeta\n' };
   await assert.rejects(
     () => smartapply(diff, files, {
-      callLlmForApply: async () => 'NOT_A_REAL_LINE\nadded\n',
+      forceLlm: true,
+    callLlmForApply: async () => 'NOT_A_REAL_LINE\nadded\n',
     }),
     /did not add or remove/,
   );
@@ -179,6 +174,7 @@ test('hard_moved_block: indent-shifted class method is accepted, not refused', a
   );
   assert.equal(diffOutputViolatesIntent(original, corrected, c.diff), false);
   const result = await smartapply(c.diff, c.files, {
+    forceLlm: true,
     callLlmForApply: async () => corrected,
   });
   assert.equal(gradeSmartapplyCase(result, c), '');
@@ -191,6 +187,7 @@ test('hard_moved_block: indent-shifted class method is accepted, not refused', a
 test('hard_moved_block: a relocated hunk is replayed at the method indent', async () => {
   const c = cases.find((item) => item.id === 'hard_moved_block');
   const result = await smartapply(c.diff, c.files, {
+    forceLlm: true,
     callLlmForApply: async (_path, _original, fileDiff) => corruptApply(fileDiff),
   });
   assert.equal(gradeSmartapplyCase(result, c), '');
@@ -216,6 +213,7 @@ test('hard_moved_block: deleting unrelated lines is still a violation', async ()
   assert.ok(!dropped.includes('def clear(self)'), 'fixture drops the unrelated method');
   assert.equal(diffOutputViolatesIntent(original, dropped, c.diff), true);
   const result = await smartapply(c.diff, c.files, {
+    forceLlm: true,
     callLlmForApply: async () => dropped,
   });
   assert.ok(result['calc.py'].includes('def clear(self):'));
@@ -230,6 +228,7 @@ test('hard_moved_block: empty model output is still a violation', async () => {
   assert.equal(diffOutputViolatesIntent(original, '', c.diff), true);
   assert.equal(diffOutputViolatesIntent(original, '   \n', c.diff), true);
   const result = await smartapply(c.diff, c.files, {
+    forceLlm: true,
     callLlmForApply: async () => '',
   });
   assert.ok(result['calc.py'].trim().length > 0);
@@ -265,6 +264,7 @@ test('hard_drifted_js: an exact insertion into the real handler is kept', async 
   const corrected = original.replace('  res.json(user);', `${insertion}\n  res.json(user);`);
   assert.equal(diffOutputViolatesIntent(original, corrected, c.diff), false);
   const result = await smartapply(c.diff, c.files, {
+    forceLlm: true,
     callLlmForApply: async () => corrected,
   });
   assert.equal(gradeSmartapplyCase(result, c), '');
