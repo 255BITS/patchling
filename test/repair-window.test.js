@@ -1,0 +1,101 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { smartapply, SmartApplyError } from '../src/gptdiff.js';
+
+const header = '--- a/settings.ini\n+++ b/settings.ini\n';
+const fuzzy = (section) => `@@ -3,2 +3,2 @@\n [${section}]\n-mode = "old"\n+mode = "new"`;
+const base = () => Array.from({ length: 420 }, (_, i) => `    k${i} = 0`);
+const edit = s => s.replace("mode = 'old'", 'mode = "new"');
+
+test('clean sibling adds a line; overlapping fuzzy windows use original coordinates and only send their own hunk', async () => {
+  const lines = base();
+  lines.splice(180, 2, '[red]', "mode = 'old'");
+  lines.splice(204, 2, '[blue]', "mode = 'old'");
+  const source = lines.join('\r\n');
+  const diff = header + '@@ -21 +21,2 @@\n-    k20 = 0\n+added\n+extra\n' + fuzzy('red') + '\n' + fuzzy('blue');
+  const seen = [];
+  const result = await smartapply(diff, { 'settings.ini': source }, {
+    callLlmForApply: async (_path, region, hunk) => {
+      const index = hunk.includes('[red]') ? 180 : 204;
+      assert.equal(region, lines.slice(index-60, index+62).join('\r\n') + '\r\n');
+      assert.match(hunk, /^@@ -61,2 \+61,2 @@/);
+      assert.equal(hunk.split('@@ -').length, 2);
+      seen.push(index);
+      const target = lines[index] + '\r\n' + lines[index + 1];
+      return region.replace(target, edit(target)).replaceAll('\r\n', '\n');
+    },
+  });
+  assert.deepEqual(seen, [180, 204]);
+  assert.equal(result['settings.ini'], source.replace('    k20 = 0', 'added\r\nextra').replaceAll("mode = 'old'", 'mode = "new"'));
+});
+
+test('ambiguous or contradictory anchors use the original file and patch once', async () => {
+  for (const ambiguous of [true, false]) {
+    const lines = base();
+    lines.splice(180, 2, '[red]', "mode = 'old'");
+    if (ambiguous) lines.splice(300, 2, '[red]', "mode = 'old'");
+    else lines[181] = 'unrelated = true';
+    const source = lines.join('\n');
+    const diff = header + fuzzy('red');
+    let calls = 0;
+    await smartapply(diff, { 'settings.ini': source }, {
+      callLlmForApply: async (_path, text, patch) => {
+        calls++;
+        assert.equal(text, source);
+        assert.equal(patch, diff);
+        return edit(text);
+      },
+    });
+    assert.equal(calls, 1);
+  }
+});
+
+test('EOF repair preserves the last line ending and a fenced block in the excerpt', async () => {
+  const lines = base();
+  lines.splice(380, 3, '```ini', 'literal example', '```');
+  lines.splice(-2, 2, '[red]', "mode = 'old'");
+  for (const ending of ['', '\r\n']) {
+    const source = lines.join('\r\n') + ending;
+    const result = await smartapply(header + fuzzy('red'), { 'settings.ini': source }, {
+      callLlmForApply: async (_path, region) => {
+        assert.equal(region, lines.slice(-62).join('\r\n') + ending);
+        return edit(region);
+      },
+    });
+    assert.equal(result['settings.ini'], edit(source));
+  }
+});
+
+test('an empty region, truncated padding or collateral edits cannot produce a successful splice', async () => {
+  const lines = base();
+  lines.splice(180, 2, '[red]', "mode = 'old'");
+  const source = lines.join('\n');
+  for (const corrupt of [() => '', s => edit(s).slice(15), s => edit(s).replace('k155', 'oops')]) {
+    let calls = 0;
+    await assert.rejects(smartapply(header + fuzzy('red'), { 'settings.ini': source }, {
+      callLlmForApply: async (_path, region) => {
+        calls++;
+        assert.ok(region.length < source.length);
+        return corrupt(region);
+      },
+    }), SmartApplyError);
+    assert.equal(calls, 1);
+  }
+});
+
+test('full-file intent check replays an incorrect added line after splicing', async () => {
+  const lines = base();
+  lines.splice(180, 2, '[red]', 'old');
+  const source = lines.join('\n');
+  const patch = header + '@@ -1,2 +1,2 @@\n [stale]\n-old\n+new';
+  let calls = 0;
+  const result = await smartapply(patch, { 'settings.ini': source }, {
+    callLlmForApply: async (_path, region) => {
+      calls++;
+      assert.ok(region.length < source.length);
+      return region.replace('\nold\n', '\nunsolicited\n');
+    },
+  });
+  assert.equal(calls, 1);
+  assert.equal(result['settings.ini'], source.replace('\nold\n', '\nnew\n'));
+});

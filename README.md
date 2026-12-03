@@ -280,7 +280,8 @@ Applies a diff to an in-memory file map with per-file, LLM-assisted conflict res
 - `opts.model`, `opts.apiKey`, `opts.baseUrl`, `opts.maxTokens`
 - `opts.concurrency` — maximum files processed at once. Pass a positive integer. The default is 8.
 - `opts.onToken` — `(text, path) => void` streaming callback for LLM-resolved files. Files stream concurrently, so calls for different files interleave; use the `path` argument to demultiplex. Files applied by the deterministic fast path emit no tokens.
-- `opts.callLlmForApply` — inject a custom/mock single-file applier.
+- `opts.callLlmForApply` receives the hunk and its source excerpt when the fallback can locate the edit. Return the complete updated excerpt. The excerpt includes up to 60 lines on either side. If a location is ambiguous, the callback receives the original file and its full patch. `onToken` streams the model reply, and `smartapply` returns the assembled, checked file.
+- `opts.forceLlm` sends the whole file directly to the model.
 
 **Aider edit blocks.** Pass a relative path on its own line, followed by a fenced SEARCH/REPLACE block or the complete file in a code fence. Wrap paths containing spaces in backticks.
 

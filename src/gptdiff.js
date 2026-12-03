@@ -27,7 +27,8 @@ import {
   resolveBaseUrl,
 } from './llm.js';
 import { isParsedEditBlock, readEditBlocks } from './editblocks.js';
-import { diffToolPrompt, applySystemPrompt, applyReminder, modelUserPrompt } from './prompts.js';
+import { diffToolPrompt, applySystemPrompt, applyRegionPrompt, applyReminder, modelUserPrompt } from './prompts.js';
+import { repairWithWindows } from './repair-window.js';
 import { getEnv, DEFAULT_MODEL } from './env.js';
 import { countTokens } from './filter.js';
 
@@ -268,6 +269,7 @@ export async function generateDiff(environment, goal, opts = {}) {
  * @param {object} [opts]
  * @param {string} [opts.apiKey]
  * @param {string} [opts.baseUrl]
+ * @param {boolean} [opts.windowed] the supplied text is a hunk neighborhood
  * @param {string} [opts.extraPrompt] appended to the user prompt
  * @param {number} [opts.maxTokens]
  * @param {(text: string) => void} [opts.onToken] stream callback, called once
@@ -288,8 +290,9 @@ export async function callLlmForApply(filePath, originalContent, fileDiff, model
     callLlm = defaultCallLlm,
   } = opts;
 
+  const systemPrompt = opts.windowed ? applyRegionPrompt : applySystemPrompt;
   let userPrompt = `File: ${filePath}
-File contents:
+${opts.windowed ? 'Excerpt' : 'File contents'}:
 \`\`\`
 ${originalContent}
 \`\`\`
@@ -302,8 +305,8 @@ ${fileDiff}
   if (extraPrompt) userPrompt += `\n\n${extraPrompt}`;
 
   const messages = [
-    { role: 'system', content: applySystemPrompt },
-    { role: 'user', content: modelUserPrompt(model, applySystemPrompt, userPrompt) },
+    { role: 'system', content: systemPrompt },
+    { role: 'user', content: modelUserPrompt(model, systemPrompt, userPrompt) },
   ];
 
   const response = await withSignal(opts.signal, () => callLlm({
@@ -333,7 +336,7 @@ ${fileDiff}
 export async function callLlmForApplyWithThink(filePath, originalContent, fileDiff, model, opts = {}) {
   const applyFn = opts.callLlmForApply || callLlmForApply;
   const fullResponse = await withSignal(opts.signal, () => applyFn(filePath, originalContent, fileDiff, model, opts));
-  return stripThinkTags(fullResponse);
+  return stripThinkTags(fullResponse, opts.windowed);
 }
 
 /**
@@ -344,8 +347,9 @@ export async function callLlmForApplyWithThink(filePath, originalContent, fileDi
  * Each file is processed in parallel. By default, every file is first applied
  * deterministically (no LLM call) via {@link applyPatchToFile}; only files
  * whose patch does not apply cleanly fall back to AI-powered conflict
- * resolution. Set `opts.forceLlm` to skip the deterministic fast path and send
- * every file to the LLM.
+ * resolution. A uniquely located hunk sends its neighborhood (up to 60 extra
+ * lines on each side). Ambiguous locations use the full file. Set `opts.forceLlm`
+ * to skip the deterministic fast path and send every full file to the LLM.
  *
  * When the diff's context lines are not in the file, the model result is
  * checked against the diff's `+`/`-` lines. An indentation shift, or a hunk
@@ -455,8 +459,11 @@ async function runSmartapply(diffText, files, opts, detailed) {
     const fileOpts = opts.onToken
       ? { ...applyOpts, onToken: (text) => opts.onToken(text, path) }
       : applyOpts;
-    const updated = await callLlmForApplyWithThink(path, original, patch, model, fileOpts);
-    const cleaned = stripBadOutput(updated, original);
+    const repair = (source, diff, windowed) =>
+      callLlmForApplyWithThink(path, source, diff, model, { ...fileOpts, windowed });
+    const cleaned = opts.forceLlm
+      ? stripBadOutput(await repair(original, patch, false), original)
+      : await repairWithWindows(original, patch, repair);
     if (block) {
       // The model response cleaner trims the envelope. Keep the edit block's exact bytes.
       if (cleaned.trim() !== clean.trim()) {
@@ -465,7 +472,7 @@ async function runSmartapply(diffText, files, opts, detailed) {
       result.set(path, clean);
       return 'llm';
     }
-    if (!diffOutputViolatesIntent(original, cleaned, patch)) {
+    if (cleaned !== null && !diffOutputViolatesIntent(original, cleaned, patch)) {
       result.set(path, cleaned);
       return 'llm';
     }

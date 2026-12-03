@@ -85,7 +85,7 @@ export function colorCodeDiff(diffText) {
  * @param {string} fullResponse
  * @returns {[string, string]} tuple of [finalContent, reasoning]
  */
-export function swallowReasoning(fullResponse) {
+export function swallowReasoning(fullResponse, preserveWhitespace = false) {
   const pattern = />\s*Reasoning[\s\S]*?Reasoned[\s\S]*?seconds/g;
   const reasoningList = [];
 
@@ -99,7 +99,7 @@ export function swallowReasoning(fullResponse) {
     return '';
   });
 
-  return [finalContent.trim(), reasoningList.join('\n')];
+  return [preserveWhitespace ? finalContent : finalContent.trim(), reasoningList.join('\n')];
 }
 
 /**
@@ -207,12 +207,18 @@ export function extractDiffBlocks(text) {
  * @param {string} response
  * @returns {string}
  */
-export function stripThinkTags(response) {
-  const [withoutReasoning] = swallowReasoning(response);
+export function stripThinkTags(response, preserveWhitespace = false) {
+  const [withoutReasoning] = swallowReasoning(response, preserveWhitespace);
   let withoutThink = withoutReasoning.replace(/<think>[\s\S]*?<\/think>/g, '');
   // Force-close a dangling, unterminated <think> tag (mirrors the XML parser,
   // which swallows everything after an unclosed tag) so chain-of-thought is not
   // written into the file.
   withoutThink = withoutThink.replace(/<think>[\s\S]*$/, '');
+  if (preserveWhitespace) {
+    if (withoutReasoning !== response || withoutThink !== withoutReasoning) {
+      return withoutThink.replace(/^\r?\n/, '');
+    }
+    return withoutThink;
+  }
   return withoutThink.trim();
 }

@@ -126,6 +126,7 @@ export function generateDiff(environment: string, goal: string, opts?: {
  * @param {object} [opts]
  * @param {string} [opts.apiKey]
  * @param {string} [opts.baseUrl]
+ * @param {boolean} [opts.windowed] the supplied text is a hunk neighborhood
  * @param {string} [opts.extraPrompt] appended to the user prompt
  * @param {number} [opts.maxTokens]
  * @param {(text: string) => void} [opts.onToken] stream callback, called once
@@ -139,6 +140,7 @@ export function generateDiff(environment: string, goal: string, opts?: {
 export function callLlmForApply(filePath: string, originalContent: string, fileDiff: string, model: string, opts?: {
     apiKey?: string;
     baseUrl?: string;
+    windowed?: boolean;
     extraPrompt?: string;
     maxTokens?: number;
     onToken?: (text: string) => void;
@@ -165,8 +167,9 @@ export function callLlmForApplyWithThink(filePath: string, originalContent: stri
  * Each file is processed in parallel. By default, every file is first applied
  * deterministically (no LLM call) via {@link applyPatchToFile}; only files
  * whose patch does not apply cleanly fall back to AI-powered conflict
- * resolution. Set `opts.forceLlm` to skip the deterministic fast path and send
- * every file to the LLM.
+ * resolution. A uniquely located hunk sends its neighborhood (up to 60 extra
+ * lines on each side). Ambiguous locations use the full file. Set `opts.forceLlm`
+ * to skip the deterministic fast path and send every full file to the LLM.
  *
  * When the diff's context lines are not in the file, the model result is
  * checked against the diff's `+`/`-` lines. An indentation shift, or a hunk
