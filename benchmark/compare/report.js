@@ -8,8 +8,10 @@ const ids = new Set();
 const { values, positionals } = parseArgs({ options: { paired: { type: 'boolean' } }, allowPositionals: true });
 for (const path of positionals) {
   const records = readFileSync(path, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
-  if (records.at(-1)?.event !== 'complete') throw new Error(`Incomplete run file: ${path}`);
-  for (const row of records.filter((record) => record.event === 'case')) {
+  const cases = records.filter((record) => record.event === 'case');
+  const end = records.at(-1);
+  if (end?.event !== 'complete' || end.rows !== cases.length) throw new Error(`Incomplete run file: ${path}`);
+  for (const row of cases) {
     const key = JSON.stringify([row.method, row.id]);
     if (ids.has(key)) throw new Error(`Duplicate case measurement: ${key}`);
     ids.add(key);

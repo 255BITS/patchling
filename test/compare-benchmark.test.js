@@ -103,3 +103,13 @@ test('a differently labeled unified diff rewrites the supplied original', async 
     assert.equal(row.outcome, 'correct');
   }
 });
+
+test('errors remain in the denominator and an unresolved charge suppresses the rate', async () => {
+  const row = await measure('glm', edit, async () => {
+    throw Object.assign(new Error('Inference HTTP 502'), { httpStatus: 502 });
+  });
+  assert.equal(row.outcome, 'error');
+  assert.equal(row.httpStatus, 502);
+  assert.equal(row.calls[0].usd, null);
+  assert.match(table([row]), /glm \| 0 \/ 1 \| 0.0%.*unknown/);
+});
