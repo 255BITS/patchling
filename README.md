@@ -123,6 +123,20 @@ Low-level helpers are also exported: `generatePkce`, `buildAuthorizeUrl`, `excha
 
 ## API
 
+### `buildEnvironment(files, opts?) → string`
+
+The builder estimates the token count of the serialized environment, including filenames, headers and separators, after applying any relevance decisions. The estimate is one token per four Unicode code points, rounded up. Allow room in your model's context window for instructions, the task and the response.
+
+```js
+const environment = buildEnvironment(files, {
+  tokenBudget: 32_000,
+  onTokenEstimate: tokens => console.log(`Environment: ${tokens} estimated tokens`),
+  onOverBudget: 'error',
+});
+```
+
+The default budget is 128,000 tokens. Exceeding it calls `console.warn` and returns the full environment. Set `onOverBudget: 'error'` to throw a `RangeError`, or `tokenBudget: null` to disable the limit. The optional callback receives the estimate before any warning or error. To reduce the size, pass the decisions from `filterRelevant` or build from its `result.files`.
+
 ### `generateDiff(environment, goal, opts?) → Promise<string>`
 Builds the prompt, calls the LLM, and returns the unified diff extracted from the ` ```diff ` block(s) of the response.
 
