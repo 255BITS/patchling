@@ -86,16 +86,16 @@ test('an empty region, truncated padding or collateral edits cannot produce a su
 test('full-file intent check replays an incorrect added line after splicing', async () => {
   const lines = base();
   lines.splice(180, 2, '[red]', 'old');
-  const source = lines.join('\n');
+  const source = lines.join('\r\n');
   const patch = header + '@@ -1,2 +1,2 @@\n [stale]\n-old\n+new';
   let calls = 0;
   const result = await smartapply(patch, { 'settings.ini': source }, {
     callLlmForApply: async (_path, region) => {
       calls++;
       assert.ok(region.length < source.length);
-      return region.replace('\nold\n', '\nunsolicited\n');
+      return region.replace('\r\nold\r\n', '\r\nunsolicited\r\n');
     },
   });
   assert.equal(calls, 1);
-  assert.equal(result['settings.ini'], source.replace('\nold\n', '\nnew\n'));
+  assert.equal(result['settings.ini'], source.replace('\r\nold\r\n', '\r\nnew\r\n'));
 });

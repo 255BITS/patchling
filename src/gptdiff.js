@@ -478,7 +478,9 @@ async function runSmartapply(diffText, files, opts, detailed) {
     }
     // The model copied stale context or edited a line the diff did not
     // add or remove. Replay only the +/- lines, or refuse the write.
-    const intent = applyIntentIgnoringBadContext(original, patch);
+    const intent = opts.forceLlm
+      ? applyIntentIgnoringBadContext(original, patch)
+      : await repairWithWindows(original, patch, applyIntentIgnoringBadContext, false);
     if (intent == null || diffOutputViolatesIntent(original, intent, patch)) {
       throw new SmartApplyError(
         `smartapply: refusing to write ${JSON.stringify(path)}: the model changed lines the diff did not add or remove`,

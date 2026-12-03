@@ -59,7 +59,7 @@ function planWindows(raw, patch) {
     const row = span.start - left + 1;
     const newCount = ops.filter(op => op.kind !== 'del').length;
     const localPatch = [`@@ -${row},${span.end - span.start} +${row},${newCount} @@${section}`, ...body].join('\n');
-    windows.push({ ...span, left, right, ops, localPatch });
+    windows.push({ ...span, left, right, ops, hunk, localPatch });
   }
   return windows.length ? windows : null;
 }
@@ -110,23 +110,26 @@ function replacement(raw, win, response) {
  * replay intent or refuse it without issuing a larger model request.
  * @param {string} original
  * @param {string} patch
- * @param {(source: string, diff: string, windowed: boolean) => Promise<string>} repair
+ * @param {(source: string, diff: string, windowed: boolean) => Promise<string> | string | null} repair
+ * @param {boolean} [unwrap] remove model formatting, disabled for deterministic intent replay
  * @returns {Promise<string | null>}
  */
-export async function repairWithWindows(original, patch, repair) {
+export async function repairWithWindows(original, patch, repair, unwrap = true) {
   const raw = splitLinesKeepEnds(original);
   const windows = planWindows(raw, patch);
   if (!windows || (windows.length === 1 && windows[0].left === 0 && windows[0].right === raw.length)) {
-    return stripBadOutput(await repair(original, patch, false), original);
+    const updated = await repair(original, patch, false);
+    return unwrap && updated !== null ? stripBadOutput(updated, original) : updated;
   }
   let cursor = 0;
   const pieces = [];
   for (const win of windows) {
     const region = raw.slice(win.left, win.right).join('');
-    const clean = windows.length > 1 ? applyPatchToFile(region, win.localPatch) : null;
+    const clean = windows.length > 1 ? applyPatchToFile(region, win.hunk) : null;
     const updated = clean ?? await repair(region, win.localPatch, true);
+    if (updated === null) return null;
     let edit = replacement(raw, win, updated);
-    if (edit === null && clean === null) {
+    if (edit === null && unwrap && clean === null) {
       // A fenced block may itself be part of the document. Only unwrap a
       // reply after testing it verbatim against the source.
       const unwrapped = stripBadOutput(updated, region);
