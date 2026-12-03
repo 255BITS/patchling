@@ -90,3 +90,16 @@ test('a transport error with unknown billing retains its reservation and blocks 
   assert.equal(calls, 1);
   assert.deepEqual(events.map((event) => event.event), ['reserve']);
 });
+
+test('a differently labeled unified diff rewrites the supplied original', async () => {
+  const renamedLabel = { ...edit, patch: edit.patch.replace('+++ b/a.txt', '+++ after.txt\t2025-01-01') };
+  for (const method of ['frontier', 'glm', 'morph']) {
+    const row = await measure(method, renamedLabel, async ({ messages }) => {
+      assert.ok(messages.some((message) => message.content.includes('a.txt')));
+      if (method === 'morph') assert.match(messages[0].content, /<code>one\n<\/code>/);
+      else assert.equal(JSON.parse(messages[1].content).source, 'one\n');
+      return response('two\n');
+    });
+    assert.equal(row.outcome, 'correct');
+  }
+});

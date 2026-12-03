@@ -34,10 +34,22 @@ async function rewriteFiles(method, original, patch, complete) {
   const parsed = parseDiffPerFile(patch);
   // A file-level rewrite can still try an edit in a format the diff parser missed.
   // Only original paths and edit text are available to the model.
-  const targets = parsed.length ? parsed : Object.keys(original).map((path) => [path, patch]);
+  const paths = Object.keys(original);
+  const targets = parsed.length ? parsed : paths.map((path) => [path, patch]);
   if (!targets.length) throw new Refusal('No target file');
   const files = { ...original };
-  await Promise.all(targets.map(async ([path, filePatch]) => {
+  await Promise.all(targets.map(async ([destination, filePatch]) => {
+    // A unified diff can label its second file after.c or include a timestamp.
+    // In an existing-file edit, prefer an existing destination, then the source
+    // path in the --- header, then the sole supplied input. Keep creations and
+    // explicit git renames distinct.
+    const oldPath = /^--- ([^\t\n]+)/m.exec(filePatch)?.[1]?.replace(/^a\//, '');
+    const modifies = oldPath && oldPath !== '/dev/null' && !/^rename (from|to) /m.test(filePatch);
+    let path = destination;
+    if (modifies && !Object.hasOwn(original, destination)) {
+      if (Object.hasOwn(original, oldPath)) path = oldPath;
+      else if (paths.length === 1 && targets.length === 1) path = paths[0];
+    }
     if (parsed.length && filePatch.split('\n').includes('+++ /dev/null')) {
       delete files[path];
       return;
