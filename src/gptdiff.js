@@ -26,6 +26,7 @@ import {
   resolveBaseUrl,
 } from './llm.js';
 import { getEnv, DEFAULT_MODEL } from './env.js';
+import { countTokens } from './filter.js';
 
 /**
  * Thrown by {@link smartapply} when it refuses to write a file: the model's
@@ -64,19 +65,6 @@ const APPLY_SYSTEM_PROMPT = `Please apply the diff to this file. Return the full
 5. You must return the entire file. It overwrites the existing file.`;
 
 /**
- * Decisions from `filterRelevant`, or a bare array of them.
- * `null` means "include every file" (the default).
- * @param {object | Array<{ path?: string, decision?: string }> | undefined} opts
- * @returns {Array<{ path?: string, decision?: string }> | null}
- */
-function decisionsFrom(opts) {
-  if (!opts) return null;
-  if (Array.isArray(opts)) return opts;
-  if (Array.isArray(opts.decisions)) return opts.decisions;
-  return null;
-}
-
-/**
  * Rebuild the environment string from a `{ path: content }` map.
  *
  * Opt-in relevance filter: pass `{ decisions }` from `filterRelevant` and
@@ -85,15 +73,33 @@ function decisionsFrom(opts) {
  * is included, in insertion order. Every other file stays out of the
  * string that `generateDiff` sees.
  *
+ * `onTokenEstimate` receives the estimated tokens in the serialized string.
+ * Above `tokenBudget` (default 128,000, null disables), the builder warns
+ * or throws a RangeError when `onOverBudget` is "error".
+ *
  * @param {Record<string, string>} filesDict
- * @param {{ decisions?: Array<{ path?: string, decision?: string }> } | Array<{ path?: string, decision?: string }>} [opts]
- *   `{ decisions }` from `filterRelevant`, or that array itself.
+ * @param {{
+ *   decisions?: Array<{ path?: string, decision?: string }>,
+ *   tokenBudget?: number | null,
+ *   onOverBudget?: 'warn' | 'error',
+ *   onTokenEstimate?: (estimatedTokens: number) => void
+ * } | Array<{ path?: string, decision?: string }>} [opts]
  * @returns {string}
  */
 export function buildEnvironment(filesDict, opts) {
+  const { decisions, tokenBudget = 128_000, onOverBudget = 'warn', onTokenEstimate } =
+    Array.isArray(opts) ? { decisions: opts } : (opts || {});
+  if (tokenBudget !== null && (!Number.isSafeInteger(tokenBudget) || tokenBudget < 0)) {
+    throw new RangeError('tokenBudget must be a non-negative safe integer or null');
+  }
+  if (onOverBudget !== 'warn' && onOverBudget !== 'error') {
+    throw new TypeError('onOverBudget must be "warn" or "error"');
+  }
+  if (onTokenEstimate != null && typeof onTokenEstimate !== 'function') {
+    throw new TypeError('onTokenEstimate must be a function');
+  }
   let entries = Object.entries(filesDict || {});
-  const decisions = decisionsFrom(opts);
-  if (decisions) {
+  if (Array.isArray(decisions)) {
     const yes = new Set();
     for (const decision of decisions) {
       if (decision && decision.decision === 'yes' && decision.path) yes.add(decision.path);
@@ -106,7 +112,18 @@ export function buildEnvironment(filesDict, opts) {
     env.push('Content:');
     env.push(content);
   }
-  return env.join('\n');
+  const environment = env.join('\n');
+  if (tokenBudget !== null || onTokenEstimate) {
+    const estimatedTokens = countTokens(environment);
+    onTokenEstimate?.(estimatedTokens);
+    if (tokenBudget !== null && estimatedTokens > tokenBudget) {
+      const message = `Environment is estimated at ${estimatedTokens} tokens, exceeding the budget of ${tokenBudget}. `
+        + 'Use filterRelevant to select files for the task.';
+      if (onOverBudget === 'error') throw new RangeError(message);
+      console.warn(message);
+    }
+  }
+  return environment;
 }
 
 function resolveModel(model) {
