@@ -7,9 +7,17 @@
  * is included, in insertion order. Every other file stays out of the
  * string that `generateDiff` sees.
  *
+ * `onTokenEstimate` receives the estimated tokens in the serialized string.
+ * Above `tokenBudget` (default 128,000, null disables), the builder warns
+ * or throws a RangeError when `onOverBudget` is "error".
+ *
  * @param {Record<string, string>} filesDict
- * @param {{ decisions?: Array<{ path?: string, decision?: string }> } | Array<{ path?: string, decision?: string }>} [opts]
- *   `{ decisions }` from `filterRelevant`, or that array itself.
+ * @param {{
+ *   decisions?: Array<{ path?: string, decision?: string }>,
+ *   tokenBudget?: number | null,
+ *   onOverBudget?: 'warn' | 'error',
+ *   onTokenEstimate?: (estimatedTokens: number) => void
+ * } | Array<{ path?: string, decision?: string }>} [opts]
  * @returns {string}
  */
 export function buildEnvironment(filesDict: Record<string, string>, opts?: {
@@ -17,6 +25,9 @@ export function buildEnvironment(filesDict: Record<string, string>, opts?: {
         path?: string;
         decision?: string;
     }>;
+    tokenBudget?: number | null;
+    onOverBudget?: "warn" | "error";
+    onTokenEstimate?: (estimatedTokens: number) => void;
 } | Array<{
     path?: string;
     decision?: string;
