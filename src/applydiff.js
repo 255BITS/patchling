@@ -4,10 +4,11 @@
  * plain `{ path: content }` map instead of a project directory on disk.
  */
 
-import { splitLines } from './text.js';
+import { applyEditBlocks, isParsedEditBlock, readEditBlocks } from './editblocks.js';
+import { extractDiffBlocks, splitLines } from './text.js';
 
 /**
- * Parse unified diff text into individual per-file patches.
+ * Parse unified diffs, Aider SEARCH/REPLACE edits, or path-labelled whole-file blocks.
  *
  * Handles file creations (`+++ /dev/null`), deletions (`--- /dev/null` or
  * "deleted file mode"), standard modifications, headerless LLM diffs, and the
@@ -29,6 +30,16 @@ export function parseDiffPerFile(diffText) {
     }
     return Array.from(groups.entries()).map(([key, values]) => /** @type {[string, string]} */ ([key, values.join('\n')]));
   };
+
+  const edits = readEditBlocks(diffText);
+  if (edits !== null) return dedupDiffs(edits.map(({ path, patch }) => [path, patch]));
+
+  // A Markdown file can contain a diff fence as hunk context. Unwrap only
+  // when the input itself does not already start with a patch header.
+  if (diffText.includes('```') && !/^(?:diff --git |a\/|---?\s|@@|\*\*\* Begin Patch)/.test(diffText.trimStart())) {
+    const blocks = extractDiffBlocks(diffText);
+    if (blocks.length) diffText = blocks.join('\n');
+  }
 
   // Special case: handle LLM-style patch delimiters.
   if (diffText.includes('*** Begin Patch')) {
@@ -171,7 +182,7 @@ export function parseDiffPerFile(diffText) {
 const HUNK_HEADER_RE = /^@@(?: -(\d+)(?:,(\d+))?)?(?: \+(\d+)(?:,(\d+))?)? @@/;
 
 /**
- * Apply a single-file unified diff patch to `originalContent`.
+ * Apply a single-file unified diff or edit block to `originalContent`.
  *
  * Each hunk is located by matching its context+deletion lines against the
  * original rather than trusting the `@@` line numbers, which LLM-generated
@@ -185,6 +196,9 @@ const HUNK_HEADER_RE = /^@@(?: -(\d+)(?:,(\d+))?)?(?: \+(\d+)(?:,(\d+))?)? @@/;
  * @returns {string | null} the patched content, or null if the patch fails
  */
 export function applyPatchToFile(originalContent, patch) {
+  const edits = readEditBlocks(patch, true);
+  if (edits !== null) return applyEditBlocks(originalContent || '', edits);
+
   // Work with newline-free lines and re-join with '\n' at the end. This keeps a
   // file's last line (which may lack a trailing newline) on equal footing with
   // the rest, so additions after it do not swallow a blank line.
@@ -277,6 +291,8 @@ export function applyPatchToFile(originalContent, patch) {
     }
   }
 
+  if (!hunks.length && !/^(?:diff --git |a\/|---?\s)/.test(patch)) return null;
+
   // The lines that must already exist in the original, in order, for a hunk.
   const oldBlockOf = (ops) =>
     ops.filter((o) => o.kind !== 'add').map((o) => o.text);
@@ -353,7 +369,15 @@ export function applyPatchToFile(originalContent, patch) {
 }
 
 /**
- * Apply a unified diff to an in-memory file map.
+ * Check a per-file patch for deletion without interpreting literal edit-block content.
+ * @param {string} patch
+ */
+export function isDeletionPatch(patch) {
+  return patch.includes('+++ /dev/null') && !isParsedEditBlock(patch);
+}
+
+/**
+ * Apply a unified diff or path-labelled edit blocks to an in-memory file map.
  *
  * @param {Record<string, string>} files map of path -> content
  * @param {string} diffText unified diff string
@@ -368,10 +392,10 @@ export function applyDiff(files, diffText) {
   }
 
   const original = { ...files };
-  const working = { ...files };
+  const working = Object.assign(Object.create(null), files);
 
   for (const [filePath, patch] of filePatches) {
-    if (patch.includes('+++ /dev/null')) {
+    if (isDeletionPatch(patch)) {
       // Deletion patch.
       delete working[filePath];
     } else {
@@ -389,7 +413,7 @@ export function applyDiff(files, diffText) {
   // Verify that at least one file actually changed.
   let anyChange = false;
   for (const [filePath, patch] of filePatches) {
-    if (patch.includes('+++ /dev/null')) {
+    if (isDeletionPatch(patch)) {
       if (!Object.prototype.hasOwnProperty.call(working, filePath)) anyChange = true;
     } else {
       const had = Object.prototype.hasOwnProperty.call(original, filePath);
@@ -400,7 +424,7 @@ export function applyDiff(files, diffText) {
   if (!anyChange) {
     return { changed: false, files: { ...original } };
   }
-  return { changed: true, files: working };
+  return { changed: true, files: { ...working } };
 }
 
 /**
@@ -701,15 +725,14 @@ function identifiers(text) {
  * @param {string[]} contexts
  * @param {number} [start]
  * @param {number} [end]
+ * @param {Set<string>} [conflicts]
  * @returns {Map<string, string>}
  */
-function identMapForLines(lines, contexts, start = 0, end = lines.length) {
+function identMapForLines(lines, contexts, start = 0, end = lines.length, conflicts = new Set()) {
   const from = Math.max(0, start);
   const to = Math.min(lines.length, end);
   /** @type {Map<string, string>} */
   const mapping = new Map();
-  /** @type {Set<string>} */
-  const conflicts = new Set();
   for (const text of contexts) {
     if (isEllipsis(text)) continue;
     let bestI = -1;
@@ -1177,10 +1200,175 @@ export function applyIntentIgnoringBadContext(originalContent, patch) {
  * @returns {string | null}
  */
 export function applyAdaptedIdentifiers(originalContent, patch) {
+  // Fuzzy replay cannot infer which emitted line an EOF marker annotates.
+  if (/^\\ No newline at end of file$/m.test(patch)) return null;
   const hunks = parsePatchHunks(patch);
   if (!hunks || hunks.length === 0) return null;
   const originalLines = splitLines(originalContent || '');
   const walked = walkIntent(originalContent, originalLines, hunks);
   if (!walked || !walked.adapted) return null;
   return walked.content;
+}
+
+/**
+ * Place additions beside the file's own context lines. Each anchor is the
+ * highest-scoring remaining line in file order. At least half must agree.
+ * @param {string[]} lines
+ * @param {Array<{kind: string, text: string}>} ops
+ * @param {number} cursor
+ */
+function anchorAdditions(lines, ops, cursor) {
+  function insertionSites(backwards) {
+    const sites = [];
+    let pending = [];
+    let last = backwards ? lines.length : cursor - 1;
+    const step = backwards ? -1 : 1;
+    let contexts = 0;
+    let matched = 0;
+    for (const { kind, text } of backwards ? [...ops].reverse() : ops) {
+      if (kind === 'add') {
+        pending.push(text);
+        continue;
+      }
+      if (isEllipsis(text)) continue;
+      contexts++;
+      let best = -1;
+      let bestScore = 0.91;
+      for (let i = last + step; i >= cursor && i < lines.length; i += step) {
+        const score = contextAnchorScore(text, lines[i]);
+        if (score >= 0.91 && (best < 0 || score > bestScore)) {
+          best = i;
+          bestScore = score;
+          if (score === 1) break;
+        }
+      }
+      if (best < 0) continue;
+      matched++;
+      last = best;
+      for (const line of pending) sites.push({ at: last + Number(backwards), line });
+      pending = [];
+    }
+    if (!matched || matched * 2 < contexts) return null;
+    for (const line of pending) sites.push({ at: last + Number(!backwards), line });
+    return backwards ? sites.reverse() : sites;
+  }
+
+  const sites = insertionSites(false);
+  if (!sites) return null;
+  const reverse = insertionSites(true);
+  if (!reverse || sites.some((site, i) => site.at !== reverse[i].at)) return null;
+  const start = sites[0].at;
+  let end = start;
+  const replacement = [];
+  for (const { at, line } of sites) {
+    while (end < at) replacement.push(lines[end++]);
+    replacement.push(line);
+  }
+  return { start, end, replacement };
+}
+
+/**
+ * Locate one contiguous +/- edit, using surrounding context only to break
+ * ties between deletion sites. Never copy stale context into the file.
+ * @param {string[]} lines
+ * @param {Array<{kind: string, text: string}>} ops
+ * @param {number} cursor
+ */
+function anchorReplacement(lines, ops, cursor) {
+  const first = ops.findIndex(op => op.kind !== 'context');
+  let last = ops.length - 1;
+  while (ops[last].kind === 'context') last--;
+  if (ops.slice(first, last + 1).some(op => op.kind === 'context')) return null;
+
+  const removed = ops.filter(op => op.kind === 'del').map(op => op.text);
+  const added = ops.filter(op => op.kind === 'add').map(op => op.text);
+  const before = ops.slice(0, first).map(op => op.text);
+  const after = ops.slice(last + 1).map(op => op.text);
+  const body = text => text.replace(/^[ \t]+|[ \t]+$/g, '').replace(/;+$/, '');
+  const bodies = removed.map(body);
+  const candidates = [];
+  for (let i = cursor; i + removed.length <= lines.length; i++) {
+    if (bodies.every((text, j) => body(lines[i + j]) === text)) {
+      candidates.push(i);
+      if (candidates.length > 32) return null;
+    }
+  }
+  if (!candidates.length) return null;
+  function confirmations(contexts, start, end) {
+    let count = 0;
+    for (const text of contexts) {
+      if (isEllipsis(text)) continue;
+      for (let i = start; i < end; i++) {
+        if (sameTrivial(text, lines[i])) {
+          count++;
+          start = i + 1;
+          break;
+        }
+      }
+    }
+    return count;
+  }
+  let start = candidates[0];
+  if (candidates.length > 1) {
+    const scores = candidates.map(i =>
+      confirmations(before, cursor, i) + confirmations(after, i + removed.length, lines.length));
+    const best = Math.max(...scores);
+    if (scores.indexOf(best) !== scores.lastIndexOf(best)) return null;
+    start = candidates[scores.indexOf(best)];
+  }
+  const end = start + removed.length;
+  let oldPrefix = leadingWhitespace(removed[0]);
+  let newPrefix = leadingWhitespace(lines[start]);
+  while (oldPrefix && newPrefix && oldPrefix.at(-1) === newPrefix.at(-1)) {
+    oldPrefix = oldPrefix.slice(0, -1);
+    newPrefix = newPrefix.slice(0, -1);
+  }
+  const translate = text => text.startsWith(oldPrefix) ? newPrefix + text.slice(oldPrefix.length) : null;
+  if (removed.some((text, j) => translate(leadingWhitespace(text)) !== leadingWhitespace(lines[start + j]))) {
+    return null;
+  }
+  const conflicts = new Set();
+  const mapping = identMapForLines(lines, [...before, ...after], start - 40, end + 40, conflicts);
+  const replacement = [];
+  for (const text of added) {
+    if (identifiers(text).some(word => conflicts.has(word))) return null;
+    const shifted = text ? translate(text) : '';
+    if (shifted === null) return null;
+    replacement.push(applyIdentMap(shifted, mapping));
+  }
+  return { start, end, replacement };
+}
+
+/**
+ * Last deterministic smartapply step, shared with Python's apply_changes_only.
+ * Each hunk must have a unique best deletion site or sufficiently matching
+ * insertion context. An unanchored hunk sends the whole file to the model.
+ * @param {string} original
+ * @param {string} patch
+ * @returns {string | null}
+ */
+export function applyChangesOnly(original, patch) {
+  // Fuzzy replay cannot infer which emitted line an EOF marker annotates.
+  if (/^\\ No newline at end of file$/m.test(patch)) return null;
+  const hunks = parsePatchHunks(patch);
+  if (!hunks?.length) return null;
+  const lines = splitLines(original);
+  const pieces = [];
+  let cursor = 0;
+  let hasOps = false;
+  for (const { ops } of hunks) {
+    if (ops.length) hasOps = true;
+    let edit;
+    if (ops.some(op => op.kind === 'del')) edit = anchorReplacement(lines, ops, cursor);
+    else if (ops.some(op => op.kind === 'add')) edit = anchorAdditions(lines, ops, cursor);
+    else continue;
+    if (!edit) return null;
+    for (let i = cursor; i < edit.start; i++) pieces.push(lines[i]);
+    for (const text of edit.replacement) pieces.push(text);
+    cursor = edit.end;
+  }
+  if (!hasOps) return null;
+  for (let i = cursor; i < lines.length; i++) pieces.push(lines[i]);
+  const content = pieces.join('\n');
+  return content && original.endsWith('\n') ? content + '\n' : content;
 }

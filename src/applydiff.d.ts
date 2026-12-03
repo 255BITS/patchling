@@ -1,5 +1,5 @@
 /**
- * Parse unified diff text into individual per-file patches.
+ * Parse unified diffs, Aider SEARCH/REPLACE edits, or path-labelled whole-file blocks.
  *
  * Handles file creations (`+++ /dev/null`), deletions (`--- /dev/null` or
  * "deleted file mode"), standard modifications, headerless LLM diffs, and the
@@ -10,7 +10,7 @@
  */
 export function parseDiffPerFile(diffText: string): Array<[string, string]>;
 /**
- * Apply a single-file unified diff patch to `originalContent`.
+ * Apply a single-file unified diff or edit block to `originalContent`.
  *
  * Each hunk is located by matching its context+deletion lines against the
  * original rather than trusting the `@@` line numbers, which LLM-generated
@@ -25,7 +25,12 @@ export function parseDiffPerFile(diffText: string): Array<[string, string]>;
  */
 export function applyPatchToFile(originalContent: string, patch: string): string | null;
 /**
- * Apply a unified diff to an in-memory file map.
+ * Check a per-file patch for deletion without interpreting literal edit-block content.
+ * @param {string} patch
+ */
+export function isDeletionPatch(patch: string): boolean;
+/**
+ * Apply a unified diff or path-labelled edit blocks to an in-memory file map.
  *
  * @param {Record<string, string>} files map of path -> content
  * @param {string} diffText unified diff string
@@ -106,3 +111,12 @@ export function applyIntentIgnoringBadContext(originalContent: string, patch: st
  * @returns {string | null}
  */
 export function applyAdaptedIdentifiers(originalContent: string, patch: string): string | null;
+/**
+ * Last deterministic smartapply step, shared with Python's apply_changes_only.
+ * Each hunk must have a unique best deletion site or sufficiently matching
+ * insertion context. An unanchored hunk sends the whole file to the model.
+ * @param {string} original
+ * @param {string} patch
+ * @returns {string | null}
+ */
+export function applyChangesOnly(original: string, patch: string): string | null;

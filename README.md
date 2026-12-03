@@ -15,7 +15,7 @@ See it in action: **[patchling.app](https://patchling.app)** (live demo on the h
 > **The family** —
 > [**patchling.app**](https://patchling.app) (project home + live demo) ·
 > **patchling** (this package — the browser/Node runtime, [npm](https://www.npmjs.com/package/patchling)) ·
-> [**patchling for Python**](https://github.com/255BITS/patchling-py) (library + CLI, [PyPI](https://pypi.org/project/patchling/)) ·
+> [**patchling for Python**](https://github.com/255BITS/patchling-py) (library + CLI, [docs](https://gptdiff.255labs.xyz/), [PyPI](https://pypi.org/project/patchling/)) ·
 > [**nanoodle.com**](https://nanoodle.com) (visual AI workflow editor built on it)
 
 ```js
@@ -44,13 +44,14 @@ import { generateDiff, smartapply } from 'patchling';
 **Browser, no build step** — it's zero-dependency ESM, so a CDN import works directly:
 
 ```js
-import { generateDiff, smartapply } from 'https://esm.sh/patchling';
+import { generateDiff, smartapply } from 'https://esm.sh/patchling@0.3.2';
 ```
 
 **Run from source** — point an import at `src/index.js`, or open `index.html` from a static server:
 
 ```bash
 npx serve .        # then visit the printed URL and try the demo
+npm ci && npm run test:ui  # run the optional React and custom-element checks
 npm test           # run the unit suite (Node's built-in test runner)
 npm run test:live  # hit NanoGPT for real (requires env vars, see below)
 ```
@@ -83,6 +84,88 @@ new path. Merging the JS fix does not upgrade installed npm clients. See
 [cache coordination and compatibility](https://github.com/255BITS/patchling/blob/main/CACHE_PROTOCOL.md)
 for lock recovery and timeout behavior. Browser and memory-only caches keep
 their existing behavior.
+
+## Review changes in an app
+
+The `element` and `react` subpaths are available in the source tree. Use a build
+containing these exports. The element works with native ES modules. React 18+
+is an optional peer for the hook.
+
+```html
+<describe-change></describe-change>
+<script type="module">
+  import 'patchling/element'; // resolve with your bundler or import map
+
+  const editor = document.querySelector('describe-change');
+  editor.files = { 'greeting.txt': 'Hello\n' };
+  editor.goal = 'Greet the reader in Italian';
+  editor.options = { apiKey: userProvidedKey };
+  editor.addEventListener('patchling-change', ({ detail }) => {
+    renderProject(detail.files); // detail.action is "apply" or "undo"
+  });
+</script>
+```
+
+`usePatchling(initialFiles, options)` owns the file map for the lifetime of the
+component. Render from `files` and call `setFiles(nextFiles)` for manual edits.
+
+```jsx
+import { useState } from 'react';
+import { usePatchling } from 'patchling/react';
+
+function Editor({ initialFiles, apiKey }) {
+  const [goal, setGoal] = useState('');
+  const edit = usePatchling(initialFiles, { apiKey });
+  return <>
+    <label>Describe a change <input value={goal} onChange={e => {
+      setGoal(e.target.value);
+      edit.discard();
+    }} /></label>
+    <button disabled={!goal.trim()} onClick={() => edit.generate(goal)}>Generate diff</button>
+    <pre>{edit.diff}</pre>
+    {edit.proposedFiles && <section>
+      <details><summary>Proposed files</summary><pre>{JSON.stringify(edit.proposedFiles, null, 2)}</pre></details>
+      <button onClick={edit.apply}>Apply changes</button>
+      <button onClick={edit.discard}>Discard</button>
+    </section>}
+    <button disabled={!edit.canUndo} onClick={edit.undo}>Undo</button>
+    <p role="status">{edit.error || edit.status}</p>
+    <pre>{JSON.stringify(edit.files, null, 2)}</pre>
+  </>;
+}
+```
+
+Both adapters stream the model response into `diff` while generating. Once
+generation finishes, they extract the diff and run `smartapply` in memory.
+The approval view includes the exact proposed files, including any model
+repair. Approval installs that snapshot. Undo restores the previous file map.
+Changing files invalidates a pending preview and undo. Starting another
+request, discarding, or removing the UI invalidates outstanding results.
+
+Pass `generateDiff` options through `options`. The key, endpoint, model and token
+limit also apply to `smartapply`. Use `options.apply` for overrides such as a
+separate repair model. Assign credentials through JavaScript properties.
+
+## Model benchmark
+
+Each model received the same 30 small code, JSON, SVG and Markdown edits. A pass required the complete file map to match the expected result after generation and any repair.
+
+Patchling JS · NanoGPT transformations · 2026-12-03 UTC
+
+| NanoGPT model | Applied and correct | Repair calls | Billed USD | List-price USD¹ | Median time² |
+| --- | --- | --- | --- | --- | --- |
+| google/gemini-3.1-flash-lite | 30/30 (100.0%) | 0 | $0.00490 | $0.00516 | 1.95 s |
+| minimax/minimax-m3.1-flash | 30/30 (100.0%) | 0 | $0.00000 | $0.00648 | 2.21 s |
+| openai/gpt-5.4-nano | 30/30 (100.0%) | 0 | $0.00580 | $0.00611 | 3.20 s |
+| xiaomi/mimo-v2.6-flash | 30/30 (100.0%) | 0 | $0.00000 | $0.00157 | 2.52 s |
+| deepseek/deepseek-v4.1-flash-1017 | 29/30 (96.7%) | 1 | $0.00000 | $0.00166 | 1.76 s |
+| z-ai/glm-5.3-flash | 27/30 (90.0%) | 0 | $0.00000 | $0.00599 | 8.29 s |
+| qwen/qwen3-coder-next | 25/30 (83.3%) | 2 | $0.00000 | $0.00244 | 2.15 s |
+| meta-llama/llama-3.3-70b-instruct | 18/30 (60.0%) | 7 | $0.00000 | $0.00092 | 3.59 s |
+
+¹ Costs cover all 30 tasks and repairs. Billed amounts reflect this account’s coverage. List price uses reported tokens at catalog rates. ² Median elapsed time includes failures.
+
+[Method and rerun instructions](benchmark/models/README.md) · [Per-task measurements](benchmark/models/results/2026-12-03.jsonl)
 
 ## Configuration
 
@@ -122,6 +205,22 @@ await beginSignIn({ clientId: client_id }); // redirects to NanoGPT
 Low-level helpers are also exported: `generatePkce`, `buildAuthorizeUrl`, `exchangeCodeForToken`, `generateCodeChallenge`.
 
 ## API
+
+Pass an `AbortSignal` as `opts.signal` to `generateDiff`, `smartapply`, or `filterRelevant`. Aborting rejects the operation with `AbortError`, closes active streams, and stops queued requests and retries. Injected model clients receive the same signal so they can cancel their own work.
+
+### `buildEnvironment(files, opts?) → string`
+
+The builder estimates the token count of the serialized environment, including filenames, headers and separators, after applying any relevance decisions. The estimate is one token per four Unicode code points, rounded up. Allow room in your model's context window for instructions, the task and the response.
+
+```js
+const environment = buildEnvironment(files, {
+  tokenBudget: 32_000,
+  onTokenEstimate: tokens => console.log(`Environment: ${tokens} estimated tokens`),
+  onOverBudget: 'error',
+});
+```
+
+The default budget is 128,000 tokens. Exceeding it calls `console.warn` and returns the full environment. Set `onOverBudget: 'error'` to throw a `RangeError`, or `tokenBudget: null` to disable the limit. The optional callback receives the estimate before any warning or error. To reduce the size, pass the decisions from `filterRelevant` or build from its `result.files`.
 
 ### `generateDiff(environment, goal, opts?) → Promise<string>`
 Builds the prompt, calls the LLM, and returns the unified diff extracted from the ` ```diff ` block(s) of the response.
@@ -171,16 +270,69 @@ Each decision is `{ path, decision, reason, raw, tokens, promptTokens, completio
 - `result.billedTokens` sums token counts for decisions that were not cache hits. Identical contents at different paths are separate calls.
 - `buildEnvironment(files, { decisions })` keeps only `"yes"` paths. Passing the decisions array itself does the same. With no second argument, every file is included. `buildEnvironment(result.files)` is the same set.
 
-Python (`filter_relevant` in [patchling-py](https://github.com/255BITS/patchling-py)) returns the same result. Its fields are snake_case: `max_bytes`, `max_tokens`, `on_oversize`, `on_binary`, `skipped_reason`, `prompt_tokens`, `completion_tokens`, `failed_open`. Prompt version 3, the prompt text, the cache-key encoding, the ignore list, and the code-point token estimate are the shared contract in `test/fixtures/parity/relevance.json`. The whole byte payload is validated as UTF-8. A leading BOM (U+FEFF) is kept. A truncated trailing sequence keeps its valid prefix only when the bytes present are a legal partial character (`0x61 0xC3` and `0x61 0xE0 0xA0` are `"a"`). A lead that cannot start a character (C0, C1, F5-FF), a continuation outside 80-BF, or a second byte outside its range (E0 is A0-BF, ED is 80-9F, F0 is 90-BF, F4 is 80-8F) takes the binary path, and so does any other invalid byte. Ignored paths are excluded before those bytes are decoded. A response that is not a chat-completion envelope, including non-string message content, fails that file open and is not cached.
+Python (`filter_relevant` in [patchling-py](https://github.com/255BITS/patchling-py)) returns the same result. Its fields are snake_case: `max_bytes`, `max_tokens`, `on_oversize`, `on_binary`, `skipped_reason`, `prompt_tokens`, `completion_tokens`, `failed_open`. Prompt version 4, the prompt text, the cache-key encoding, the ignore list, and the code-point token estimate are the shared contract in `test/fixtures/parity/relevance.json`. The whole byte payload is validated as UTF-8. A leading BOM (U+FEFF) is kept. A truncated trailing sequence keeps its valid prefix only when the bytes present are a legal partial character (`0x61 0xC3` and `0x61 0xE0 0xA0` are `"a"`). A lead that cannot start a character (C0, C1, F5-FF), a continuation outside 80-BF, or a second byte outside its range (E0 is A0-BF, ED is 80-9F, F0 is 90-BF, F4 is 80-8F) takes the binary path, and so does any other invalid byte. Ignored paths are excluded before those bytes are decoded. A response that is not a chat-completion envelope, including non-string message content, fails that file open and is not cached.
 
-A pallets/flask labeling pass has been described as recall 1.0 for `xiaomi/mimo-v2.6-flash`, with the filter using about 0.8× the tokens of a full-context read. Those figures are **UNVERIFIED**.
+On one Flask CLI task (2026-12-03, Flask `182ce3d`), `xiaomi/mimo-v2.6-flash` with Python prompt version 3 (patchling-py `7d8231a`) kept 19 of 224 files, including all 3 edit targets (100% recall and 15.8% precision). The filter used 341,519 tokens, 1.031× the 331,234-token full-tree prompt. [Labels, decisions, and method](https://github.com/255BITS/patchling-py/tree/main/bench/relevance#flask-routes-fixture).
 
 ### `smartapply(diffText, files, opts?) → Promise<{ path: content }>`
 Applies a diff to an in-memory file map with per-file, LLM-assisted conflict resolution (runs files concurrently). Handles creation, modification, and deletion; `<think>…</think>` and reasoning preambles are stripped automatically. Returns a **new** map; deleted files are omitted.
 
 - `opts.model`, `opts.apiKey`, `opts.baseUrl`, `opts.maxTokens`
+- `opts.concurrency` — maximum files processed at once. Pass a positive integer. The default is 8.
 - `opts.onToken` — `(text, path) => void` streaming callback for LLM-resolved files. Files stream concurrently, so calls for different files interleave; use the `path` argument to demultiplex. Files applied by the deterministic fast path emit no tokens.
 - `opts.callLlmForApply` — inject a custom/mock single-file applier.
+
+**Aider edit blocks.** Pass a relative path on its own line, followed by a fenced SEARCH/REPLACE block or the complete file in a code fence. Wrap paths containing spaces in backticks.
+
+    src/config.py
+    ```python
+    <<<<<<< SEARCH
+    timeout = 10
+    =======
+    timeout = 30
+    >>>>>>> REPLACE
+    ```
+
+Blocks for a file run in order. SEARCH matches whole lines exactly first, then allows a uniform indentation shift and trailing spaces or tabs. A missing or ambiguous match raises `SmartApplyError`. An empty SEARCH creates a missing or empty file. A whole-file block replaces the named file with the exact text between its fences, including its final line ending.
+
+### `smartapplyDetailed(diffText, files, opts?)`
+
+Use the same options as `smartapply` to keep successful edits when another file fails.
+
+```js
+const { files: updated, results } = await smartapplyDetailed(diff, files);
+for (const { path, status, error } of results) {
+  if (status === 'failed') console.error(path, error);
+}
+```
+
+Each parsed path has one outcome in diff order. `clean` means the patch applied directly,
+`adapted` means deterministic recovery supplied the final content, and `llm` means
+the model's rewrite was accepted. A `deleted` path is omitted from `updated`.
+A `failed` path keeps its original content or stays absent if it was new.
+The `error` field holds the failure message on failure and `null` on success.
+
+### `transform(files, goal, { verify, maxRounds })`
+
+Generate a diff, apply it in memory, and check the result. This example stops as soon as the generated file is valid JSON with the requested value.
+
+```js
+import { transform } from 'patchling';
+
+const result = await transform({ 'config.json': '{}' }, 'Set the port to 8080', {
+  maxRounds: 3,
+  verify(files) {
+    const config = JSON.parse(files['config.json']);
+    if (config.port !== 8080) return 'Expected port 8080';
+  },
+});
+if (result.verified) console.log(result.files['config.json']);
+else console.error(result.log.at(-1).error);
+```
+
+`verify` receives a copy of the latest file map and can be async. Return `true` or `undefined` to pass. Return `false` or a diagnostic string, or throw an error, to request another round. Each retry uses the current files, the original goal and the latest failure. A `SmartApplyError` retries from the last applied files. Provider errors propagate.
+
+`maxRounds` is a positive integer and defaults to 3. The result contains `files`, `verified`, and a `log` of `{ round, diff, error }` entries, numbered from 1. A passing round has `error: null`. On exhaustion, `verified` is false and `files` holds the last applied candidate. Use the optional `generate` and `apply` options objects to configure `generateDiff` and `smartapply` separately.
 
 ### `applyDiff(files, diffText) → { changed, files }`
 Deterministic, no-LLM patch application (the strict "basic" applier). `changed` is `true` iff something was created, modified, or deleted; `files` is the updated map (equal to the input on failure — no partial writes).

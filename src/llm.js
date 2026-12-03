@@ -6,6 +6,7 @@
  * Anthropic branch is included for parity with the Python implementation.
  */
 
+import { throwIfAborted, waitForRetry, withSignal } from './async.js';
 import { getEnv, DEFAULT_BASE_URL } from './env.js';
 
 /**
@@ -68,9 +69,10 @@ function convertOpenAiMessageToAnthropic(message) {
  *
  * @param {Response} resp
  * @param {(text: string) => void} onToken
+ * @param {AbortSignal} [signal]
  * @returns {Promise<{choices: Array<{message: {content: string}}>, usage: object}>}
  */
-async function consumeSseStream(resp, onToken) {
+async function consumeSseStream(resp, onToken, signal) {
   if (!resp.body || typeof resp.body.getReader !== 'function') {
     throw new Error('Streaming requested but the response body is not a readable stream.');
   }
@@ -106,6 +108,7 @@ async function consumeSseStream(resp, onToken) {
     if (typeof text === 'string' && text.length) {
       content += text;
       onToken(text);
+      throwIfAborted(signal);
     }
     if (json.usage) usage = json.usage;
     return false;
@@ -122,10 +125,23 @@ async function consumeSseStream(resp, onToken) {
     return false;
   };
 
+  let closed = false;
+  const closeReader = () => {
+    if (closed) return;
+    closed = true;
+    // Also clean up after [DONE], a provider error, an abort, or a throwing
+    // onToken callback. Transport cancellation must not delay the result/error.
+    try { if (typeof reader.cancel === 'function') Promise.resolve(reader.cancel()).catch(() => {}); } catch { /* preserve the original result/error */ }
+    try { if (typeof reader.releaseLock === 'function') reader.releaseLock(); } catch { /* already released */ }
+  };
+  signal?.addEventListener('abort', closeReader, { once: true });
+
   let finished = false;
   try {
+    throwIfAborted(signal);
     while (!finished) {
       const { value, done } = await reader.read();
+      throwIfAborted(signal);
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
       let idx;
@@ -147,11 +163,12 @@ async function consumeSseStream(resp, onToken) {
       throw incompleteCompletion('LLM stream ended before a terminal completion event.');
     }
     return { choices: [{ message: { content } }], usage };
+  } catch (err) {
+    throwIfAborted(signal);
+    throw err;
   } finally {
-    // Also clean up after [DONE], a provider error, an abort, or a throwing
-    // onToken callback. Transport cancellation must not delay the result/error.
-    try { if (typeof reader.cancel === 'function') Promise.resolve(reader.cancel()).catch(() => {}); } catch { /* preserve the original result/error */ }
-    try { if (typeof reader.releaseLock === 'function') reader.releaseLock(); } catch { /* already released */ }
+    signal?.removeEventListener('abort', closeReader);
+    closeReader();
   }
 }
 
@@ -185,6 +202,7 @@ function rejectIncompleteReason(reason) {
  *   tokens arrive. The resolved value keeps the exact non-streaming shape
  *   (`{ choices: [{ message: { content } }], usage }`), so callers work
  *   unchanged. Ignored on the Anthropic branch (which stays non-streaming).
+ * @param {AbortSignal} [opts.signal] cancels the request, stream, and retry waits
  * @param {typeof fetch} [opts.fetchImpl] override for testing
  * @param {number} [opts.maxRetries] retries on transient 429/5xx (default 3)
  * @param {number} [opts.retryBaseMs] base backoff in ms (default 1500, exponential, capped 30s)
@@ -200,10 +218,12 @@ export async function callLlm({
   budgetTokens = null,
   reasoningEffort = null,
   onToken = null,
+  signal,
   fetchImpl,
   maxRetries = 3,
   retryBaseMs = 1500,
 }) {
+  throwIfAborted(signal);
   const doFetch = fetchImpl || (typeof fetch !== 'undefined' ? fetch : null);
   if (!doFetch) {
     throw new Error('No fetch implementation available. Pass opts.fetchImpl in this environment.');
@@ -226,7 +246,8 @@ export async function callLlm({
       data.temperature = 1;
       data.thinking = { budget_tokens: budgetTokens, type: 'enabled' };
     }
-    const resp = await doFetch(anthropicUrl, {
+    const resp = await withSignal(signal, () => doFetch(anthropicUrl, {
+      signal,
       method: 'POST',
       headers: {
         'x-api-key': apiKey,
@@ -234,8 +255,8 @@ export async function callLlm({
         'anthropic-version': '2023-06-01',
       },
       body: JSON.stringify(data),
-    });
-    const responseData = await resp.json();
+    }));
+    const responseData = await withSignal(signal, () => resp.json());
     if (responseData.error) {
       throw new Error(`Error from Anthropic API: ${JSON.stringify(responseData)}`);
     }
@@ -272,14 +293,15 @@ export async function callLlm({
   });
   let resp;
   for (let attempt = 0; ; attempt++) {
-    resp = await doFetch(endpoint, {
+    resp = await withSignal(signal, () => doFetch(endpoint, {
+      signal,
       method: 'POST',
       headers: {
         Authorization: `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
       },
       body: requestBody,
-    });
+    }));
     // Retry transient overload / rate-limit / server errors with backoff.
     const transient = resp.status === 429 || resp.status >= 500;
     if (resp.ok || !transient || attempt >= maxRetries) break;
@@ -287,18 +309,18 @@ export async function callLlm({
     const waitMs = Number.isFinite(retryAfter)
       ? Math.min(retryAfter * 1000, 30000)
       : Math.min(retryBaseMs * 2 ** attempt, 30000);
-    await new Promise((r) => setTimeout(r, waitMs));
+    await waitForRetry(waitMs, signal);
   }
   if (!resp.ok) {
-    const body = await resp.text().catch(() => '');
+    const body = await withSignal(signal, () => resp.text().catch(() => ''));
     throw new Error(`LLM request failed (${resp.status}) from ${domainForUrl(url)}: ${body}`);
   }
   if (onToken) {
     // Retry/backoff above covered the initial request; an error mid-stream
     // (after tokens have flowed) simply propagates to the caller.
-    return consumeSseStream(resp, onToken);
+    return consumeSseStream(resp, onToken, signal);
   }
-  const json = await resp.json();
+  const json = await withSignal(signal, () => resp.json());
   if (json.error) {
     throw new Error(`LLM API error from ${domainForUrl(url)}: ${JSON.stringify(json.error)}`);
   }

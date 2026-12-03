@@ -1,9 +1,9 @@
 /**
  * Deterministic-apply benchmark.
  *
- * Runs the corpus in benchmark/diff-corpus.json through the same per-file logic
- * as `smartapply`'s fast path (deletion -> delete; otherwise applyPatchToFile),
- * and reports how often the deterministic path:
+ * Score the strict applier (default) or all of smartapply's deterministic steps.
+ * The original generator labels and the manually reviewed expectations are
+ * reported separately. Per-file outcomes:
  *   - clean-correct: applied with no LLM and matched the expected output
  *   - clean-wrong:   applied with no LLM but produced WRONG output (silent
  *                    corruption — the dangerous case worth watching)
@@ -13,16 +13,25 @@
  * how the deterministic outcome lines up with each example's `expectFallback`
  * label from the generator.
  *
- * Usage: node benchmark/run.js [path-to-corpus.json]
+ * Usage: node benchmark/run.js [--smart] [--reviewed] [path-to-corpus.json]
  */
 
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
-import { parseDiffPerFile, applyPatchToFile } from '../src/applydiff.js';
+import { parseDiffPerFile, applyPatchToFile, applyAdaptedIdentifiers, applyChangesOnly, isDeletionPatch } from '../src/applydiff.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const corpusPath = resolve(process.argv[2] || join(__dirname, 'diff-corpus.json'));
+const args = process.argv.slice(2);
+const smart = args.includes('--smart');
+const reviewed = args.includes('--reviewed');
+const corpusPath = resolve(args.find(arg => !arg.startsWith('--')) || join(__dirname, 'diff-corpus.json'));
+const reviewedCases = new Map();
+if (reviewed) {
+  const fixture = new URL('../test/fixtures/parity/smartapply-fast-paths.json', import.meta.url);
+  for (const row of JSON.parse(readFileSync(fixture, 'utf8')).cases) reviewedCases.set(row.id, row);
+}
+
 
 const corpus = JSON.parse(readFileSync(corpusPath, 'utf8'));
 const examples = Array.isArray(corpus) ? corpus : corpus.examples;
@@ -61,7 +70,7 @@ for (const ex of examples) {
   for (const [path, patch] of patches) {
     bucket.files += 1;
 
-    if (patch.includes('+++ /dev/null')) {
+    if (isDeletionPatch(patch)) {
       // Deletion: always deterministic, no LLM.
       delete result[path];
       const stillThere = Object.prototype.hasOwnProperty.call(ex.expected || {}, path);
@@ -77,7 +86,10 @@ for (const ex of examples) {
     }
 
     const original = Object.prototype.hasOwnProperty.call(result, path) ? result[path] : '';
-    const applied = applyPatchToFile(original, patch);
+    let applied = applyPatchToFile(original, patch);
+    if (applied === null && smart) {
+      applied = applyAdaptedIdentifiers(original, patch) ?? applyChangesOnly(original, patch);
+    }
 
     if (applied === null) {
       FILE.fallback += 1;
@@ -87,7 +99,18 @@ for (const ex of examples) {
     }
 
     result[path] = applied;
-    const want = (ex.expected || {})[path];
+    let want = (ex.expected || {})[path];
+    const review = reviewedCases.get(ex.name);
+    if (review) {
+      // Shared fixtures use f.txt as the path. Verify the original and the
+      // complete hunk body before applying a reviewed expectation.
+      const [, fixturePatch] = parseDiffPerFile(review.diff)[0];
+      if (original !== review.original ||
+          patch.slice(patch.indexOf('@@')) !== fixturePatch.slice(fixturePatch.indexOf('@@'))) {
+        throw new Error(`Reviewed fixture no longer matches ${ex.name} / ${path}`);
+      }
+      want = review.expected;
+    }
     if (normalize(applied) === normalize(want)) {
       FILE.cleanCorrect += 1;
       bucket.cleanCorrect += 1;
@@ -110,7 +133,8 @@ const totalFiles = FILE.cleanCorrect + FILE.cleanWrong + FILE.fallback;
 const pct = (n, d) => (d ? ((100 * n) / d).toFixed(1) + '%' : '—');
 
 console.log(`\nCorpus: ${examples.length} examples, ${totalFiles} file-patches`);
-console.log(`Source: ${corpusPath}\n`);
+console.log(`Source: ${corpusPath}`);
+console.log(`Strategy: ${smart ? 'strict, rename, changes-only' : 'strict'}; expectations: ${reviewed ? 'reviewed' : 'original'}\n`);
 
 console.log('Per-file deterministic outcome:');
 console.log(`  clean-correct : ${FILE.cleanCorrect}  (${pct(FILE.cleanCorrect, totalFiles)})`);
