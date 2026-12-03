@@ -275,6 +275,28 @@ the model's rewrite was accepted. A `deleted` path is omitted from `updated`.
 A `failed` path keeps its original content or stays absent if it was new.
 The `error` field holds the failure message on failure and `null` on success.
 
+### `transform(files, goal, { verify, maxRounds })`
+
+Generate a diff, apply it in memory, and check the result. This example stops as soon as the generated file is valid JSON with the requested value.
+
+```js
+import { transform } from 'patchling';
+
+const result = await transform({ 'config.json': '{}' }, 'Set the port to 8080', {
+  maxRounds: 3,
+  verify(files) {
+    const config = JSON.parse(files['config.json']);
+    if (config.port !== 8080) return 'Expected port 8080';
+  },
+});
+if (result.verified) console.log(result.files['config.json']);
+else console.error(result.log.at(-1).error);
+```
+
+`verify` receives a copy of the latest file map and can be async. Return `true` or `undefined` to pass. Return `false` or a diagnostic string, or throw an error, to request another round. Each retry uses the current files, the original goal and the latest failure. A `SmartApplyError` retries from the last applied files. Provider errors propagate.
+
+`maxRounds` is a positive integer and defaults to 3. The result contains `files`, `verified`, and a `log` of `{ round, diff, error }` entries, numbered from 1. A passing round has `error: null`. On exhaustion, `verified` is false and `files` holds the last applied candidate. Use the optional `generate` and `apply` options objects to configure `generateDiff` and `smartapply` separately.
+
 ### `applyDiff(files, diffText) → { changed, files }`
 Deterministic, no-LLM patch application (the strict "basic" applier). `changed` is `true` iff something was created, modified, or deleted; `files` is the updated map (equal to the input on failure — no partial writes).
 
