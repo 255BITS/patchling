@@ -1,0 +1,127 @@
+import { changedPaths, createChangeSession } from './change-session.js';
+
+const template = `
+  <style>
+    :host { display: block; }
+    form { display: grid; gap: .5rem; }
+    textarea, button { font: inherit; color: inherit; }
+    textarea { box-sizing: border-box; width: 100%; min-height: 3.5em; resize: vertical; }
+    .actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 20rem; overflow: auto; }
+    details { margin-block: .5em; }
+    :is(pre, [role=status]):empty { display: none; }
+  </style>
+  <form>
+    <label for="goal">Describe a change</label>
+    <textarea id="goal" rows="2" required></textarea>
+    <div class="actions">
+      <button type="submit">Generate diff</button>
+      <button type="button" id="discard">Discard</button>
+      <button type="button" id="undo">Undo</button>
+    </div>
+  </form>
+  <p role="status"></p>
+  <pre aria-label="Generated diff"></pre>
+  <div id="preview"></div>
+  <button type="button" id="apply" hidden>Apply changes</button>
+`;
+
+const messages = {
+  idle: '', generating: 'Generating diff…', preparing: 'Preparing file preview…',
+  review: 'Review the diff and proposed file contents.', applied: 'Changes applied.',
+  undone: 'Changes undone.',
+};
+
+// The side-effect import is also safe during server-side rendering.
+const ElementBase = globalThis.HTMLElement ?? /** @type {typeof HTMLElement} */ (class {});
+
+export class DescribeChange extends ElementBase {
+  #session = createChangeSession({});
+  #unsubscribe;
+  #root = this.attachShadow({ mode: 'open' });
+  #lastPreview;
+  /** @type {import('./change-session.js').ChangeOptions} */
+  #options = {};
+  get options() { return this.#options; }
+  set options(value) { this.#options = value; }
+
+  constructor() {
+    super();
+    this.#root.innerHTML = template;
+    this.#root.querySelector('form').addEventListener('submit', event => {
+      event.preventDefault();
+      if (this.goal.trim()) void this.#session.generate(this.goal, this.options);
+    });
+    this.#root.querySelector('textarea').addEventListener('input', () => this.#session.discard());
+    this.#root.getElementById('discard').addEventListener('click', () => this.#session.discard());
+    this.#root.getElementById('apply').addEventListener('click', () => this.#commit('apply'));
+    this.#root.getElementById('undo').addEventListener('click', () => this.#commit('undo'));
+  }
+
+  get files() { return this.#session.getSnapshot().files; }
+  set files(files) { this.#session.setFiles(files); }
+  get goal() { return this.#root.querySelector('textarea').value; }
+  set goal(value) {
+    this.#root.querySelector('textarea').value = value;
+    this.#session.discard();
+  }
+
+  connectedCallback() {
+    // Replay properties set on an element before its definition loaded.
+    for (const key of ['files', 'goal', 'options']) {
+      if (Object.prototype.hasOwnProperty.call(this, key)) {
+        const value = this[key];
+        delete this[key];
+        this[key] = value;
+      }
+    }
+    this.#unsubscribe = this.#session.subscribe(() => this.#render());
+    this.#render();
+  }
+
+  disconnectedCallback() {
+    this.#unsubscribe?.();
+    this.#session.discard();
+  }
+
+  /** @param {'apply'|'undo'} action */
+  #commit(action) {
+    if (this.#session[action]()) {
+      this.dispatchEvent(new CustomEvent('patchling-change', {
+        detail: { files: this.files, action }, bubbles: true, composed: true,
+      }));
+    }
+  }
+
+  #render() {
+    const { files, diff, status, error, canUndo, proposedFiles } = this.#session.getSnapshot();
+    const root = this.#root;
+    root.querySelector('button[type=submit]').toggleAttribute('disabled', status === 'generating' || status === 'preparing');
+    root.getElementById('discard').toggleAttribute('disabled', !['generating', 'preparing', 'review'].includes(status));
+    root.getElementById('undo').toggleAttribute('disabled', !canUndo);
+    root.getElementById('apply').hidden = status !== 'review';
+    root.querySelector('[role=status]').textContent = error || messages[status];
+    root.querySelector('pre').textContent = diff;
+
+    if (proposedFiles === this.#lastPreview) return;
+    this.#lastPreview = proposedFiles;
+    const preview = root.getElementById('preview');
+    preview.replaceChildren();
+    if (!proposedFiles) return;
+    for (const path of changedPaths(files, proposedFiles)) {
+      const exists = Object.prototype.hasOwnProperty.call(proposedFiles, path);
+      const action = !exists ? 'Delete' : Object.prototype.hasOwnProperty.call(files, path) ? 'Modify' : 'Create';
+      const details = this.ownerDocument.createElement('details');
+      const summary = this.ownerDocument.createElement('summary');
+      summary.textContent = `${action} ${path}`;
+      const content = this.ownerDocument.createElement('pre');
+      content.textContent = exists ? proposedFiles[path] : files[path];
+      details.append(summary, content);
+      preview.append(details);
+    }
+  }
+}
+
+if (globalThis.customElements && !customElements.get('describe-change')) {
+  customElements.define('describe-change', DescribeChange);
+}

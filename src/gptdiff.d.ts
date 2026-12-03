@@ -7,9 +7,17 @@
  * is included, in insertion order. Every other file stays out of the
  * string that `generateDiff` sees.
  *
+ * `onTokenEstimate` receives the estimated tokens in the serialized string.
+ * Above `tokenBudget` (default 128,000, null disables), the builder warns
+ * or throws a RangeError when `onOverBudget` is "error".
+ *
  * @param {Record<string, string>} filesDict
- * @param {{ decisions?: Array<{ path?: string, decision?: string }> } | Array<{ path?: string, decision?: string }>} [opts]
- *   `{ decisions }` from `filterRelevant`, or that array itself.
+ * @param {{
+ *   decisions?: Array<{ path?: string, decision?: string }>,
+ *   tokenBudget?: number | null,
+ *   onOverBudget?: 'warn' | 'error',
+ *   onTokenEstimate?: (estimatedTokens: number) => void
+ * } | Array<{ path?: string, decision?: string }>} [opts]
  * @returns {string}
  */
 export function buildEnvironment(filesDict: Record<string, string>, opts?: {
@@ -17,6 +25,9 @@ export function buildEnvironment(filesDict: Record<string, string>, opts?: {
         path?: string;
         decision?: string;
     }>;
+    tokenBudget?: number | null;
+    onOverBudget?: "warn" | "error";
+    onTokenEstimate?: (estimatedTokens: number) => void;
 } | Array<{
     path?: string;
     decision?: string;
@@ -37,6 +48,7 @@ export function buildEnvironment(filesDict: Record<string, string>, opts?: {
  * @param {number} [opts.budgetTokens]
  * @param {Array} [opts.images]
  * @param {(text: string) => void} [opts.onToken] stream callback, called per content delta
+ * @param {AbortSignal} [opts.signal] cancels the operation
  * @param {Function} [opts.callLlm]
  * @returns {Promise<{ fullResponse: string, diff: string, promptTokens: number,
  *   completionTokens: number, totalTokens: number }>}
@@ -49,6 +61,7 @@ export function callLlmForDiff(systemPrompt: string, userPrompt: string, filesCo
     budgetTokens?: number;
     images?: any[];
     onToken?: (text: string) => void;
+    signal?: AbortSignal;
     callLlm?: Function;
 }): Promise<{
     fullResponse: string;
@@ -76,6 +89,7 @@ export function callLlmForDiff(systemPrompt: string, userPrompt: string, filesCo
  *   (content delta) as it arrives. Tokens are the raw model output (which may
  *   include prose around the ```diff block); the resolved value is still the
  *   extracted diff.
+ * @param {AbortSignal} [opts.signal] cancels the operation
  * @param {Function} [opts.callLlm]  injectable LLM client (for testing)
  * @param {(usage: { promptTokens: number, completionTokens: number,
  *   totalTokens: number }) => void} [opts.onUsage]  optional callback invoked
@@ -93,6 +107,7 @@ export function generateDiff(environment: string, goal: string, opts?: {
     budgetTokens?: number;
     images?: any[];
     onToken?: (text: string) => void;
+    signal?: AbortSignal;
     callLlm?: Function;
     onUsage?: (usage: {
         promptTokens: number;
@@ -117,6 +132,7 @@ export function generateDiff(environment: string, goal: string, opts?: {
  *   per token of the rewritten file as it arrives. Note the streamed text is
  *   the raw model output — `<think>` blocks are only stripped from the final
  *   result by {@link callLlmForApplyWithThink}.
+ * @param {AbortSignal} [opts.signal] cancels the operation
  * @param {Function} [opts.callLlm] injectable LLM client (for testing)
  * @returns {Promise<string>}
  */
@@ -126,6 +142,7 @@ export function callLlmForApply(filePath: string, originalContent: string, fileD
     extraPrompt?: string;
     maxTokens?: number;
     onToken?: (text: string) => void;
+    signal?: AbortSignal;
     callLlm?: Function;
 }): Promise<string>;
 /**
@@ -174,6 +191,8 @@ export function callLlmForApplyWithThink(filePath: string, originalContent: stri
  *   token calls for different files interleave; the second argument is the
  *   file path the token belongs to, letting callers demultiplex. Files taken
  *   by the deterministic fast path emit no tokens (no LLM call is made).
+ * @param {number} [opts.concurrency] maximum files processed at once (default 8)
+ * @param {AbortSignal} [opts.signal] cancels active requests and skips queued files
  * @param {Function} [opts.callLlmForApply] injectable single-file applier
  * @returns {Promise<Record<string, string>>}
  * @throws {SmartApplyError} when a model rewrite is refused (see above).
@@ -186,6 +205,8 @@ export function smartapply(diffText: string, files: Record<string, string>, opts
     maxTokens?: number;
     forceLlm?: boolean;
     onToken?: (text: string, path: string) => void;
+    concurrency?: number;
+    signal?: AbortSignal;
     callLlmForApply?: Function;
 }): Promise<Record<string, string>>;
 /**
