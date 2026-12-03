@@ -6,6 +6,7 @@
  * the logic is fully unit-testable without network access.
  */
 
+import { mapLimit, throwIfAborted, withSignal } from './async.js';
 import {
   parseDiffPerFile,
   applyPatchToFile,
@@ -154,6 +155,7 @@ function usageFrom(response) {
  * @param {number} [opts.budgetTokens]
  * @param {Array} [opts.images]
  * @param {(text: string) => void} [opts.onToken] stream callback, called per content delta
+ * @param {AbortSignal} [opts.signal] cancels the operation
  * @param {Function} [opts.callLlm]
  * @returns {Promise<{ fullResponse: string, diff: string, promptTokens: number,
  *   completionTokens: number, totalTokens: number }>}
@@ -195,7 +197,8 @@ export async function callLlmForDiff(systemPrompt, userPrompt, filesContent, mod
     { role: 'user', content: userContent },
   ];
 
-  const response = await callLlm({
+  const response = await withSignal(opts.signal, () => callLlm({
+    signal: opts.signal,
     apiKey: resolveApiKey(apiKey),
     baseUrl: resolveBaseUrl(baseUrl),
     model,
@@ -204,7 +207,7 @@ export async function callLlmForDiff(systemPrompt, userPrompt, filesContent, mod
     temperature,
     budgetTokens,
     onToken,
-  });
+  }));
 
   const { promptTokens, completionTokens, totalTokens } = usageFrom(response);
 
@@ -236,6 +239,7 @@ export async function callLlmForDiff(systemPrompt, userPrompt, filesContent, mod
  *   (content delta) as it arrives. Tokens are the raw model output (which may
  *   include prose around the ```diff block); the resolved value is still the
  *   extracted diff.
+ * @param {AbortSignal} [opts.signal] cancels the operation
  * @param {Function} [opts.callLlm]  injectable LLM client (for testing)
  * @param {(usage: { promptTokens: number, completionTokens: number,
  *   totalTokens: number }) => void} [opts.onUsage]  optional callback invoked
@@ -264,6 +268,7 @@ export async function generateDiff(environment, goal, opts = {}) {
       images: opts.images ?? null,
       onToken: opts.onToken ?? null,
       callLlm: opts.callLlm,
+      signal: opts.signal,
     },
   );
 
@@ -291,6 +296,7 @@ export async function generateDiff(environment, goal, opts = {}) {
  *   per token of the rewritten file as it arrives. Note the streamed text is
  *   the raw model output — `<think>` blocks are only stripped from the final
  *   result by {@link callLlmForApplyWithThink}.
+ * @param {AbortSignal} [opts.signal] cancels the operation
  * @param {Function} [opts.callLlm] injectable LLM client (for testing)
  * @returns {Promise<string>}
  */
@@ -327,7 +333,8 @@ Apply only the '-' and '+' lines. Context lines may be wrong; never copy them in
     { role: 'user', content: userPrompt },
   ];
 
-  const response = await callLlm({
+  const response = await withSignal(opts.signal, () => callLlm({
+    signal: opts.signal,
     apiKey: resolveApiKey(apiKey),
     baseUrl: resolveBaseUrl(baseUrl),
     model,
@@ -335,7 +342,7 @@ Apply only the '-' and '+' lines. Context lines may be wrong; never copy them in
     maxTokens,
     temperature: 0.0,
     onToken,
-  });
+  }));
   return response.choices[0].message.content;
 }
 
@@ -352,7 +359,7 @@ Apply only the '-' and '+' lines. Context lines may be wrong; never copy them in
  */
 export async function callLlmForApplyWithThink(filePath, originalContent, fileDiff, model, opts = {}) {
   const applyFn = opts.callLlmForApply || callLlmForApply;
-  const fullResponse = await applyFn(filePath, originalContent, fileDiff, model, opts);
+  const fullResponse = await withSignal(opts.signal, () => applyFn(filePath, originalContent, fileDiff, model, opts));
   return stripThinkTags(fullResponse);
 }
 
@@ -390,6 +397,8 @@ export async function callLlmForApplyWithThink(filePath, originalContent, fileDi
  *   token calls for different files interleave; the second argument is the
  *   file path the token belongs to, letting callers demultiplex. Files taken
  *   by the deterministic fast path emit no tokens (no LLM call is made).
+ * @param {number} [opts.concurrency] maximum files processed at once (default 8)
+ * @param {AbortSignal} [opts.signal] cancels active requests and skips queued files
  * @param {Function} [opts.callLlmForApply] injectable single-file applier
  * @returns {Promise<Record<string, string>>}
  * @throws {SmartApplyError} when a model rewrite is refused (see above).
@@ -421,10 +430,16 @@ export async function smartapplyDetailed(diffText, files, opts = {}) {
 /** @returns {Promise<SmartApplyDetailedResult>} */
 async function runSmartapply(diffText, files, opts, detailed) {
   const model = resolveModel(opts.model);
+  throwIfAborted(opts.signal);
+  const concurrency = opts.concurrency === undefined ? 8 : opts.concurrency;
+  if (!Number.isInteger(concurrency) || concurrency < 1) {
+    throw new RangeError('concurrency must be a positive integer');
+  }
   const parsedDiffs = parseDiffPerFile(diffText);
   const result = new Map(Object.entries(files ?? {}));
 
   const applyOpts = {
+    signal: opts.signal,
     apiKey: opts.apiKey,
     baseUrl: opts.baseUrl,
     maxTokens: opts.maxTokens,
@@ -478,20 +493,20 @@ async function runSmartapply(diffText, files, opts, detailed) {
     return 'adapted';
   }
 
-  const jobs = parsedDiffs.map(([path, patch]) => applyFile(path, patch));
-  if (!detailed) {
-    await Promise.all(jobs);
-    return { files: Object.fromEntries(result), results: [] };
-  }
-
-  const settled = await Promise.allSettled(jobs);
   /** @type {SmartApplyFileResult[]} */
-  const results = settled.map((outcome, i) => {
-    const path = parsedDiffs[i][0];
-    if (outcome.status === 'fulfilled') return { path, status: outcome.value, error: null };
-    const reason = outcome.reason;
-    const error = reason instanceof Error ? reason.message : String(reason);
-    return { path, status: 'failed', error };
+  const results = [];
+  await mapLimit(parsedDiffs, concurrency, async ([path, patch], index) => {
+    throwIfAborted(opts.signal);
+    try {
+      const status = await applyFile(path, patch);
+      if (detailed) results[index] = { path, status, error: null };
+    } catch (reason) {
+      throwIfAborted(opts.signal);
+      if (!detailed) throw reason;
+      const error = reason instanceof Error ? reason.message : String(reason);
+      results[index] = { path, status: 'failed', error };
+    }
   });
+  throwIfAborted(opts.signal);
   return { files: Object.fromEntries(result), results };
 }
