@@ -72,7 +72,7 @@ async function rewriteFiles(method, original, patch, complete) {
 export async function measure(method, item, request) {
   const calls = [];
   const inFlight = [];
-  let fallbackFiles = 0;
+  const fallbackPaths = new Set();
   function complete(input) {
     const call = { model: input.model, usd: null };
     calls.push(call);
@@ -102,10 +102,10 @@ export async function measure(method, item, request) {
     if (method === 'smartapply' || method === 'offline') {
       output = await smartapply(item.patch, item.original, {
         model: models.smartapply,
-        callLlmForApply: (path, content, diff, model) => {
-          fallbackFiles++;
+        callLlmForApply: (path, content, diff, model, options) => {
+          fallbackPaths.add(path);
           if (method === 'offline') throw new NeedsFallback();
-          return callLlmForApply(path, content, diff, model, { callLlm: complete });
+          return callLlmForApply(path, content, diff, model, { ...options, callLlm: complete });
         },
       });
     } else {
@@ -126,7 +126,7 @@ export async function measure(method, item, request) {
   else if (failure) outcome = 'error';
   else if (isDeepStrictEqual(output, item.expected)) outcome = 'correct';
   else outcome = 'wrong';
-  return { id: item.id, method, outcome, fallbackFiles, ms, calls,
+  return { id: item.id, method, outcome, fallbackFiles: fallbackPaths.size, ms, calls,
     ...(outcome === 'error' && { error: failure.message, httpStatus: failure.httpStatus }) };
 }
 
