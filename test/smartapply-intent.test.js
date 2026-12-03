@@ -39,11 +39,10 @@ function corruptApply(fileDiff) {
   return out.join('\n');
 }
 
-test('clean harness cases stay on the deterministic path', async () => {
-  for (const c of cases.filter((c) => c.id.startsWith('clean_') ||
-      ['sloppy_no_line_numbers', 'multi_file', 'new_file', 'delete_file'].includes(c.id))) {
+test('the live harness cases all apply deterministically', async () => {
+  for (const c of cases) {
     const result = await smartapply(c.diff, c.files, {
-      callLlmForApply: () => assert.fail(`${c.id} called the model`),
+      callLlmForApply: async () => { throw new Error(c.id + ' requested the model'); },
     });
     assert.equal(gradeSmartapplyCase(result, c), '', c.id);
   }
