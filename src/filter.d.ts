@@ -162,8 +162,8 @@ export const DEFAULT_FILTER_REASONING_EFFORT: "low";
  * not reused. The cache key stringifies this value. `PROMPT_VERSION` is the
  * shared name; `FILTER_PROMPT_VERSION` is the same number.
  */
-export const PROMPT_VERSION: 3;
-export const FILTER_PROMPT_VERSION: 3;
+export const PROMPT_VERSION: 4;
+export const FILTER_PROMPT_VERSION: 4;
 /**
  * Lockfiles and generated paths skipped unless `ignore` is `false` or a custom list.
  * Patterns are case-insensitive globs (`**` crosses directories, `*` does not).
