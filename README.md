@@ -258,6 +258,19 @@ Applies a diff to an in-memory file map with per-file, LLM-assisted conflict res
 - `opts.onToken` — `(text, path) => void` streaming callback for LLM-resolved files. Files stream concurrently, so calls for different files interleave; use the `path` argument to demultiplex. Files applied by the deterministic fast path emit no tokens.
 - `opts.callLlmForApply` — inject a custom/mock single-file applier.
 
+**Aider edit blocks.** Pass a relative path on its own line, followed by a fenced SEARCH/REPLACE block or the complete file in a code fence. Wrap paths containing spaces in backticks.
+
+    src/config.py
+    ```python
+    <<<<<<< SEARCH
+    timeout = 10
+    =======
+    timeout = 30
+    >>>>>>> REPLACE
+    ```
+
+Blocks for a file run in order. SEARCH matches whole lines exactly first, then allows a uniform indentation shift and trailing spaces or tabs. A missing or ambiguous match raises `SmartApplyError`. An empty SEARCH creates a missing or empty file. A whole-file block replaces the named file with the exact text between its fences, including its final line ending.
+
 ### `smartapplyDetailed(diffText, files, opts?)`
 
 Use the same options as `smartapply` to keep successful edits when another file fails.
