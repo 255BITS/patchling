@@ -43,7 +43,7 @@ node --test benchmark/rescued/*.test.js
 - [corpus.json](corpus.json) is an array of single-file cases. Each has a stable `id`, an `original` file map, the emitted `patch`, an `expected` file map and `provenance`. Source links, original paths, revisions and applicable license notices are in each record.
 - [results.json](results.json) records each tool's outcome, the cohort and whether smartapply called its model. Join to the corpus by `id`.
 - [replies.json](replies.json) contains actual local model responses keyed by a SHA-256 digest of the model, messages, temperature and output limit. The runner calls the public `smartapply` and `callLlmForApply` APIs and injects playback only at the completion transport. It recomputes parsing, deterministic application, intent checks, refusals and file comparisons. A changed prompt with no recording stops replay.
-- The reference run used Node 24.22.1, Git 2.53.0 and GNU patch 2.7.6 on Linux. The engine source is pinned at [Patchling e14ebe07ae](https://github.com/255BITS/patchling/tree/e14ebe07ae98e07a00808ab5e478ae55fa70e06d/src). The scorer in this directory is [run.js](run.js).
+- The reference run used Node 24.22.1, Git 2.53.0 and GNU patch 2.7.6 on Linux. The engine source is pinned at [Patchling 1c6fe10927](https://github.com/255BITS/patchling/tree/1c6fe109270e2bc9ce65cdbc1eb8837f3ae71b23/src). The scorer in this directory is [run.js](run.js).
 
 ## Scoring
 
