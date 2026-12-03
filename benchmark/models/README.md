@@ -34,4 +34,4 @@ A journal begins with the timestamp, source revision, fixture hash, roster, rate
 node --test test/model-benchmark.test.js
 ```
 
-The offline controls replay a reference patch for every task through the same public library entry points. They also exercise wrong edits, refusals, missing patches, paid-but-truncated responses, concurrent reservations and incomplete reports.
+The offline controls replay a reference patch for every task through the same public library entry points. They also exercise wrong edits, unexpected paths, missing patches, paid-but-truncated responses, concurrent reservations and incomplete reports.

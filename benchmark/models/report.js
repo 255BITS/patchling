@@ -39,7 +39,7 @@ export function renderReport(manifest, trials, format = 'markdown') {
 
   const date = new Date(manifest.startedAt).toISOString().slice(0, 10);
   const title = 'Patchling JS · NanoGPT transformations · ' + date + ' UTC';
-  const note = '¹ Total for 30 tasks, including repairs. List price uses reported tokens and catalog rates. Unknown means at least one call lacked data. ² End-to-end median over all 30 attempts, including failures.';
+  const note = '¹ Costs cover all 30 tasks and repairs. Billed amounts reflect this account’s coverage. List price uses reported tokens at catalog rates. ² Median elapsed time includes failures.';
   if (format === 'html') {
     // All cell strings come from the pinned roster, numeric metrics and fixed labels.
     const tableRow = (cells, tag) => '<tr>' + cells.map(c => '<' + tag + '>' + c + '</' + tag + '>').join('') + '</tr>';
