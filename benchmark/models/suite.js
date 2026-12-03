@@ -36,13 +36,13 @@ export function plan(catalog) {
       throw new Error('Missing USD per-million token rates for ' + id);
     }
     const { prompt, completion } = pricing;
-    // The public catalog quotes base USD/M. Allow routing markup and reserve
+    // The public catalog quotes base USD/M. Add a 20% margin and reserve
     // advertised cache charges in addition to base input charges.
-    const maxPrice = { prompt: prompt * 1.2, completion: completion * 1.2 };
+    const margin = 1.2;
     const cachePerMillion = 1000 * Math.max(0, pricing.cacheReadInputPer1kTokens ?? 0, pricing.cacheWriteInputPer1kTokens ?? 0);
-    const perCallUsd = (inputTokenAllowance * (maxPrice.prompt + cachePerMillion) + maxOutputTokens * maxPrice.completion) / 1e6;
+    const perCallUsd = (inputTokenAllowance * (prompt * margin + cachePerMillion) + maxOutputTokens * completion * margin) / 1e6;
     if (!Number.isFinite(perCallUsd)) throw new Error('Invalid cache rates for ' + id);
-    return { id, prompt, completion, maxPrice, maxCalls, perCallUsd, ceilingUsd: maxCalls * perCallUsd };
+    return { id, prompt, completion, maxCalls, perCallUsd, ceilingUsd: maxCalls * perCallUsd };
   });
 }
 

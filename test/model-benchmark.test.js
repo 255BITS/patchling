@@ -68,14 +68,14 @@ test('catalog changes fail before any completions', () => {
   assert.throws(() => plan([{ ...catalog[0], pricing: {} }, ...catalog.slice(1)]), /USD/);
 });
 
-test('transport reserves before concurrent sends, caps rates and records usage on truncation', async () => {
+test('transport reserves before concurrent sends, uses standard routing and records usage on truncation', async () => {
   const roster = plan(catalog);
   const options = { model: models[0], messages: [{ role: 'user', content: 'hi' }], maxTokens: maxOutputTokens };
   let sent = 0;
   const client = measuredClient(roster, roster[0].perCallUsd, 'offline', async (_url, init) => {
     sent++;
     const body = JSON.parse(init.body);
-    assert.deepEqual(body.provider.max_price, roster[0].maxPrice);
+    assert.deepEqual(body.provider, { sort: 'none' });
     assert.equal(body.include_usage, true);
     return Response.json({ choices: [{ finish_reason: 'length' }], usage: { prompt_tokens: 7, completion_tokens: 3 },
       x_nanogpt_pricing: { paymentSource: 'USD', cost: 0.00001 } });

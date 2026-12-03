@@ -38,7 +38,9 @@ export function measuredClient(roster, budgetUsd, apiKey, fetchImpl = fetch) {
       fetchImpl: async (url, init) => {
         const body = JSON.parse(init.body);
         body.include_usage = true;
-        body.provider = { max_price: model.maxPrice };
+        // Use NanoGPT's standard model price. Explicit price sorting or
+        // a provider pin changes routing, billing and model availability.
+        body.provider = { sort: 'none' };
         const response = await fetchImpl(url, {
           ...init, body: JSON.stringify(body), redirect: 'error', signal: AbortSignal.timeout(120_000),
         });
@@ -84,7 +86,7 @@ async function main([mode, file, arg, ...rest]) {
   if (!process.env.NANOGPT_API_KEY) throw new Error('Set NANOGPT_API_KEY for the approved live run.');
   const revision = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: fileURLToPath(new URL('../../', import.meta.url)), encoding: 'utf8' }).trim();
   const manifest = { schema: 1, startedAt: new Date().toISOString(), revision, suiteSha256, catalogUrl, roster,
-    maxOutputTokens, inputTokenAllowance, concurrency, budgetUsd, maxRetries: 0 };
+    maxOutputTokens, inputTokenAllowance, concurrency, budgetUsd, maxRetries: 0, routing: 'default (sort none)' };
   const client = measuredClient(roster, budgetUsd, process.env.NANOGPT_API_KEY);
   const journal = await open(file, 'wx');
   try {
