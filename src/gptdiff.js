@@ -379,9 +379,33 @@ export async function callLlmForApplyWithThink(filePath, originalContent, fileDi
  *   Provider and network errors propagate unchanged.
  */
 export async function smartapply(diffText, files, opts = {}) {
+  return (await runSmartapply(diffText, files, opts, false)).files;
+}
+
+/**
+ * @typedef {'clean' | 'adapted' | 'llm' | 'deleted'} SmartApplySuccessStatus
+ * @typedef {{path: string, status: SmartApplySuccessStatus, error: null} |
+ *           {path: string, status: 'failed', error: string}} SmartApplyFileResult
+ * @typedef {{files: Record<string, string>, results: SmartApplyFileResult[]}} SmartApplyDetailedResult
+ */
+
+/**
+ * Apply every parsed file and return its outcome in diff order. Failed paths
+ * retain their original contents or stay absent if they were new.
+ * @param {string} diffText
+ * @param {Record<string, string>} files
+ * @param {Parameters<typeof smartapply>[2]} [opts]
+ * @returns {Promise<SmartApplyDetailedResult>}
+ */
+export async function smartapplyDetailed(diffText, files, opts = {}) {
+  return runSmartapply(diffText, files, opts, true);
+}
+
+/** @returns {Promise<SmartApplyDetailedResult>} */
+async function runSmartapply(diffText, files, opts, detailed) {
   const model = resolveModel(opts.model);
   const parsedDiffs = parseDiffPerFile(diffText);
-  const result = { ...files };
+  const result = new Map(Object.entries(files ?? {}));
 
   const applyOpts = {
     apiKey: opts.apiKey,
@@ -390,48 +414,67 @@ export async function smartapply(diffText, files, opts = {}) {
     callLlmForApply: opts.callLlmForApply,
   };
 
-  await Promise.all(
-    parsedDiffs.map(async ([path, patch]) => {
-      const original = Object.prototype.hasOwnProperty.call(result, path) ? result[path] : '';
-      if (patch.includes('+++ /dev/null')) {
-        delete result[path];
-        return;
+  /** @returns {Promise<SmartApplySuccessStatus>} */
+  async function applyFile(path, patch) {
+    const original = result.has(path) ? result.get(path) : '';
+    if (patch.includes('+++ /dev/null')) {
+      result.delete(path);
+      return 'deleted';
+    }
+    // Fast path: try to apply the patch deterministically, no LLM call.
+    // A clean hunk wins first. A rename that the diff's context already
+    // reveals (`user_id` in the hunk, `uid` in the file) is applied from
+    // the +/- lines alone, so the model cannot leave the diff's name behind.
+    if (!opts.forceLlm) {
+      const clean = applyPatchToFile(original, patch);
+      if (clean !== null) {
+        result.set(path, clean);
+        return 'clean';
       }
-      // Fast path: try to apply the patch deterministically, no LLM call.
-      // A clean hunk wins first. A rename that the diff's context already
-      // reveals (`user_id` in the hunk, `uid` in the file) is applied from
-      // the +/- lines alone, so the model cannot leave the diff's name behind.
-      if (!opts.forceLlm) {
-        const deterministic = applyPatchToFile(original, patch)
-          ?? applyAdaptedIdentifiers(original, patch);
-        if (deterministic !== null) {
-          result[path] = deterministic;
-          return;
-        }
+      const adapted = applyAdaptedIdentifiers(original, patch);
+      if (adapted !== null) {
+        result.set(path, adapted);
+        return 'adapted';
       }
-      // Fallback: the patch did not apply cleanly, let the LLM resolve it.
-      // Bind the file path into the stream callback so concurrent per-file
-      // streams can be told apart by the caller: onToken(text, path).
-      const fileOpts = opts.onToken
-        ? { ...applyOpts, onToken: (text) => opts.onToken(text, path) }
-        : applyOpts;
-      const updated = await callLlmForApplyWithThink(path, original, patch, model, fileOpts);
-      const cleaned = stripBadOutput(updated, original);
-      if (!diffOutputViolatesIntent(original, cleaned, patch)) {
-        result[path] = cleaned;
-        return;
-      }
-      // The model copied stale context or edited a line the diff did not
-      // add or remove. Replay only the +/- lines, or refuse the write.
-      const intent = applyIntentIgnoringBadContext(original, patch);
-      if (intent == null || diffOutputViolatesIntent(original, intent, patch)) {
-        throw new SmartApplyError(
-          `smartapply: refusing to write ${JSON.stringify(path)}: the model changed lines the diff did not add or remove`,
-        );
-      }
-      result[path] = intent;
-    }),
-  );
+    }
+    // Fallback: the patch did not apply cleanly, let the LLM resolve it.
+    // Bind the file path into the stream callback so concurrent per-file
+    // streams can be told apart by the caller: onToken(text, path).
+    const fileOpts = opts.onToken
+      ? { ...applyOpts, onToken: (text) => opts.onToken(text, path) }
+      : applyOpts;
+    const updated = await callLlmForApplyWithThink(path, original, patch, model, fileOpts);
+    const cleaned = stripBadOutput(updated, original);
+    if (!diffOutputViolatesIntent(original, cleaned, patch)) {
+      result.set(path, cleaned);
+      return 'llm';
+    }
+    // The model copied stale context or edited a line the diff did not
+    // add or remove. Replay only the +/- lines, or refuse the write.
+    const intent = applyIntentIgnoringBadContext(original, patch);
+    if (intent == null || diffOutputViolatesIntent(original, intent, patch)) {
+      throw new SmartApplyError(
+        `smartapply: refusing to write ${JSON.stringify(path)}: the model changed lines the diff did not add or remove`,
+      );
+    }
+    result.set(path, intent);
+    return 'adapted';
+  }
 
-  return result;
+  const jobs = parsedDiffs.map(([path, patch]) => applyFile(path, patch));
+  if (!detailed) {
+    await Promise.all(jobs);
+    return { files: Object.fromEntries(result), results: [] };
+  }
+
+  const settled = await Promise.allSettled(jobs);
+  /** @type {SmartApplyFileResult[]} */
+  const results = settled.map((outcome, i) => {
+    const path = parsedDiffs[i][0];
+    if (outcome.status === 'fulfilled') return { path, status: outcome.value, error: null };
+    const reason = outcome.reason;
+    const error = reason instanceof Error ? reason.message : String(reason);
+    return { path, status: 'failed', error };
+  });
+  return { files: Object.fromEntries(result), results };
 }

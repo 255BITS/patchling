@@ -690,10 +690,12 @@ updated = smartapply(diff, files)</pre>
     <div class="eco">
       <h3>JavaScript</h3>
       <p>Zero-dependency ESM. Import from npm or straight off a CDN — this page does.</p>
+      <!--email_off-->
       <pre><code>npm install patchling
 <span style="color:var(--hdr)"># or, in the browser, no build step:</span>
 import { generateDiff, smartapply }
-  from "https://esm.sh/patchling";</code></pre>
+  from "https://esm.sh/patchling@0.3.2";</code></pre>
+      <!--/email_off-->
       <div class="links">
         <a href="https://github.com/255BITS/patchling" target="_blank" rel="noopener">GitHub</a>
         <a href="https://www.npmjs.com/package/patchling" target="_blank" rel="noopener">npm</a>
@@ -718,6 +720,7 @@ from patchling import (
 
 <footer>
   <div class="container frow">
+    <span>Building something with Patchling? <a href="https://255labs.xyz/#contact">Talk to us</a>.</span>
     <span><b>patchling</b> · MIT</span>
     <span>built by <a href="https://255labs.xyz" target="_blank" rel="noopener">255labs</a></span>
     <span>powers <a href="https://nanoodle.com" target="_blank" rel="noopener">nanoodle.com</a></span>
@@ -729,9 +732,9 @@ from patchling import (
 
 <script type="module">
 import { buildEnvironment, generateDiff, smartapply, parseDiffPerFile, callLlmForApply }
-  from "https://esm.sh/patchling";
+  from "https://esm.sh/patchling@0.3.2";
 import { registerClient, beginSignIn, completeSignIn }
-  from "https://esm.sh/patchling/oauth";
+  from "https://esm.sh/patchling@0.3.2/oauth";
 import { filterRelevant, DEFAULT_FILTER_MODEL } from "./relevance.js";
 import { callLlm } from "./lib/llm.js";
 

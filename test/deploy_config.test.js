@@ -48,3 +48,24 @@ test('every relative import under landing/ resolves inside landing/', () => {
   }
   assert.deepEqual(problems, []);
 });
+
+test('browser demos and the README use the pinned esm.sh release of Patchling', () => {
+  const landingFiles = walk(landing).filter((file) => /\.(html|js|mjs)$/.test(file));
+  const files = ['index.html', 'README.md', ...landingFiles.map((file) => relative(root, file))];
+  const cdnPackage = /\/\/esm\.sh\/(?:v\d+\/)?\*?([^/"'`?#\s<>()]+)/gi;
+  for (const file of files) {
+    const source = readFileSync(join(root, file), 'utf8');
+    for (const [, pkg] of source.matchAll(cdnPackage)) {
+      if (pkg === 'patchling' || pkg.startsWith('patchling@')) {
+        assert.equal(pkg, 'patchling@0.3.2', `${file} must use the published demo pin (found ${pkg})`);
+      }
+    }
+  }
+});
+
+test('Cloudflare preserves the visible CDN install snippet', () => {
+  const html = readFileSync(join(landing, 'index.html'), 'utf8');
+  const protectedBlocks = [...html.matchAll(/<!--email_off-->([\s\S]*?)<!--\/email_off-->/g)];
+  assert.ok(protectedBlocks.some(([, block]) => block.includes('https://esm.sh/patchling@')),
+    'enclose the CDN install snippet in Cloudflare email_off comments');
+});
