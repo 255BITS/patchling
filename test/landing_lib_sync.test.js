@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const FILES = ['async.js', 'filter.js', 'text.js', 'llm.js', 'env.js'];
+const FILES = ['async.js', 'filter.js', 'text.js', 'llm.js', 'env.js', 'prompts.js', 'parity/prompts.json'];
 
 for (const name of FILES) {
   test(`landing/lib/${name} matches src/${name}`, () => {

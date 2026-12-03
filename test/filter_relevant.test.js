@@ -686,8 +686,8 @@ test('model defaults to PATCHLING_FILTER_MODEL, else xiaomi/mimo-v2.6-flash', as
   assert.equal(DEFAULT_FILTER_MAX_TOKENS, 12_000);
   assert.equal(DEFAULT_FILTER_MAX_OUTPUT_TOKENS, 1024);
   assert.equal(DEFAULT_FILTER_REASONING_EFFORT, 'low');
-  assert.equal(FILTER_PROMPT_VERSION, 3);
-  assert.equal(PROMPT_VERSION, 3);
+  assert.equal(FILTER_PROMPT_VERSION, 4);
+  assert.equal(PROMPT_VERSION, 4);
   assert.equal(DEFAULT_FILTER_CONCURRENCY, 8);
   assert.equal(isBinaryContent('hello\0world'), true);
   assert.equal(isBinaryContent('plain text'), false);
