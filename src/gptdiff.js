@@ -464,6 +464,9 @@ async function runSmartapply(diffText, files, opts, detailed) {
     const cleaned = opts.forceLlm
       ? stripBadOutput(await repair(original, patch, false), original)
       : await repairWithWindows(original, patch, repair);
+    if (cleaned === null) {
+      throw new SmartApplyError(`smartapply: invalid hunk neighborhood for ${JSON.stringify(path)}`);
+    }
     if (block) {
       // The model response cleaner trims the envelope. Keep the edit block's exact bytes.
       if (cleaned.trim() !== clean.trim()) {
@@ -472,15 +475,13 @@ async function runSmartapply(diffText, files, opts, detailed) {
       result.set(path, clean);
       return 'llm';
     }
-    if (cleaned !== null && !diffOutputViolatesIntent(original, cleaned, patch)) {
+    if (!diffOutputViolatesIntent(original, cleaned, patch)) {
       result.set(path, cleaned);
       return 'llm';
     }
     // The model copied stale context or edited a line the diff did not
     // add or remove. Replay only the +/- lines, or refuse the write.
-    const intent = opts.forceLlm
-      ? applyIntentIgnoringBadContext(original, patch)
-      : await repairWithWindows(original, patch, applyIntentIgnoringBadContext, false);
+    const intent = applyIntentIgnoringBadContext(original, patch);
     if (intent == null || diffOutputViolatesIntent(original, intent, patch)) {
       throw new SmartApplyError(
         `smartapply: refusing to write ${JSON.stringify(path)}: the model changed lines the diff did not add or remove`,

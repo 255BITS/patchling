@@ -80,11 +80,13 @@ function replacement(raw, win, response) {
   const result = [];
   for (const op of ops) {
     if (op.kind === 'add') {
+      const added = lines[i++];
+      if (anchorKey(added) !== anchorKey(op.text)) return null;
       const neighbor = raw[Math.max(start, pos - 1)];
       const ending = neighbor.match(/(?:\r\n|\r|\n)$/)?.[0]
         ?? raw[pos - 2]?.match(/(?:\r\n|\r|\n)$/)?.[0] ?? '\n';
       if (result.length && !/[\r\n]$/.test(result[result.length - 1])) result[result.length - 1] += ending;
-      result.push(lines[i++] + ending);
+      result.push(added + ending);
     } else {
       if (op.kind === 'context') {
         if (lines[i++] !== withoutEnding(raw[pos])) return null;
@@ -106,20 +108,17 @@ function replacement(raw, win, response) {
 
 /**
  * Resolve every location against the immutable original before making a call.
- * A null result means a located response failed validation; the caller can
- * replay intent or refuse it without issuing a larger model request.
+ * A null result means the located reply failed validation.
  * @param {string} original
  * @param {string} patch
- * @param {(source: string, diff: string, windowed: boolean) => Promise<string> | string | null} repair
- * @param {boolean} [unwrap] remove model formatting, disabled for deterministic intent replay
+ * @param {(source: string, diff: string, windowed: boolean) => Promise<string>} repair
  * @returns {Promise<string | null>}
  */
-export async function repairWithWindows(original, patch, repair, unwrap = true) {
+export async function repairWithWindows(original, patch, repair) {
   const raw = splitLinesKeepEnds(original);
   const windows = planWindows(raw, patch);
   if (!windows || (windows.length === 1 && windows[0].left === 0 && windows[0].right === raw.length)) {
-    const updated = await repair(original, patch, false);
-    return unwrap && updated !== null ? stripBadOutput(updated, original) : updated;
+    return stripBadOutput(await repair(original, patch, false), original);
   }
   let cursor = 0;
   const pieces = [];
@@ -127,9 +126,8 @@ export async function repairWithWindows(original, patch, repair, unwrap = true) 
     const region = raw.slice(win.left, win.right).join('');
     const clean = windows.length > 1 ? applyPatchToFile(region, win.hunk) : null;
     const updated = clean ?? await repair(region, win.localPatch, true);
-    if (updated === null) return null;
     let edit = replacement(raw, win, updated);
-    if (edit === null && unwrap && clean === null) {
+    if (edit === null && clean === null) {
       // A fenced block may itself be part of the document. Only unwrap a
       // reply after testing it verbatim against the source.
       const unwrapped = stripBadOutput(updated, region);

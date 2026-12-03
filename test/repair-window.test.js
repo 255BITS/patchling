@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { smartapply, SmartApplyError } from '../src/gptdiff.js';
+import { smartapply, smartapplyDetailed, SmartApplyError } from '../src/gptdiff.js';
 
 const header = '--- a/settings.ini\n+++ b/settings.ini\n';
 const fuzzy = (section) => `@@ -3,2 +3,2 @@\n [${section}]\n-mode = "old"\n+mode = "new"`;
@@ -70,7 +70,8 @@ test('an empty region, truncated padding or collateral edits cannot produce a su
   const lines = base();
   lines.splice(180, 2, '[red]', "mode = 'old'");
   const source = lines.join('\n');
-  for (const corrupt of [() => '', s => edit(s).slice(15), s => edit(s).replace('k155', 'oops')]) {
+  for (const corrupt of [() => '', s => edit(s).slice(15), s => edit(s).replace('k155', 'oops'),
+    s => s.replace("mode = 'old'", 'wrong value')]) {
     let calls = 0;
     await assert.rejects(smartapply(header + fuzzy('red'), { 'settings.ini': source }, {
       callLlmForApply: async (_path, region) => {
@@ -83,13 +84,22 @@ test('an empty region, truncated padding or collateral edits cannot produce a su
   }
 });
 
-test('full-file intent check replays an incorrect added line after splicing', async () => {
+test('a stray diff marker makes the regional reply invalid', async () => {
+  const lines = base();
+  lines.splice(180, 2, '[red]', "mode = 'old'");
+  const source = lines.join('\n');
+  await assert.rejects(smartapply(header + fuzzy('red'), { 'settings.ini': source }, {
+    callLlmForApply: async (_path, region) => region.replace("mode = 'old'", '-mode = "new"'),
+  }), SmartApplyError);
+});
+
+test('a replayable out-of-diff region fails the detailed path without changing the original', async () => {
   const lines = base();
   lines.splice(180, 2, '[red]', 'old');
   const source = lines.join('\r\n');
   const patch = header + '@@ -1,2 +1,2 @@\n [stale]\n-old\n+new';
   let calls = 0;
-  const result = await smartapply(patch, { 'settings.ini': source }, {
+  const result = await smartapplyDetailed(patch, { 'settings.ini': source }, {
     callLlmForApply: async (_path, region) => {
       calls++;
       assert.ok(region.length < source.length);
@@ -97,5 +107,6 @@ test('full-file intent check replays an incorrect added line after splicing', as
     },
   });
   assert.equal(calls, 1);
-  assert.equal(result['settings.ini'], source.replace('\r\nold\r\n', '\r\nnew\r\n'));
+  assert.equal(result.results[0].status, 'failed');
+  assert.equal(result.files['settings.ini'], source);
 });
