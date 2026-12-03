@@ -6,6 +6,10 @@ in the file. Finally they try the changed lines at a unique deletion site or
 at an insertion boundary confirmed from both directions. An unresolved hunk
 sends the whole file to the model. Deletions take a separate deterministic path.
 
+Pass `{ forceLlm: true }` in JS to bypass the fast path. The transformation
+benchmark measures generation and application together across eight models.
+[NanoGPT transformation benchmark](models/)
+
 ## Files
 
 - `diff-corpus.json` — 128 generated `(original, diff, expected)` examples
@@ -109,3 +113,6 @@ The 5 former "clean-wrong" rows were resolved as follows:
 The corpus is LLM-generated, so a few examples have inconsistent `expected`
 fields (see above). The numbers are a guide, not ground truth. Regenerate or
 hand-audit before treating any single percentage as exact.
+
+For byte-exact whole-project scoring, model latency and billed USD per 1,000
+applies, see the [fast-apply comparison](../docs/fast-apply-comparison.md).
