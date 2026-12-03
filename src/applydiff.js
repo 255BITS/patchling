@@ -5,7 +5,7 @@
  */
 
 import { applyEditBlocks, isParsedEditBlock, readEditBlocks } from './editblocks.js';
-import { splitLines } from './text.js';
+import { extractDiffBlocks, splitLines } from './text.js';
 
 /**
  * Parse unified diffs, Aider SEARCH/REPLACE edits, or path-labelled whole-file blocks.
@@ -33,6 +33,13 @@ export function parseDiffPerFile(diffText) {
 
   const edits = readEditBlocks(diffText);
   if (edits !== null) return dedupDiffs(edits.map(({ path, patch }) => [path, patch]));
+
+  // A Markdown file can contain a diff fence as hunk context. Unwrap only
+  // when the input itself does not already start with a patch header.
+  if (diffText.includes('```') && !/^(?:diff --git |a\/|---?\s|@@|\*\*\* Begin Patch)/.test(diffText.trimStart())) {
+    const blocks = extractDiffBlocks(diffText);
+    if (blocks.length) diffText = blocks.join('\n');
+  }
 
   // Special case: handle LLM-style patch delimiters.
   if (diffText.includes('*** Begin Patch')) {
@@ -283,6 +290,8 @@ export function applyPatchToFile(originalContent, patch) {
       i += 1;
     }
   }
+
+  if (!hunks.length && !/^(?:diff --git |a\/|---?\s)/.test(patch)) return null;
 
   // The lines that must already exist in the original, in order, for a hunk.
   const oldBlockOf = (ops) =>
@@ -1191,6 +1200,8 @@ export function applyIntentIgnoringBadContext(originalContent, patch) {
  * @returns {string | null}
  */
 export function applyAdaptedIdentifiers(originalContent, patch) {
+  // Fuzzy replay cannot infer which emitted line an EOF marker annotates.
+  if (/^\\ No newline at end of file$/m.test(patch)) return null;
   const hunks = parsePatchHunks(patch);
   if (!hunks || hunks.length === 0) return null;
   const originalLines = splitLines(originalContent || '');
@@ -1337,6 +1348,8 @@ function anchorReplacement(lines, ops, cursor) {
  * @returns {string | null}
  */
 export function applyChangesOnly(original, patch) {
+  // Fuzzy replay cannot infer which emitted line an EOF marker annotates.
+  if (/^\\ No newline at end of file$/m.test(patch)) return null;
   const hunks = parsePatchHunks(patch);
   if (!hunks?.length) return null;
   const lines = splitLines(original);
