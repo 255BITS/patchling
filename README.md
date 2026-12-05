@@ -343,6 +343,11 @@ else console.error(result.log.at(-1).error);
 ### `applyDiff(files, diffText) → { changed, files }`
 Deterministic, no-LLM patch application (the strict "basic" applier). `changed` is `true` iff something was created, modified, or deleted; `files` is the updated map (equal to the input on failure — no partial writes).
 
+A text hunk keeps the line endings of untouched rows. Added rows inherit the
+local ending unless an LF-framed Git hunk carries explicit carriage returns.
+A single blank line and a file with zero bytes remain distinct.
+
+
 ### Other exports
 `parseDiffPerFile`, `buildEnvironment`, `filterRelevant`, `RelevanceCache`, `createMemoryCache`, `parseRelevanceAnswer`, `isBinaryContent`, `isIgnoredPath`, `countTokens`, `formatFilterSummary`, `dumpDecisions`, `PROMPT_VERSION`, `colorCodeDiff`, `swallowReasoning`, `stripBadOutput`, `extractDiffBlocks`, `callLlm`, `resolveApiKey`, `resolveBaseUrl`, `getEnv`, `setEnv`, and the `oauth` namespace.
 

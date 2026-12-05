@@ -112,3 +112,8 @@ export function applyAdaptedIdentifiers(originalContent: string, patch: string):
  * @returns {string | null}
  */
 export function applyChangesOnly(original: string, patch: string): string | null;
+export type LocatedLine = {
+    text: string;
+    source: number;
+    added: boolean;
+};
