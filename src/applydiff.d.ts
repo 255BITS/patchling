@@ -9,6 +9,8 @@
  * @returns {Array<[string, string]>} list of [filePath, patch] tuples
  */
 export function parseDiffPerFile(diffText: string): Array<[string, string]>;
+/** @param {string} diffText @returns {Array<[string,string[]]>} */
+export function parsePatchGroups(diffText: string): Array<[string, string[]]>;
 /**
  * Apply a single-file unified diff or edit block to `originalContent`.
  *

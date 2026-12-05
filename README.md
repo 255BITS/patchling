@@ -312,7 +312,7 @@ for (const { path, status, error } of results) {
 }
 ```
 
-Each parsed path has one outcome in diff order. `clean` means the patch applied directly,
+Sections targeting the same file run in order, using the previous section’s output. Each path has one outcome in order of first appearance. A failed section rolls back that file. `clean` means the patch applied directly,
 `adapted` means deterministic recovery supplied the final content, and `llm` means
 the model's rewrite was accepted. A `deleted` path is omitted from `updated`.
 A `failed` path keeps its original content or stays absent if it was new.

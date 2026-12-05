@@ -8,7 +8,7 @@
 
 import { mapLimit, throwIfAborted, withSignal } from './async.js';
 import {
-  parseDiffPerFile,
+  parsePatchGroups,
   applyPatchToFile,
   isDeletionPatch,
   applyAdaptedIdentifiers,
@@ -417,7 +417,7 @@ async function runSmartapply(diffText, files, opts, detailed) {
   if (!Number.isInteger(concurrency) || concurrency < 1) {
     throw new RangeError('concurrency must be a positive integer');
   }
-  const parsedDiffs = parseDiffPerFile(diffText);
+  const parsedDiffs = parsePatchGroups(diffText);
   if (!parsedDiffs.length && readEditBlocks(diffText) !== null) {
     throw new SmartApplyError('smartapply: incomplete or unlabelled edit block');
   }
@@ -489,14 +489,23 @@ async function runSmartapply(diffText, files, opts, detailed) {
 
   /** @type {SmartApplyFileResult[]} */
   const results = [];
-  await mapLimit(parsedDiffs, concurrency, async ([path, patch], index) => {
+  await mapLimit(parsedDiffs, concurrency, async ([path, sections], index) => {
     throwIfAborted(opts.signal);
+    const original = result.get(path);
     try {
-      const status = await applyFile(path, patch);
+      /** @type {SmartApplySuccessStatus} */
+      let status = 'clean';
+      for (const patch of sections) {
+        throwIfAborted(opts.signal);
+        const step = await applyFile(path, patch);
+        if (step === 'deleted' || status === 'deleted' || status === 'clean' || step === 'llm') status = step;
+      }
       if (detailed) results[index] = { path, status, error: null };
     } catch (reason) {
       throwIfAborted(opts.signal);
       if (!detailed) throw reason;
+      if (original === undefined) result.delete(path);
+      else result.set(path, original);
       const error = reason instanceof Error ? reason.message : String(reason);
       results[index] = { path, status: 'failed', error };
     }
