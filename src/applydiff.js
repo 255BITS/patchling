@@ -31,21 +31,34 @@ function contentLines(text, literalCR) {
  * @returns {Array<[string, string]>} list of [filePath, patch] tuples
  */
 export function parseDiffPerFile(diffText) {
-  /**
-   * @param {Array<[string, string]>} diffs
-   * @returns {Array<[string, string]>}
-   */
-  const dedupDiffs = (diffs) => {
-    const groups = new Map();
-    for (const [key, value] of diffs) {
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push(value);
-    }
-    return Array.from(groups.entries()).map(([key, values]) => /** @type {[string, string]} */ ([key, values.join('\n')]));
-  };
+  return parsePatchGroups(diffText).map(([path, sections]) => {
+    if (sections.length === 1) return [path, sections[0]];
+    // Update File envelopes carry the target outside each hunk body. Keep a
+    // boundary in the public joined string so it can also be replayed directly.
+    const joined = sections.map(patch => /^(?:diff --git |a\/|---?\s)/.test(patch)
+      ? patch : `--- a/${path}\n+++ b/${path}\n${patch}`).join('\n');
+    return [path, joined];
+  });
+}
 
+/** @param {Array<[string,string]>} diffs @returns {Array<[string,string[]]>} */
+function groupSections(diffs) {
+  const groups = new Map();
+  for (const [path, patch] of diffs) {
+    if (!groups.has(path)) groups.set(path, []);
+    groups.get(path).push(patch);
+  }
+  return Array.from(groups);
+}
+
+/** @param {string} diffText @returns {Array<[string,string[]]>} */
+export function parsePatchGroups(diffText) {
   const edits = readEditBlocks(diffText);
-  if (edits !== null) return dedupDiffs(edits.map(({ path, patch }) => [path, patch]));
+  if (edits !== null) {
+    // The edit-block protocol already replays all blocks for one path atomically.
+    return groupSections(edits.map(({path, patch}) => [path, patch]))
+      .map(([path, blocks]) => [path, [blocks.join('\n')]]);
+  }
 
   // A Markdown file can contain a diff fence as hunk context. Unwrap only
   // when the input itself does not already start with a patch header.
@@ -98,7 +111,7 @@ export function parseDiffPerFile(diffText) {
         }
       }
     }
-    return dedupDiffs(diffs);
+    return groupSections(diffs);
   }
 
   const gitHeader = /^(?:diff --git\s+)?a\/[^ ]+\s+b\/(.+?)\s*$/;
@@ -144,7 +157,7 @@ export function parseDiffPerFile(diffText) {
     section.push(line);
   }
   finish();
-  return dedupDiffs(diffs);
+  return groupSections(diffs);
 }
 
 const HUNK_HEADER_RE = /^@@(?: -(\d+)(?:,(\d+))?)?(?: \+(\d+)(?:,(\d+))?)? @@/;
@@ -201,6 +214,19 @@ function joinOutput(rows, unterminated, literalCR) {
  * @returns {string | null} the patched content, or null if the patch fails
  */
 export function applyPatchToFile(originalContent, patch) {
+  const sections = repeatedSections(patch);
+  if (sections) {
+    let content = originalContent;
+    for (const section of sections) {
+      content = deletionSection(section) ? '' : applySinglePatch(content, section);
+      if (content === null) return null;
+    }
+    return content;
+  }
+  return applySinglePatch(originalContent, patch);
+}
+
+function applySinglePatch(originalContent, patch) {
   const edits = readEditBlocks(patch, true);
   if (edits !== null) return applyEditBlocks(originalContent || '', edits);
 
@@ -383,11 +409,24 @@ export function applyPatchToFile(originalContent, patch) {
   return joinOutput(newLines, endsWithoutNewline, literalCR);
 }
 
+// parseDiffPerFile exposes one joined string per path. Low-level consumers
+// can pass that string back to the single-file APIs without losing boundaries.
+function repeatedSections(patch) {
+  if (!/^(?:diff --git |---?\s|a\/|\*\*\* Begin Patch)/.test(patch)) return null;
+  const groups = parsePatchGroups(patch);
+  return groups.length === 1 && groups[0][1].length > 1 ? groups[0][1] : null;
+}
+
 /**
  * Check a per-file patch for deletion without interpreting literal edit-block content.
  * @param {string} patch
  */
 export function isDeletionPatch(patch) {
+  const sections = repeatedSections(patch);
+  return deletionSection(sections ? sections.at(-1) : patch);
+}
+
+function deletionSection(patch) {
   if (isParsedEditBlock(patch)) return false;
   for (const line of splitLines(patch)) {
     if (line.startsWith('@@')) break;
@@ -406,7 +445,7 @@ export function isDeletionPatch(patch) {
  *   `files` is a new map; on failure it equals the input (no partial changes).
  */
 export function applyDiff(files, diffText) {
-  const filePatches = parseDiffPerFile(diffText);
+  const filePatches = parsePatchGroups(diffText);
   if (!filePatches.length) {
     return { changed: false, files: { ...files } };
   }
@@ -414,18 +453,14 @@ export function applyDiff(files, diffText) {
   const original = { ...files };
   const working = Object.assign(Object.create(null), files);
 
-  for (const [filePath, patch] of filePatches) {
-    if (isDeletionPatch(patch)) {
-      // Deletion patch.
-      delete working[filePath];
-    } else {
-      const result = applyPatchToFile(
-        Object.prototype.hasOwnProperty.call(working, filePath) ? working[filePath] : '',
-        patch,
-      );
-      if (result === null) {
-        return { changed: false, files: { ...original } };
+  for (const [filePath, sections] of filePatches) {
+    for (const patch of sections) {
+      if (deletionSection(patch)) {
+        delete working[filePath];
+        continue;
       }
+      const result = applySinglePatch(working[filePath] ?? '', patch);
+      if (result === null) return { changed: false, files: original };
       working[filePath] = result;
     }
   }
