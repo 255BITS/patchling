@@ -7,6 +7,19 @@
 import { applyEditBlocks, isParsedEditBlock, readEditBlocks } from './editblocks.js';
 import { extractDiffBlocks, splitLines } from './text.js';
 
+// Git frames patches with LF. A CR in a body row is file data when the
+// headers use LF. Uniformly CRLF- or CR-framed patches still use logical lines.
+function hasLiteralCR(patch) {
+  return patch.includes('\r') && /^(?:diff --git |--- |@@)[^\r\n]*\n/m.test(patch);
+}
+
+function contentLines(text, literalCR) {
+  if (!literalCR) return splitLines(text);
+  const lines = text.split('\n');
+  if (lines.at(-1) === '') lines.pop();
+  return lines;
+}
+
 /**
  * Parse unified diffs, Aider SEARCH/REPLACE edits, or path-labelled whole-file blocks.
  *
@@ -41,7 +54,7 @@ export function parseDiffPerFile(diffText) {
     if (blocks.length) diffText = blocks.join('\n');
   }
 
-  const lines = splitLines(diffText);
+  const lines = contentLines(diffText, hasLiteralCR(diffText));
   /** @type {Array<[string, string]>} */
   const diffs = [];
   let path = null;
@@ -157,6 +170,22 @@ function countedHunkEnd(lines, start) {
   return i;
 }
 
+// Every emitted line has a terminator until the final EOF decision. An empty
+// line is one output row, even though its text has length zero.
+function sourceEndings(original, literalCR) {
+  if (literalCR) return () => '\n';
+  const endings = original.match(/\r\n|\r|\n/g) || [];
+  return index => endings[index] ?? endings.at(-1) ?? '\n';
+}
+
+function joinOutput(rows, unterminated, literalCR) {
+  if (unterminated && rows.length) {
+    const last = rows.length - 1;
+    rows[last] = literalCR ? rows[last].slice(0, -1) : rows[last].replace(/(?:\r\n|[\r\n])$/, '');
+  }
+  return rows.join('');
+}
+
 /**
  * Apply a single-file unified diff or edit block to `originalContent`.
  *
@@ -175,11 +204,10 @@ export function applyPatchToFile(originalContent, patch) {
   const edits = readEditBlocks(patch, true);
   if (edits !== null) return applyEditBlocks(originalContent || '', edits);
 
-  // Work with newline-free lines and re-join with '\n' at the end. This keeps a
-  // file's last line (which may lack a trailing newline) on equal footing with
-  // the rest, so additions after it do not swallow a blank line.
-  const originalLines = splitLines(originalContent || '');
-  const patchLines = splitLines(patch);
+  // Locate hunks by line text. Reattach each source terminator during replay.
+  const literalCR = hasLiteralCR(patch);
+  const originalLines = contentLines(originalContent || '', literalCR);
+  const patchLines = contentLines(patch, literalCR);
 
   // Parse the patch into hunks: { hint, ops: [{ kind, text }] } where kind is
   // 'context' | 'del' | 'add'.
@@ -301,14 +329,15 @@ export function applyPatchToFile(originalContent, patch) {
   // or because the line is carried over verbatim from the original file's own
   // unmodified last line and the original file itself had no trailing newline.
   const originalNoTrailingNewline =
-    !!originalContent && originalContent.length > 0 && !/[\n\r]$/.test(originalContent);
+    !!originalContent && !(literalCR ? originalContent.endsWith('\n') : /[\r\n]$/.test(originalContent));
   let endsWithoutNewline = false;
 
+  const ending = sourceEndings(originalContent || '', literalCR);
   const newLines = [];
   let cursor = 0;
 
   const pushOriginal = (k) => {
-    newLines.push(originalLines[k]);
+    newLines.push(originalLines[k] + ending(k));
     endsWithoutNewline = k === originalLines.length - 1 && originalNoTrailingNewline;
   };
 
@@ -321,16 +350,28 @@ export function applyPatchToFile(originalContent, patch) {
     for (let k = cursor; k < pos; k++) pushOriginal(k);
 
     let idx = pos;
+    // A replacement inherits its removed rows’ endings in order. An insertion
+    // inherits the preceding row, or the first row at the beginning of a file.
+    let removedStart = pos;
+    let added = 0;
     for (const op of hunk.ops) {
       if (op.kind === 'add') {
-        newLines.push(op.text);
+        const source = idx > removedStart ? Math.min(removedStart + added, idx - 1) : Math.max(0, idx - 1);
+        newLines.push(op.text + ending(source));
+        added++;
         endsWithoutNewline = !!op.noNewline;
       } else if (op.kind === 'del') {
+        if (added) {
+          removedStart = idx;
+          added = 0;
+        }
         idx += 1; // consume the original line without emitting it
       } else {
         pushOriginal(idx); // context: keep the original line
         if (op.noNewline) endsWithoutNewline = true;
         idx += 1;
+        removedStart = idx;
+        added = 0;
       }
     }
     cursor = idx;
@@ -339,9 +380,7 @@ export function applyPatchToFile(originalContent, patch) {
   // Append remaining original lines.
   for (let k = cursor; k < originalLines.length; k++) pushOriginal(k);
 
-  let content = newLines.join('\n');
-  if (content && !endsWithoutNewline) content += '\n';
-  return content;
+  return joinOutput(newLines, endsWithoutNewline, literalCR);
 }
 
 /**
@@ -421,7 +460,7 @@ export function applyDiff(files, diffText) {
  * @returns {Array<{ hint: number, ops: Array<{ kind: string, text: string }> }> | null}
  */
 export function parsePatchHunks(patch) {
-  const patchLines = splitLines(patch || '');
+  const patchLines = contentLines(patch || '', hasLiteralCR(patch || ''));
   /** @type {Array<{ hint: number, ops: Array<{ kind: string, text: string }> }>} */
   const hunks = [];
   let i = 0;
@@ -744,6 +783,8 @@ function applyIdentMap(text, mapping) {
   return text.replace(/[A-Za-z_][A-Za-z0-9_]*/g, (id) => mapping.get(id) || id);
 }
 
+/** @typedef {{text: string, source: number, added: boolean}} LocatedLine */
+
 /**
  * Best `+`/`-` alignment of one hunk against `fileLines`, starting at `start`.
  *
@@ -757,27 +798,27 @@ function applyIdentMap(text, mapping) {
  * @param {string[]} fileLines
  * @param {number} start
  * @param {number} delta
- * @returns {{ matchedContext: number, end: number, replacement: string[], addFlags: boolean[], removed: string[], added: string[] } | null}
+ * @returns {{ matchedContext: number, end: number, replacement: LocatedLine[] } | null}
  */
 function alignHunkAt(ops, fileLines, start, delta) {
   const consumable = ops.reduce((n, op) => n + (op.kind === 'add' ? 0 : 1), 0);
   const last = Math.min(fileLines.length, start + consumable);
-  /** @type {Map<number, { matchedContext: number, end: number, replacement: string[], addFlags: boolean[], removed: string[], added: string[] } | null>} */
+  /** @type {Map<number, { matchedContext: number, end: number, replacement: LocatedLine[] } | null>} */
   const memo = new Map();
   const width = fileLines.length + 1;
 
   /**
    * @param {number} opIdx
    * @param {number} i
-   * @returns {{ matchedContext: number, end: number, replacement: string[], addFlags: boolean[], removed: string[], added: string[] } | null}
+   * @returns {{ matchedContext: number, end: number, replacement: LocatedLine[] } | null}
    */
   const rec = (opIdx, i) => {
     const key = opIdx * width + i;
     if (memo.has(key)) return memo.get(key) ?? null;
-    /** @type {{ matchedContext: number, end: number, replacement: string[], addFlags: boolean[], removed: string[], added: string[] } | null} */
+    /** @type {{ matchedContext: number, end: number, replacement: LocatedLine[] } | null} */
     let result = null;
     if (opIdx === ops.length) {
-      result = { matchedContext: 0, end: i, replacement: [], addFlags: [], removed: [], added: [] };
+      result = { matchedContext: 0, end: i, replacement: [] };
     } else if (i > last) {
       result = null;
     } else {
@@ -789,10 +830,7 @@ function alignHunkAt(ops, fileLines, start, delta) {
           result = {
             matchedContext: rest.matchedContext,
             end: rest.end,
-            replacement: [addedText, ...rest.replacement],
-            addFlags: [true, ...rest.addFlags],
-            removed: rest.removed,
-            added: [addedText, ...rest.added],
+            replacement: [{text: addedText, source: Math.max(start, i - 1), added: true}, ...rest.replacement],
           };
         }
       } else if (op.kind === 'del') {
@@ -804,15 +842,12 @@ function alignHunkAt(ops, fileLines, start, delta) {
               matchedContext: rest.matchedContext,
               end: rest.end,
               replacement: rest.replacement,
-              addFlags: rest.addFlags,
-              removed: [fileLines[i], ...rest.removed],
-              added: rest.added,
             };
           }
         }
       } else {
         const skipped = rec(opIdx + 1, i);
-        /** @type {{ matchedContext: number, end: number, replacement: string[], addFlags: boolean[], removed: string[], added: string[] } | null} */
+        /** @type {{ matchedContext: number, end: number, replacement: LocatedLine[] } | null} */
         let matched = null;
         const shifted = shiftIndent(op.text, delta);
         if (shifted !== null && i < last && i < fileLines.length && fileLines[i] === shifted) {
@@ -821,10 +856,7 @@ function alignHunkAt(ops, fileLines, start, delta) {
             matched = {
               matchedContext: rest.matchedContext + 1,
               end: rest.end,
-              replacement: [fileLines[i], ...rest.replacement],
-              addFlags: [false, ...rest.addFlags],
-              removed: rest.removed,
-              added: rest.added,
+              replacement: [{text: fileLines[i], source: i, added: false}, ...rest.replacement],
             };
           }
         }
@@ -870,10 +902,7 @@ function betterAlignment(candidate, best, hint) {
  *   skip: boolean,
  *   start: number,
  *   end: number,
- *   replacement: string[],
- *   removed: string[],
- *   added: string[],
- *   addFlags: boolean[],
+ *   replacement: LocatedLine[],
  *   matchedContext: number,
  *   delta: number,
  *   relocated: boolean,
@@ -890,9 +919,6 @@ function locateHunk(ops, fileLines, cursor, hint) {
       start: cursor,
       end: cursor,
       replacement: [],
-      removed: [],
-      added: [],
-      addFlags: [],
       matchedContext: 0,
       delta: 0,
       relocated: false,
@@ -907,10 +933,7 @@ function locateHunk(ops, fileLines, cursor, hint) {
       skip: false,
       start: at,
       end: at,
-      replacement: added,
-      removed: [],
-      added,
-      addFlags: added.map(() => true),
+      replacement: added.map(text => ({text, source: Math.max(0, at - 1), added: true})),
       matchedContext: 0,
       delta: 0,
       relocated: false,
@@ -918,7 +941,7 @@ function locateHunk(ops, fileLines, cursor, hint) {
     };
   }
 
-  /** @type {{ start: number, end: number, replacement: string[], addFlags: boolean[], removed: string[], added: string[], matchedContext: number, delta: number } | null} */
+  /** @type {{ start: number, end: number, replacement: LocatedLine[], matchedContext: number, delta: number } | null} */
   let best = null;
   for (const delta of candidateDeltas(ops, fileLines)) {
     /** @type {number[]} */
@@ -942,9 +965,6 @@ function locateHunk(ops, fileLines, cursor, hint) {
         start,
         end: found.end,
         replacement: found.replacement,
-        addFlags: found.addFlags,
-        removed: found.removed,
-        added: found.added,
         matchedContext: found.matchedContext,
         delta,
       };
@@ -963,10 +983,10 @@ function locateHunk(ops, fileLines, cursor, hint) {
  * Rewrite '+' lines when drifted context reveals a rename. File lines that
  * were kept as context are not touched.
  *
- * @param {{ start: number, end: number, replacement: string[], addFlags: boolean[], removed: string[], added: string[], matchedContext: number, delta: number }} best
+ * @param {{ start: number, end: number, replacement: LocatedLine[], matchedContext: number, delta: number }} best
  * @param {Array<{ kind: string, text: string }>} ops
  * @param {string[]} fileLines
- * @returns {{ start: number, end: number, replacement: string[], addFlags: boolean[], removed: string[], added: string[], matchedContext: number, delta: number, adapted: boolean }}
+ * @returns {{ start: number, end: number, replacement: LocatedLine[], matchedContext: number, delta: number, adapted: boolean }}
  */
 function adaptHunkAdditions(best, ops, fileLines) {
   /** @type {string[]} */
@@ -976,18 +996,14 @@ function adaptHunkAdditions(best, ops, fileLines) {
   }
   const mapping = identMapForLines(fileLines, contexts, best.start - 40, best.end + 40);
   if (mapping.size === 0) return { ...best, adapted: false };
-  /** @type {string[]} */
-  const added = [];
   let adapted = false;
-  const flags = best.addFlags || [];
-  const replacement = best.replacement.map((line, i) => {
-    if (!flags[i]) return line;
-    const next = applyIdentMap(line, mapping);
-    if (next !== line) adapted = true;
-    added.push(next);
-    return next;
+  const replacement = best.replacement.map(line => {
+    if (!line.added) return line;
+    const text = applyIdentMap(line.text, mapping);
+    if (text !== line.text) adapted = true;
+    return { ...line, text };
   });
-  return { ...best, replacement, added, adapted };
+  return { ...best, replacement, adapted };
 }
 
 /**
@@ -999,11 +1015,11 @@ function adaptHunkAdditions(best, ops, fileLines) {
  * @param {Array<{ hint: number, ops: Array<{ kind: string, text: string }> }>} hunks
  * @returns {{ content: string, shifted: boolean, relocated: boolean, adapted: boolean } | null}
  */
-function walkIntent(originalContent, originalLines, hunks) {
+function walkIntent(originalContent, originalLines, hunks, literalCR) {
   const originalNoTrailingNewline =
-    !!originalContent && originalContent.length > 0 && !/[\n\r]$/.test(originalContent);
+    !!originalContent && !(literalCR ? originalContent.endsWith('\n') : /[\r\n]$/.test(originalContent));
   let endsWithoutNewline = false;
-  /** @type {string[]} */
+  const ending = sourceEndings(originalContent || '', literalCR);
   const newLines = [];
   let cursor = 0;
   let shifted = false;
@@ -1011,7 +1027,7 @@ function walkIntent(originalContent, originalLines, hunks) {
   let adapted = false;
 
   const pushOriginal = (k) => {
-    newLines.push(originalLines[k]);
+    newLines.push(originalLines[k] + ending(k));
     endsWithoutNewline = k === originalLines.length - 1 && originalNoTrailingNewline;
   };
 
@@ -1024,16 +1040,15 @@ function walkIntent(originalContent, originalLines, hunks) {
     if (located.adapted) adapted = true;
     for (let k = cursor; k < located.start; k++) pushOriginal(k);
     for (const line of located.replacement) {
-      newLines.push(line);
-      endsWithoutNewline = false;
+      newLines.push(line.text + ending(line.source));
+      endsWithoutNewline = !line.added && line.source === originalLines.length - 1 && originalNoTrailingNewline;
     }
     cursor = located.end;
   }
 
   for (let k = cursor; k < originalLines.length; k++) pushOriginal(k);
 
-  let content = newLines.join('\n');
-  if (content && !endsWithoutNewline) content += '\n';
+  const content = joinOutput(newLines, endsWithoutNewline, literalCR);
   return { content, shifted, relocated, adapted };
 }
 
@@ -1122,11 +1137,12 @@ export function diffOutputViolatesIntent(originalContent, updatedContent, patch)
   if (oldSize && (!newSize || newSize * 2 < expectedSize)) return true;
   if (!hunks || !hunks.length) return false;
 
-  const originalLines = splitLines(originalContent || '');
-  const updatedLines = splitLines(updatedContent || '');
-  const walked = walkIntent(originalContent, originalLines, hunks);
+  const literalCR = hasLiteralCR(patch);
+  const originalLines = contentLines(originalContent || '', literalCR);
+  const updatedLines = contentLines(updatedContent || '', literalCR);
+  const walked = walkIntent(originalContent, originalLines, hunks, literalCR);
   if (walked) {
-    const expected = splitLines(walked.content);
+    const expected = contentLines(walked.content, literalCR);
     return expected.length !== updatedLines.length || expected.some((line, i) => line !== updatedLines[i]);
   }
   const deletions = modelDeletions(hunks, originalLines);
@@ -1154,8 +1170,9 @@ export function diffOutputViolatesIntent(originalContent, updatedContent, patch)
 export function applyIntentIgnoringBadContext(originalContent, patch) {
   const hunks = parsePatchHunks(patch);
   if (!hunks || hunks.length === 0) return null;
-  const originalLines = splitLines(originalContent || '');
-  const walked = walkIntent(originalContent, originalLines, hunks);
+  const literalCR = hasLiteralCR(patch);
+  const originalLines = contentLines(originalContent || '', literalCR);
+  const walked = walkIntent(originalContent, originalLines, hunks, literalCR);
   if (!walked) return null;
   return walked.content;
 }
@@ -1174,8 +1191,9 @@ export function applyAdaptedIdentifiers(originalContent, patch) {
   if (/^\\ No newline at end of file$/m.test(patch)) return null;
   const hunks = parsePatchHunks(patch);
   if (!hunks || hunks.length === 0) return null;
-  const originalLines = splitLines(originalContent || '');
-  const walked = walkIntent(originalContent, originalLines, hunks);
+  const literalCR = hasLiteralCR(patch);
+  const originalLines = contentLines(originalContent || '', literalCR);
+  const walked = walkIntent(originalContent, originalLines, hunks, literalCR);
   if (!walked || !walked.adapted) return null;
   return walked.content;
 }
@@ -1231,8 +1249,11 @@ function anchorAdditions(lines, ops, cursor) {
   let end = start;
   const replacement = [];
   for (const { at, line } of sites) {
-    while (end < at) replacement.push(lines[end++]);
-    replacement.push(line);
+    while (end < at) {
+      replacement.push({ text: lines[end], source: end });
+      end++;
+    }
+    replacement.push({ text: line, source: Math.max(0, at - 1) });
   }
   return { start, end, replacement };
 }
@@ -1304,7 +1325,7 @@ function anchorReplacement(lines, ops, cursor) {
     if (identifiers(text).some(word => conflicts.has(word))) return null;
     const shifted = text ? translate(text) : '';
     if (shifted === null) return null;
-    replacement.push(applyIdentMap(shifted, mapping));
+    replacement.push({text: applyIdentMap(shifted, mapping), source: Math.min(start + replacement.length, end - 1)});
   }
   return { start, end, replacement };
 }
@@ -1322,7 +1343,9 @@ export function applyChangesOnly(original, patch) {
   if (/^\\ No newline at end of file$/m.test(patch)) return null;
   const hunks = parsePatchHunks(patch);
   if (!hunks?.length) return null;
-  const lines = splitLines(original);
+  const literalCR = hasLiteralCR(patch);
+  const lines = contentLines(original, literalCR);
+  const ending = sourceEndings(original, literalCR);
   const pieces = [];
   let cursor = 0;
   let hasOps = false;
@@ -1333,12 +1356,12 @@ export function applyChangesOnly(original, patch) {
     else if (ops.some(op => op.kind === 'add')) edit = anchorAdditions(lines, ops, cursor);
     else continue;
     if (!edit) return null;
-    for (let i = cursor; i < edit.start; i++) pieces.push(lines[i]);
-    for (const text of edit.replacement) pieces.push(text);
+    for (let i = cursor; i < edit.start; i++) pieces.push(lines[i] + ending(i));
+    for (const line of edit.replacement) pieces.push(line.text + ending(line.source));
     cursor = edit.end;
   }
   if (!hasOps) return null;
-  for (let i = cursor; i < lines.length; i++) pieces.push(lines[i]);
-  const content = pieces.join('\n');
-  return content && original.endsWith('\n') ? content + '\n' : content;
+  for (let i = cursor; i < lines.length; i++) pieces.push(lines[i] + ending(i));
+  const unterminated = literalCR ? !original.endsWith('\n') : !/[\r\n]$/.test(original);
+  return joinOutput(pieces, unterminated, literalCR);
 }
