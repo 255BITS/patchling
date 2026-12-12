@@ -52,10 +52,10 @@ Review the resulting text before accepting a model repair. Use `applyDiff` for a
 
 ### Browser and development setup
 
-A pinned CDN import works in a module script. The example below uses the current demo version. For browser bundles, Patchling 0.3.4 loads the disk cache’s optional Node modules only in Node. With 0.3.3 you may need to pass `--external:node:*` to esbuild.
+The browser demos use Patchling 0.3.4. Use the same import in a module script. Browser bundles work without Node shims for the optional disk cache.
 
 ```js
-import { generateDiff, smartapply } from 'https://esm.sh/patchling@0.3.3';
+import { generateDiff, smartapply } from 'https://esm.sh/patchling@0.3.4';
 ```
 
 From a checkout, import `./src/index.js` or run `python3 -m http.server 8000 --bind 127.0.0.1` in the repository root.
