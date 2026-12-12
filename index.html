@@ -35,7 +35,7 @@
   <div class="auth">
     <strong>NanoGPT</strong>
     <div id="storage-alert" class="status" role="status"></div>
-    <p class="status" id="authStatus" role="status">Loading Patchling…</p>
+    <p class="status" id="authStatus" role="status" tabindex="-1">Loading Patchling…</p>
     <div class="row" id="signedOut">
       <div>
         <label for="apiKey">API key</label>
@@ -211,7 +211,11 @@ const pageSettings = window.PatchlingSettings || window.localStorage;
     };
     $('signInBtn').onclick = async () => {
       const clientId = $('clientId').value.trim();
-      if (!clientId) { authStatus.textContent = 'Enter or register a client ID first.'; return; }
+      if (!clientId) {
+        authStatus.textContent = 'Enter or register a client ID first.';
+        $('clientId').focus();
+        return;
+      }
       const edited = ['model', 'files', 'goal'].some(id => $(id).value !== $(id).defaultValue);
       if (edited && !confirm('Sign-in reloads this page and clears your edits. Cancel to paste a key instead. Continue?')) return;
       authBusy(true);
@@ -225,14 +229,30 @@ const pageSettings = window.PatchlingSettings || window.localStorage;
     };
     $('useKeyBtn').onclick = () => {
       const key = $('apiKey').value.trim();
-      if (key) account(key);
-      else authStatus.textContent = 'Paste a key first.';
+      if (!key) {
+        $('apiKey').value = '';
+        authStatus.textContent = 'Paste a key first.';
+        $('apiKey').focus();
+        return;
+      }
+      account(key);
+      authStatus.focus();
+    };
+    $('apiKey').oninput = () => {
+      if (authStatus.textContent === 'Paste a key first.') authStatus.textContent = 'Press Enter or choose Use this key.';
     };
     $('apiKey').onkeydown = event => {
-      if (event.key === 'Enter') $('useKeyBtn').click();
-      if (event.key === 'Escape') $('apiKey').value = '';
+      if (event.isComposing) return;
+      if (event.key === 'Enter') { event.preventDefault(); $('useKeyBtn').click(); }
+      if (event.key === 'Escape') {
+        $('apiKey').value = '';
+        authStatus.textContent = 'Sign in or paste a key to generate a diff.';
+      }
     };
-    $('signOutBtn').onclick = () => account(undefined);
+    $('signOutBtn').onclick = () => {
+      account(undefined);
+      authStatus.focus();
+    };
 
     authBusy(true);
     try {

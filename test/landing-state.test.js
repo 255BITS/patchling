@@ -18,6 +18,36 @@ function ui() {
   return { $, document };
 }
 
+test('manual playground keys can be canceled, corrected and cleared from the keyboard', () => {
+  const { $, document } = ui();
+  let key;
+  const script = html.slice(html.indexOf('function chooseManualKey()'), html.indexOf('function renderAuth()'));
+  runInNewContext(script, { $, accountRevision: 0, setKey: value => { key = value; } });
+  const input = $('keyinput');
+  $('keysave').click = $('keysave').onclick;
+  input.value = '  ';
+  $('keysave').click();
+  assert.equal(input.value, '');
+  assert.match($('authstatus').textContent, /Paste a key/);
+  assert.equal(document.activeElement, input);
+  input.value = 'draft';
+  input.oninput();
+  assert.equal($('authstatus').textContent, '');
+  input.onkeydown({ key: 'Escape', isComposing: true });
+  input.onkeydown({ key: 'Enter', isComposing: true });
+  assert.equal(input.value, 'draft');
+  assert.equal(key, undefined);
+  input.onkeydown({ key: 'Escape' });
+  assert.equal(input.value, '');
+  input.value = ' replacement ';
+  input.onkeydown({ key: 'Enter', preventDefault() {} });
+  assert.equal(key, 'replacement');
+  assert.equal(document.activeElement, $('key-status'));
+  $('signout').onclick();
+  assert.equal(key, null);
+  assert.equal(document.activeElement, input);
+});
+
 test('opening live settings never turns a sample click or Enter into a paid action', () => {
   const { $, document } = ui(), calls = [];
   let key = 'fixture';
@@ -61,7 +91,7 @@ function playground() {
   const sample = { goal: 'recorded goal', files: { a: 'original' } };
   const context = {
     ...elements, running: false, undo: null, scenarioKey: 'first', files: { ...sample.files }, drafts: new Map(),
-    SCENARIOS: { first: sample, second: sample }, activeRun: 1, accountRevision: 0,
+    SCENARIOS: { first: sample, second: sample }, activeRun: 1, accountRevision: 0, pageSettings: {},
     isCurrentRun: id => id === context.activeRun, getKey: () => '', clearOutputs() {},
     renderEditors() {}, renderPreview() {}, confirm: message => { warnings.push(message); return false; },
     location: { protocol: 'https:', assign: url => navigations.push(url) },
@@ -71,7 +101,7 @@ function playground() {
   $('goal').value = sample.goal;
   const section = (from, to) => html.slice(html.indexOf(from), html.indexOf(to, html.indexOf(from)));
   runInNewContext([
-    section('$("signin").addEventListener', '$("keysave").addEventListener'),
+    section('let signInAttempt = 0', 'function renderAuth()'),
     section('function atSample(', 'function renderScenarios('),
     section('function restore(snapshot', 'function showStopped('),
     section('$("goal").addEventListener("input"', '/* ---------- copy-to-clipboard'),
@@ -120,6 +150,19 @@ test('sign-in distinguishes a visited sample from a draft or a restorable edit',
   await $('signin').onclick();
   assert.equal(warnings.length, 2);
   assert.equal(navigations.length, 1);
+});
+
+test('switching to a manual key cancels a redirect before saving', async () => {
+  const { $, registered, navigations } = playground();
+  const done = $('signin').onclick();
+  $('keyinput').value = 'draft';
+  $('keyinput').oninput();
+  assert.equal($('signin').disabled, false);
+  registered.resolve('client');
+  await done;
+  assert.deepEqual(navigations, []);
+  assert.equal($('authstatus').textContent, '');
+  assert.equal($('keyinput').value, 'draft');
 });
 
 test('registration cannot navigate away after a new edit or override a newer account', async () => {

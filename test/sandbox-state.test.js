@@ -31,6 +31,29 @@ async function sandbox(overrides = {}) {
   return { $, document };
 }
 
+test('manual account controls explain a blank key and preserve keyboard focus', async () => {
+  const { $, document } = await sandbox();
+  const field = $('apiKey'), status = $('authStatus');
+  assert.equal(document.activeElement, status);
+  $('signOutBtn').onclick();
+  assert.equal(document.activeElement, status);
+  assert.match(status.textContent, /Sign in/);
+  field.value = '   ';
+  $('useKeyBtn').onclick();
+  assert.match(status.textContent, /Paste a key first/);
+  assert.equal(document.activeElement, field);
+  assert.equal(field.value, '');
+  field.value = 'draft';
+  field.oninput();
+  assert.doesNotMatch(status.textContent, /Paste a key first/);
+  field.onkeydown({ key: 'Escape', isComposing: true });
+  field.onkeydown({ key: 'Enter', isComposing: true });
+  assert.equal(field.value, 'draft');
+  assert.equal($('genBtn').disabled, true);
+  field.onkeydown({ key: 'Escape' });
+  assert.equal(field.value, '');
+});
+
 test('Apply uses the displayed diff once, without regenerating or mutating the input', async () => {
   let generations = 0;
   const { $, document } = await sandbox({

@@ -86,6 +86,18 @@ test('a key selected during token exchange survives the old callback', async t =
   assert.equal(getEnv(key), 'manual');
 });
 
+test('signing out with an exchange pending still wins when the key returns to its original value', async t => {
+  const redirect = tab(t);
+  await redirect();
+  let finish;
+  const pending = completeSignIn({ fetchImpl: () => new Promise(resolve => { finish = resolve; }) });
+  setEnv(key, 'manual');
+  setEnv(key, undefined);
+  finish(Response.json({ access_token: 'stale' }));
+  await assert.rejects(pending, /account changed/);
+  assert.equal(getEnv(key), undefined);
+});
+
 test('registration must supply a usable client ID', async () => {
   await assert.rejects(registerClient({ fetchImpl: async () => Response.json({}) }), /client ID/);
 });

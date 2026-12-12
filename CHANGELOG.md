@@ -11,7 +11,7 @@
 - Relevance checks stop sending files on HTTP 401, 402 or 403. The result records `rejectedStatus` and keeps unchecked files marked as uncertain. The playground stops before generation on rejection or entirely uncertain answers. A clear empty selection uses the goal alone.
 - `transform` accepts an overall cancellation signal. The review adapters clear incomplete streams on failure and discard a pending preview when the key or endpoint changes.
 - The playground separates recorded samples from live requests, preserves drafts across samples and supports stopping a run. The local sandbox applies the diff you reviewed.
-- A canceled or incomplete OAuth callback can be retried. A stale callback cannot replace a newer credential.
+- A canceled or incomplete OAuth callback can be retried. A key change or sign-out invalidates a pending exchange. The playground also honors changes made in another tab while the user is at NanoGPT.
 - Model repair validation rejects missing additions and deletions in unaligned hunks. Fence cleanup preserves single-token opening lines and embedded Markdown examples.
 
 ## [0.3.3] — 2026-12-12

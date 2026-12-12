@@ -449,10 +449,10 @@
               <button class="btn" id="keysave">Save</button>
             </div>
             <div class="row" id="signedin" style="display:none">
-              <span id="key-status">Key saved</span>
+              <span id="key-status" role="status" tabindex="-1">Key saved</span>
               <button class="btn" id="signout">Sign out</button>
             </div>
-            <p id="authstatus" role="status"></p>
+            <p id="authstatus" role="status" tabindex="-1"></p>
             <div class="modelrow">
               <span style="color:var(--muted)">diff model</span>
               <span class="mid mono" id="modelname"></span>
@@ -1034,6 +1034,7 @@ const setKey = (k) => {
 };
 function accountChanged() {
   accountRevision++;
+  $("signin").disabled = false;
   setEnv("PATCHLING_LLM_API_KEY", undefined);
   if (running === "real") cancelRun("Account changed. Stopped the live run.");
   $("keyinput").value = "";
@@ -1281,8 +1282,10 @@ async function clientId() {
   return client_id;
 }
 
+let signInAttempt = 0;
 $("signin").addEventListener("click", async () => {
   const revision = accountRevision;
+  const attempt = ++signInAttempt;
   const run = activeRun, source = files, goal = $("goal").value;
   function stillCurrent() {
     if (revision !== accountRevision || getKey()) return false;
@@ -1302,17 +1305,41 @@ $("signin").addEventListener("click", async () => {
     const client = await clientId();
     if (!stillCurrent()) return;
     const authUrl = await beginSignIn({ clientId: client, redirectUri: REDIRECT_URI, redirect: false });
-    if (stillCurrent()) location.assign(authUrl + "&invitation_code=" + REFERRAL_CODE);
+    if (stillCurrent()) {
+      pageSettings.rememberSignIn?.("pl_key");
+      location.assign(authUrl + "&invitation_code=" + REFERRAL_CODE);
+    }
   } catch (e) { if (stillCurrent()) $("authstatus").textContent = "Sign-in failed. " + e.message; }
-  finally { $("signin").disabled = false; }
+  finally { if (signInAttempt === attempt) $("signin").disabled = false; }
 });
+function chooseManualKey() {
+  // Choosing a manual key supersedes a pending redirect or token request.
+  accountRevision++;
+  $("signin").disabled = false;
+  $("authstatus").textContent = "";
+}
 $("keysave").addEventListener("click", () => {
   const k = $("keyinput").value.trim();
-  if (k) setKey(k);
-  else $("authstatus").textContent = "Paste a key first.";
+  if (!k) {
+    chooseManualKey();
+    $("keyinput").value = "";
+    $("authstatus").textContent = "Paste a key first.";
+    $("keyinput").focus();
+    return;
+  }
+  setKey(k);
+  $("key-status").focus();
 });
-$("keyinput").addEventListener("keydown", e => { if (e.key === "Enter" && !e.isComposing) $("keysave").click(); });
-$("signout").addEventListener("click", () => setKey(null));
+$("keyinput").addEventListener("input", chooseManualKey);
+$("keyinput").addEventListener("keydown", event => {
+  if (event.isComposing) return;
+  if (event.key === "Enter") { event.preventDefault(); $("keysave").click(); }
+  if (event.key === "Escape") { $("keyinput").value = ""; chooseManualKey(); }
+});
+$("signout").addEventListener("click", () => {
+  setKey(null);
+  $("keyinput").focus();
+});
 
 function renderAuth() {
   const signed = !!getKey();
@@ -1997,20 +2024,40 @@ for (const btn of document.querySelectorAll("[data-copy]")) {
 (async () => {
   selectScenario("night");
   const revision = accountRevision;
+  const returning = /[?&](code|error)=/.test(location.search);
+  if (returning) {
+    // The provider returns to the top of a long page. Show where the
+    // account is changing now, without taking focus after a slow reply.
+    $("realdetails").open = true;
+    $("authstatus").textContent = "Finishing sign-in…";
+    $("authstatus").scrollIntoView({ block: "center", behavior: "instant" });
+  }
+  let attempt;
   try {
     // Finish an OAuth redirect if one is in flight (also sets the library's
     // PATCHLING_LLM_API_KEY override).
-    const token = await completeSignIn();
+    const token = await completeSignIn({
+      fetchImpl(...args) {
+        // Only claim a matching callback. A newer account in a different
+        // tab can invalidate this one while we are away from the page.
+        attempt = pageSettings.signInGuard?.("pl_key");
+        attempt?.check();
+        return fetch(...args);
+      },
+    });
     if (revision !== accountRevision) {
       // A pasted key or sign-out takes precedence over an earlier browser redirect.
       setEnv("PATCHLING_LLM_API_KEY", undefined);
-    } else if (token) { setKey(token); $("realdetails").open = true; }
+    } else if (token) {
+      attempt?.check();
+      setKey(token);
+    }
   } catch (e) {
+    setEnv("PATCHLING_LLM_API_KEY", undefined);
     if (revision === accountRevision) {
-      $("realdetails").open = true;
       $("authstatus").textContent = e.message;
     }
-  }
+  } finally { attempt?.finish(); }
   renderAuth();
 })();
 </script>

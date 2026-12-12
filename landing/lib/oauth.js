@@ -14,7 +14,7 @@
  * rest of gptdiff-js can use it transparently.
  */
 
-import { getEnv, setEnv } from './env.js';
+import { getEnv, keyRevision, setEnv } from './env.js';
 
 export const NANOGPT_ORIGIN = 'https://nano-gpt.com';
 export const REGISTER_URL = `${NANOGPT_ORIGIN}/oauth/register`;
@@ -270,6 +270,7 @@ export async function completeSignIn({ search, fetchImpl } = {}) {
   if (error !== null || !code) throw new Error('Sign-in did not return a valid code. Try again.');
 
   const previousKey = getEnv('PATCHLING_LLM_API_KEY');
+  const revision = keyRevision;
   const tokenResponse = await exchangeCodeForToken({
     clientId: stored.clientId,
     redirectUri: stored.redirectUri,
@@ -279,7 +280,7 @@ export async function completeSignIn({ search, fetchImpl } = {}) {
   });
 
   if (attempt !== signInAttempt) throw new Error('A newer sign-in has started.');
-  if (getEnv('PATCHLING_LLM_API_KEY') !== previousKey) {
+  if (revision !== keyRevision || getEnv('PATCHLING_LLM_API_KEY') !== previousKey) {
     throw new Error('The account changed during sign-in. Kept the newer setting.');
   }
   if (typeof tokenResponse?.access_token !== 'string' || !tokenResponse.access_token.trim()) {

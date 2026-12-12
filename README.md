@@ -65,6 +65,8 @@ From a checkout, import `./src/index.js` or run `python3 -m http.server 8000 --b
 
 Live runs send your input to NanoGPT. Generation, filtering and repair can incur separate charges. In the playground, Enter on a custom goal moves to the live controls. Choose **Run live** to send it. Signing in reloads the page. To keep a draft, paste a key instead. The playground saves its key in browser storage until you sign out. The sandbox keeps its key in memory until sign-out or reload.
 
+The playground shares its saved key across tabs on the same origin. Saving a key or signing out in one tab cancels an earlier sign-in, even if the other tab is still at NanoGPT. When you return, check the account panel under **Run live with your own NanoGPT key**. You can sign in again there.
+
 Run the offline suites with the following commands.
 
 ```sh
@@ -269,6 +271,8 @@ setEnv('PATCHLING_LLM_API_KEY', 'sk-nano-…'); // browser, no process.env
 ```
 
 The redirect reloads the page, so save drafts first. `completeSignIn()` returns `null` on an ordinary visit. On success it sets the in-memory `PATCHLING_LLM_API_KEY` override for this module instance. Clear it with `setEnv('PATCHLING_LLM_API_KEY', undefined)` when signing out. For repeat sign-ins you can reuse the registered client ID for the same redirect URI. The package also exports `generatePkce`, `buildAuthorizeUrl`, `exchangeCodeForToken` and `generateCodeChallenge`.
+
+In this checkout, changing or clearing the key with `setEnv` while the token request is pending invalidates that reply. Applications that persist credentials across tabs need to check for changes during the redirect as well. The playground uses a random marker to identify a pending sign-in across tabs and keeps the OAuth state and verifier in the original tab.
 
 ## API
 
