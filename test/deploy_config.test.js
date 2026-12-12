@@ -34,8 +34,8 @@ test('docs/deploy.md pins production branch main and output dir landing', () => 
   assert.match(doc, /Build output directory \| `landing`/);
 });
 
-test('every relative import under landing/ resolves inside landing/', () => {
-  const importRe = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)['"](\.{1,2}\/[^'"]+)['"]/g;
+test('every relative import or script under landing/ resolves inside landing/', () => {
+  const importRe = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|<script\b[^>]*\bsrc=)['"](\.{1,2}\/[^'"]+)['"]/g;
   const problems = [];
   for (const file of walk(landing).filter((f) => /\.(js|mjs|html)$/.test(f))) {
     const text = readFileSync(file, 'utf8');
@@ -57,7 +57,7 @@ test('browser demos and the README use the pinned esm.sh release of Patchling', 
     const source = readFileSync(join(root, file), 'utf8');
     for (const [, pkg] of source.matchAll(cdnPackage)) {
       if (pkg === 'patchling' || pkg.startsWith('patchling@')) {
-        assert.equal(pkg, 'patchling@0.3.2', `${file} must use the published demo pin (found ${pkg})`);
+        assert.equal(pkg, 'patchling@0.3.3', `${file} must use the published demo pin (found ${pkg})`);
       }
     }
   }

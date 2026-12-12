@@ -83,8 +83,8 @@ test('a playground run snapshots classifier model and rates', () => {
   assert.match(runBody, /const runModel = FILTER_MODEL;/);
   assert.match(runBody, /const runPrice = priceOf\(runModel\);/);
   assert.equal(runBody.includes('priceOf(FILTER_MODEL)'), false);
-  assert.match(runBody, /formatClassifierCost\(decisions, runPrice\)/);
-  assert.match(runBody, /collectDecisions\(inputFiles, goal, runId, runModel\)/);
+  assert.match(runBody, /renderVerdict\(perFile, inputFiles, updated, llmResolved, decisions, runPrice, runMode, scn\)/);
+  assert.match(runBody, /collectDecisions\(inputFiles, goal, runId, runModel, runMode, signal\)/);
   const collectAt = html.indexOf('async function collectDecisions');
   const collect = html.slice(collectAt, html.indexOf('for (const btn of document.querySelectorAll("[data-sample]")', collectAt));
   assert.match(collect, /model: runModel/);
@@ -92,6 +92,8 @@ test('a playground run snapshots classifier model and rates', () => {
 });
 
 test('the playground does not skip an empty context and applies onto the original map', () => {
+  assert.match(html, /no files selected · using the goal alone/);
+  assert.match(html, /Generated from the goal alone/);
   assert.equal(html.includes('No file was marked relevant, so generateDiff did not run.'), false);
   assert.match(html, /generateDiff\(buildEnvironment\(filesForDiff\(inputFiles, decisions\)\)/);
   assert.match(html, /smartapply\(diff, inputFiles, applyOpts\)/);
@@ -138,4 +140,37 @@ test('an empty relevance context still applies a new file onto the full original
   assert.equal(updated['keep.txt'], 'untouched\n');
   assert.equal(updated['other.txt'], 'also\n');
   assert.match(updated['note.txt'], /^hello\n?$/);
+});
+
+test('all recorded changes produce the advertised edits and repair only the stale files', async () => {
+  const start = html.indexOf('const NIGHT_SCENE');
+  const end = html.indexOf('/* SCENARIOS:END');
+  assert.ok(start >= 0 && end > start);
+  const scenarios = new Function(html.slice(start, end) + '\nreturn SCENARIOS;')();
+  const repairs = { night: ['style.css'], goodbye: ['main.py'] };
+  const edits = {
+    night: { 'scene.svg': /class="moon"/, 'style.css': /#0b1026/ },
+    character: { 'mood.md': /backup batteries/, 'chat.md': /lights die/ },
+    comic: { 'panels/2.json': /stutters/, 'panels/3.json': /crack/ },
+    goodbye: { 'greet.py': /def farewell/, 'main.py': /farewell\("World"\)/ },
+    'proj-greet': { 'greet.py': /Goodbye/ },
+    'proj-page': { 'styles.css': /#0b1026[\s\S]*28px/ },
+    'proj-lab': { 'mood.md': /backup batteries/, 'memory.md': /lights died/ },
+  };
+  assert.deepEqual(Object.keys(scenarios), Object.keys(edits));
+  for (const [name, scn] of Object.entries(scenarios)) {
+    const files = { ...scn.files };
+    const diff = await generateDiff(buildEnvironment(files), scn.goal, {
+      callLlm: async () => ({ choices: [{ message: { content: scn.response } }] }),
+    });
+    const calls = [];
+    const result = await smartapply(diff, files, {
+      callLlmForApply: async path => { calls.push(path); return scn.applied[path]; },
+    });
+    assert.deepEqual(calls, repairs[name] ?? [], name);
+    const changed = Object.keys({ ...files, ...result }).filter(path => files[path] !== result[path]);
+    assert.deepEqual(changed.sort(), Object.keys(edits[name]).sort(), name);
+    for (const [path, expected] of Object.entries(edits[name])) assert.match(result[path], expected, name);
+    assert.deepEqual(files, scn.files, name);
+  }
 });

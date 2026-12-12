@@ -26,14 +26,14 @@
     --ink: #1a2321;
     --muted: #5b6a66;
     --line: #d9e0dd;
-    --accent: #0d9373;
+    --accent: #07684f;
     --accent-soft: #0d937318;
     --accent-ink: #ffffff;
-    --add: #1a7f37;
+    --add: #146832;
     --add-bg: #1a7f3714;
-    --del: #cf222e;
+    --del: #ae1c2a;
     --del-bg: #cf222e12;
-    --hdr: #7a8580;
+    --hdr: #52625b;
     --code-bg: #eef1f0;
     --shadow: 0 1px 2px #0000000a, 0 8px 28px -12px #00000026;
   }
@@ -52,7 +52,7 @@
       --add-bg: #2ea04326;
       --del: #f85149;
       --del-bg: #f8514922;
-      --hdr: #768680;
+      --hdr: #9cafa7;
       --code-bg: #0a100e;
       --shadow: 0 1px 2px #00000055, 0 10px 32px -12px #000000aa;
     }
@@ -70,6 +70,7 @@
   }
   code, pre, kbd, textarea, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
   a { color: var(--accent); text-decoration: none; }
+  p a, footer a, .upsell a, .model-results-note a { text-decoration: underline; text-underline-offset: .15em; }
   a:hover { text-decoration: underline; }
   .container { max-width: 1080px; margin: 0 auto; padding: 0 1.25rem; }
   section { margin: 4.5rem auto; }
@@ -160,7 +161,12 @@
   #status b { color: var(--ink); }
   .spin { display: inline-block; animation: spin 1s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
-  #resetnote { display: none; margin: .6rem 0 0; font-size: .78rem; color: var(--muted); }
+  #runhint { margin: .5rem 0; font-size: .82rem; color: var(--muted); }
+  #playground [hidden] { display: none; }
+  #playground { overflow-wrap: anywhere; }
+  #playground button:focus-visible, #playground input:focus-visible, #playground textarea:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 2px;
+  }
 
   #diffwrap { display: none; margin-top: .7rem; }
   #diffwrap .dlabel { font-size: .72rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 700; display: block; margin-bottom: .3rem; }
@@ -177,18 +183,19 @@
   #results { margin-top: .55rem; }
   #results .msg { font-size: .82rem; color: var(--muted); margin: .4rem 0 0; }
   .filecard { margin-top: .45rem; }
-  .filecard .fhead { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+  .filecard .fhead { cursor: pointer; overflow-wrap: anywhere; }
+  .filecard .badge { margin-left: .5rem; }
+  .filecard .fhead:hover { color: var(--accent); }
   .filecard .fpath { font-size: .8rem; font-weight: 700; }
   .filecard pre {
-    display: none; margin: .35rem 0 0; background: var(--code-bg); border: 1px solid var(--line); border-radius: .55rem;
+    margin: .35rem 0 0; background: var(--code-bg); border: 1px solid var(--line); border-radius: .55rem;
     padding: .55rem .7rem; font-size: 11.5px; line-height: 1.5; overflow: auto;
     max-height: 110px; white-space: pre;
   }
-  .filecard.showpre pre { display: block; }
   .badge { font-size: .68rem; font-weight: 700; padding: .1rem .5rem; border-radius: 1rem; letter-spacing: .02em; }
   .badge.det { background: var(--add-bg); color: var(--add); }
   .badge.llm { background: var(--accent-soft); color: var(--accent); }
-  .badge.new { background: #8b5cf622; color: #8b5cf6; }
+  .badge.new { background: var(--accent-soft); color: var(--accent); }
   .badge.gone { background: var(--del-bg); color: var(--del); }
   .badge.wait { background: var(--code-bg); color: var(--muted); }
   .badge.prod { background: var(--add-bg); color: var(--add); }
@@ -196,7 +203,7 @@
 
   /* the punchline, shown only after the run: what would have failed, and what healed */
   #verdict { display: none; margin-top: .8rem; border: 1px solid var(--line); border-radius: .6rem; overflow: hidden; }
-  #verdict .vline { margin: 0; padding: .45rem .75rem; font-size: .8rem; }
+  #verdict .vline { overflow-wrap: anywhere; margin: 0; padding: .45rem .75rem; font-size: .8rem; }
   #verdict .vline.bad { color: var(--del); background: var(--del-bg); }
   #verdict .vline.ok { color: var(--add); background: var(--add-bg); }
   #verdict .vwhy { margin: 0; padding: .5rem .75rem; font-size: .8rem; color: var(--muted); background: var(--panel2); }
@@ -224,8 +231,9 @@
   .modelrow { display: flex; flex-wrap: wrap; gap: .5rem; align-items: baseline; margin-top: .6rem; font-size: .82rem; }
   .modelrow .mid { font-weight: 700; font-size: .8rem; }
   .modelrow .mprice { color: var(--muted); font-size: .75rem; }
-  .modelrow button { font: inherit; font-size: .72rem; border: 1px solid var(--line); background: var(--panel); color: var(--muted); border-radius: .4rem; padding: .1rem .5rem; cursor: pointer; }
-  .modelrow button:hover { color: var(--ink); border-color: var(--accent); }
+  .modelrow button, .pickerhead button { font: inherit; font-size: .72rem; border: 1px solid var(--line); background: var(--panel); color: var(--muted); border-radius: .4rem; padding: .1rem .5rem; cursor: pointer; }
+  .modelrow button:hover, .pickerhead button:hover { color: var(--ink); border-color: var(--accent); }
+  .pickerhead { display: flex; justify-content: space-between; align-items: center; margin-bottom: .4rem; font-size: .82rem; }
   #modelpicker { display: none; margin-top: .5rem; border: 1px solid var(--line); border-radius: .55rem; padding: .6rem; background: var(--panel2); }
   #modelsearch { width: 100%; font: inherit; font-size: .82rem; padding: .4rem .6rem; border-radius: .45rem; border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
   #modelsearch:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
@@ -256,6 +264,8 @@
   #filtermodellist button:hover, #filtermodellist button.sel { background: var(--accent-soft); }
   #filtermodellist button.sel { font-weight: 700; }
   #filtermodellist .price { color: var(--muted); white-space: nowrap; }
+  #modellist button, #filtermodellist button { gap: .2rem 1rem; flex-wrap: wrap; }
+  #modellist .price, #filtermodellist .price { margin-left: auto; }
   #decisionwrap { display: none; margin-top: .7rem; }
   #decisionwrap .dlabel { font-size: .72rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 700; display: block; margin-bottom: .15rem; }
   #decisionwrap .dlabel span { text-transform: none; letter-spacing: 0; font-weight: 400; }
@@ -294,6 +304,7 @@
   }
   .snippet .bar button:hover { color: var(--ink); border-color: var(--accent); }
   .snippet pre { font-size: 13px; }
+  .snippet pre, #models pre, #why pre, .eco pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 
   .notagent { margin-top: 2rem; padding: 1.1rem 1.3rem; border-left: 3px solid var(--accent); background: var(--panel); border-radius: 0 .8rem .8rem 0; }
   .notagent p { margin: 0; color: var(--muted); }
@@ -306,8 +317,8 @@
   .whygrid p b { color: var(--ink); }
 
   .survives { margin-top: 2.2rem; display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: .6rem; }
-  .survives div { display: flex; gap: .55rem; align-items: baseline; font-size: .92rem; color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-radius: .6rem; padding: .55rem .8rem; }
-  .survives div::before { content: "✓"; color: var(--add); font-weight: 800; }
+  .survives div { position: relative; overflow-wrap: anywhere; font-size: .92rem; color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-radius: .6rem; padding: .55rem .8rem .55rem 2.2rem; }
+  .survives div::before { content: "✓"; position: absolute; left: .8rem; color: var(--add); font-weight: 800; }
 
   /* ---------- get it ---------- */
   .ecosys { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; margin-top: 1.5rem; }
@@ -336,7 +347,7 @@
     .ecosys { grid-template-columns: 1fr; }
     section { margin: 3rem auto; }
     /* 16px inputs, or iOS zooms the whole page on focus */
-    .goalrow input, #realauth input, .editor textarea { font-size: 16px; }
+    .goalrow input, #realauth input, #filtermodelsearch, .editor textarea { font-size: 16px; }
     /* full-width goal input + full-width Run: the example goal stays readable */
     .goalrow input { flex-basis: 100%; }
     .goalrow .btn { flex: 1; justify-content: center; }
@@ -366,57 +377,62 @@
   <div>
     <p class="kicker">files in · plain English · files out</p>
     <h1>Give your app a <span class="acc">“describe the change”</span> box.</h1>
-    <p class="sub">patchling is a small library that turns a plain-English sentence into an applied, multi-file change. Hand it your files, get the changed files back — code, artwork, game state, whatever your app keeps in text. <b>No agent, no server, no filesystem:</b> one function call, and control returns to your code.</p>
+    <p class="sub">patchling is a small library that turns a plain-English sentence into an applied, multi-file change. Hand it your files, get the changed files back — code, artwork, game state, whatever your app keeps in text. <b>Your app controls what to save.</b> Try a recorded sample here or connect a model for your own changes.</p>
     <div class="installs">
       <span class="pill"><span class="lang">js</span><code>npm install patchling</code><button data-copy="npm install patchling">copy</button></span>
       <span class="pill"><span class="lang">py</span><code>pip install patchling</code><button data-copy="pip install patchling">copy</button></span>
     </div>
     <div class="ctas">
-      <button class="btn primary" id="hero-run">▶ Run the demo</button>
+      <button class="btn primary" id="hero-run" disabled>▶ Run the demo</button>
       <a class="btn" href="https://github.com/255BITS/patchling" target="_blank" rel="noopener">GitHub</a>
     </div>
     <p class="heronote">Browser and Node · Python library and CLI · <a href="#get">Rust from source</a></p>
   </div>
 
   <div class="window demo" id="playground">
-    <div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="t">live demo — the real library, running in this page</span></div>
+    <div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="t">Try Patchling in your browser</span></div>
     <div class="dbody">
       <div class="scenarios" id="scenarios"></div>
       <iframe id="preview" sandbox="" title="live preview of the file map"></iframe>
       <p id="scdesc"></p>
       <div class="goalrow">
         <input id="goal" aria-label="What should change? Plain English." />
-        <button class="btn primary" id="run">▶ Run</button>
+        <button class="btn primary" id="run" disabled>▶ Run sample</button>
+        <button class="btn" id="restore" hidden>Restore sample</button>
+        <button class="btn" id="undo" hidden>Undo</button>
+        <button class="btn" id="cancel" hidden>Stop</button>
       </div>
+      <p id="runhint">Loading Patchling…</p>
+      <div class="hint" id="storage-alert" role="status"></div>
       <div class="filterbar">
         <label for="filteron"><input type="checkbox" id="filteron" /> Relevance filter</label>
-        <span class="hint">Before the diff, a cheap model answers yes or no for each file. Binary files, lockfiles, and generated files are excluded. Oversized files are truncated for the check; a yes still sends the original text.</span>
+        <span class="hint">Samples use recorded decisions. Live checks send each eligible file or excerpt separately. If none are selected, generation uses the goal alone.</span>
       </div>
       <div class="modelrow" id="filtermodelrow" style="display:none">
-        <span style="color:var(--muted)">decision model</span>
+        <span style="color:var(--muted)">live filter</span>
         <span class="mid mono" id="filtermodelname"></span>
+        <button type="button" id="filtermodelchange" aria-label="Change filter model" aria-controls="filtermodelpicker" aria-expanded="false">change</button>
         <span class="mprice" id="filtermodelprice"></span>
-        <button type="button" id="filtermodelchange">change</button>
       </div>
       <div id="filtermodelpicker">
-        <input id="filtermodelsearch" class="mono" placeholder="cheap model id, or filter the list…" autocomplete="off" />
+        <div class="pickerhead"><b>Choose a filter model</b><button type="button" id="filtermodelcancel">Cancel</button></div>
+        <input id="filtermodelsearch" class="mono" aria-label="Search filter models or enter a model ID" placeholder="Search or enter ID" autocomplete="off" />
         <div id="filtermodellist"></div>
-        <p class="authnote" style="margin-top:.35rem"><span id="filtermodelcount"></span> · Enter uses the exact text</p>
+        <p class="authnote" style="margin-top:.35rem"><span id="filtermodelcount" role="status"></span> · USD in / out per 1M tokens · Enter uses the exact ID · Esc cancels</p>
       </div>
-      <p id="status"><span class="spin">◐</span> <b id="phase">working…</b></p>
+      <p id="status" role="status" tabindex="-1"><span class="spin">◐</span> <b id="phase">working…</b></p>
       <div id="decisionwrap">
         <span class="dlabel">which files are relevant <span id="filtersrc"></span></span>
         <div id="decisionlist"></div>
       </div>
-      <p id="resetnote">Demo mode replays a pre-recorded reply, so the files and goal were reset to match. Use your own key below to transform your own edits.</p>
       <div id="diffwrap">
         <span class="dlabel">the diff the model wrote <span id="diffsrc"></span></span>
-        <pre id="diffpane"></pre>
+        <pre id="diffpane" tabindex="0" aria-label="Generated diff"></pre>
       </div>
       <div id="results"></div>
       <div id="verdict"></div>
       <div class="upsell" id="upsell">
-        That was the real engine — streamed diff, deterministic patch, scoped LLM repair. <code class="inline">npm install patchling</code> puts it in your app, or <a href="#" id="upsell-real">run it live with your own words</a>.
+        Patchling applied a saved reply in your browser. <a href="#realdetails" id="upsell-real">Try your own goal with NanoGPT</a>.
       </div>
       <div class="advanced">
         <details id="filesdetails">
@@ -424,30 +440,38 @@
           <div class="editors" id="editors"></div>
         </details>
         <details id="realdetails">
-          <summary>Run it for real — your own NanoGPT key</summary>
+          <summary>Run live with your own NanoGPT key</summary>
           <div id="realauth">
             <div class="row" id="signedout">
               <button class="btn" id="signin">Sign in with NanoGPT</button>
               <span style="color:var(--muted)">or</span>
-              <input id="keyinput" placeholder="paste an API key: sk-nano-…" />
+              <input id="keyinput" type="password" autocomplete="off" aria-label="NanoGPT API key" placeholder="Paste an API key" />
               <button class="btn" id="keysave">Save</button>
             </div>
             <div class="row" id="signedin" style="display:none">
-              <span>Signed in ✓</span>
+              <span id="key-status">Key saved</span>
               <button class="btn" id="signout">Sign out</button>
             </div>
+            <p id="authstatus" role="status"></p>
             <div class="modelrow">
-              <span style="color:var(--muted)">model</span>
+              <span style="color:var(--muted)">diff model</span>
               <span class="mid mono" id="modelname"></span>
+              <button type="button" id="modelchange" aria-label="Change diff model" aria-controls="modelpicker" aria-expanded="false">change</button>
               <span class="mprice" id="modelprice"></span>
-              <button id="modelchange">change</button>
             </div>
             <div id="modelpicker">
-              <input id="modelsearch" class="mono" placeholder="filter 600+ models, or type an exact id…" autocomplete="off" />
+              <div class="pickerhead"><b>Choose a diff model</b><button type="button" id="modelcancel">Cancel</button></div>
+              <input id="modelsearch" class="mono" aria-label="Search diff models or enter a model ID" placeholder="Search or enter ID" autocomplete="off" />
               <div id="modellist"></div>
-              <p class="authnote" style="margin-top:.35rem"><span id="modelcount"></span> · top = each lab's latest flagship · price = $ in / $ out per 1M · Enter uses exact text</p>
+              <p class="authnote" style="margin-top:.35rem"><span id="modelcount" role="status"></span> · presets first · USD in / out per 1M tokens · Enter uses the exact ID · Esc cancels</p>
             </div>
-            <p class="authnote">Sign-in is OAuth (PKCE) straight from this page to NanoGPT: the token is issued to <i>your</i> browser, lives in localStorage, and every request goes browser → nano-gpt.com directly. There's no patchling server to trust because there is no patchling server. Prefer a key? <a href="https://nano-gpt.com/r/FXrrGWE4" target="_blank" rel="noopener">nano-gpt.com</a> → Settings → API — pay-per-use, no subscription. NanoGPT links on this page carry our referral code. OAuth needs the page served over http(s).</p>
+            <div class="modelrow">
+              <span style="color:var(--muted)">repair if needed</span>
+              <span class="mid mono" id="repairname"></span>
+              <span class="mprice" id="repairprice"></span>
+            </div>
+            <p class="authnote">Run live sends your goal and files to NanoGPT and updates this preview. Filtering and patch repair can make extra calls. Charges may apply. Sign out to remove the key from this browser. <a href="https://nano-gpt.com/r/FXrrGWE4" target="_blank" rel="noopener">Get a key</a> in Settings → API. NanoGPT links include our referral code.</p>
+            <button id="runlive" class="btn primary" disabled>Run live with NanoGPT</button>
           </div>
         </details>
       </div>
@@ -490,8 +514,8 @@
 
 <section id="how">
   <p class="kicker">How it works</p>
-  <h2>Three calls. No filesystem. No agent loop.</h2>
-  <p class="lead">Your app's state is the input. patchling transforms the map you hand it and hands back a new one — what you do with the result is your code's business.</p>
+  <h2>From files to a proposed edit</h2>
+  <p class="lead">These three functions work in memory. Your app decides which changes to save.</p>
   <div class="steps">
     <div class="step">
       <span class="n">1</span>
@@ -501,39 +525,32 @@
     <div class="step">
       <span class="n">2</span>
       <h3><code>generateDiff(env, goal)</code></h3>
-      <p>One LLM call returns a unified git diff — minimal, reviewable, streamable. Stream it with <code class="inline">onToken</code>, meter it with <code class="inline">onUsage</code>, or inject your own client with <code class="inline">callLlm</code>.</p>
+      <p>Send the goal and selected files to a model. Review the unified diff it returns. Stream it with <code class="inline">onToken</code>, meter it with <code class="inline">onUsage</code>, or inject your own client with <code class="inline">callLlm</code>.</p>
     </div>
     <div class="step">
       <span class="n">3</span>
       <h3><code>smartapply(diff, files)</code></h3>
-      <p>Exact context-matched patching first; an LLM rewrite for only the files that fail. Returns a <b>new</b> map — originals are never mutated, and failures never half-apply.</p>
+      <p>Try local matching first. A difficult edit can trigger additional model calls for repair. The result is a <b>new</b> map. The original files stay unchanged even on failure.</p>
     </div>
   </div>
 
+  <p>In this example, <code class="inline">svg</code> and <code class="inline">css</code> are your file contents. Supply your own <code class="inline">apiKey</code>, <code class="inline">model</code> and <code class="inline">render</code> function.</p>
   <div class="window snippet">
-    <div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="t">the whole integration</span><button data-copy='import { buildEnvironment, generateDiff, smartapply } from "patchling";
-
-const files = { "scene.svg": svg, "style.css": css }; // any { path: content } map
-
-const diff = await generateDiff(buildEnvironment(files),
-  "Make it a night launch", { apiKey, model });
-const next = await smartapply(diff, files);           // a new map — files is untouched
-
-render(next); // your code decides what "apply" means'>copy</button></div>
-    <pre><span class="kw">import</span> { buildEnvironment, generateDiff, smartapply } <span class="kw">from</span> <span class="hdr">"patchling"</span>;
+    <div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="t">preview.js</span><button data-copy>copy</button></div>
+    <pre tabindex="0"><span class="kw">import</span> { buildEnvironment, generateDiff, smartapply } <span class="kw">from</span> <span class="hdr">"patchling"</span>;
 
 <span class="kw">const</span> files = { <span class="hdr">"scene.svg"</span>: svg, <span class="hdr">"style.css"</span>: css }; <span class="cmt">// any { path: content } map</span>
 
 <span class="kw">const</span> diff = <span class="kw">await</span> generateDiff(buildEnvironment(files),
   <span class="hdr">"Make it a night launch"</span>, { apiKey, model });
-<span class="kw">const</span> next = <span class="kw">await</span> smartapply(diff, files);           <span class="cmt">// a new map — files is untouched</span>
+<span class="kw">const</span> next = <span class="kw">await</span> smartapply(diff, files, { apiKey, model }); <span class="cmt">// a new map — files is untouched</span>
 
-render(next); <span class="cmt">// your code decides what "apply" means</span></pre>
+render(next); <span class="cmt">// preview before saving</span></pre>
   </div>
 
   <div class="notagent">
-    <p><b>A function call, not an agent.</b> patchling never touches disk, never loops, never decides what to do next — one call in, one new file map out, and control returns to your code. That's what makes it embeddable: the AI-edit feature ships in <b>your</b> UI, on <b>your</b> storage, under <b>your</b> rules. Mock it (<code class="inline">callLlm</code>), meter it (<code class="inline">onUsage</code>), stream it (<code class="inline">onToken</code>), and diff its output byte-for-byte before you accept it.</p>
-    <p>Trust it the way you'd trust any function: verify the output. The <a href="https://255bits.github.io/patchling-examples/count.html" target="_blank" rel="noopener">count-to-100 demo</a> wraps patchling in the dumbest possible loop — <i>add 1, apply, assert n+1, a hundred times</i> — and shows exactly what every verified step costs. That's the intended shape: patchling is the transformation inside <b>your</b> loop, not a loop of its own.</p>
+    <p><b>You decide when to accept the change.</b> These functions work on an in-memory file map. Show the diff to your user, validate the result and save it in your own storage. You can supply a model client (<code class="inline">callLlm</code>), track usage (<code class="inline">onUsage</code>) or stream the response (<code class="inline">onToken</code>).</p>
+    <p>The <a href="https://255bits.github.io/patchling-examples/count.html" target="_blank" rel="noopener">count-to-100 demo</a> checks that every edit increments a counter by exactly one before it starts the next step.</p>
   </div>
 </section>
 
@@ -566,67 +583,53 @@ render(next); <span class="cmt">// your code decides what "apply" means</span></
 <section id="usage">
   <p class="kicker">Usage</p>
   <h2>The same filter in JavaScript and Python.</h2>
-  <p class="lead">Only the <code class="inline">yes</code> files are passed to <code class="inline">generateDiff</code>. <code class="inline">smartapply</code> still receives the full map, so everything the diff never mentions stays put. Ambiguous answers and errors include the file and show up on the decision.</p>
+  <p class="lead">A clear “no” drops a file. A “yes” or an unclear answer keeps it. These examples pause for review on uncertainty and use the selected files for generation. Pass the full original map to <code class="inline">smartapply</code> to preserve untouched files. If every file is dropped, the model sees only the task.</p>
+  <p>Supply a file map (<code class="inline">files</code>) and a goal (<code class="inline">task</code>). JavaScript uses the key and model above. Python reads <code class="inline">PATCHLING_LLM_API_KEY</code> and an optional <code class="inline">PATCHLING_MODEL</code> from the environment.</p>
   <div class="ecosys">
     <div class="window snippet">
-      <div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="t">filter.js</span><button data-copy='import { filterRelevant, buildEnvironment, generateDiff, smartapply } from "patchling";
-
-const result = await filterRelevant(files, task, {
-  concurrency: 8,
-  onDecision(d) { console.log(d.path, d.decision, d.skippedReason || d.error || d.reason); },
-});
-
-const diff = await generateDiff(buildEnvironment(result.files), task, { apiKey, model });
-const next = await smartapply(diff, files, { apiKey, model });'>copy</button></div>
-      <pre><span class="kw">import</span> { filterRelevant, buildEnvironment, generateDiff, smartapply } <span class="kw">from</span> <span class="hdr">"patchling"</span>;
+      <div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="t">filter.js</span><button data-copy>copy</button></div>
+      <pre tabindex="0"><span class="kw">import</span> { filterRelevant, buildEnvironment, generateDiff, smartapply } <span class="kw">from</span> <span class="hdr">"patchling"</span>;
 
 <span class="kw">const</span> result = <span class="kw">await</span> filterRelevant(files, task, {
-  concurrency: <span class="kw">8</span>,
-  onDecision(d) { console.log(d.path, d.decision, d.skippedReason || d.error || d.reason); },
+  apiKey, concurrency: <span class="kw">8</span>,
+  onDecision(d) { console.log(d.path, d.failedOpen ? "keep?" : d.decision); },
 });
+if (result.failedOpen) throw new Error("Review uncertain decisions first.");
 
 <span class="kw">const</span> diff = <span class="kw">await</span> generateDiff(buildEnvironment(result.files), task, { apiKey, model });
 <span class="kw">const</span> next = <span class="kw">await</span> smartapply(diff, files, { apiKey, model });</pre>
     </div>
     <div class="window snippet">
-      <div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="t">filter.py</span><button data-copy='from patchling import filter_relevant, build_environment, generate_diff, smartapply
-
-result = filter_relevant(
-    files,
-    task,
-    concurrency=8,
-)
-
-env = build_environment(result.files)
-diff = generate_diff(env, task)
-updated = smartapply(diff, files)'>copy</button></div>
-      <pre><span class="kw">from</span> patchling <span class="kw">import</span> filter_relevant, build_environment, generate_diff, smartapply
+      <div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="t">filter.py</span><button data-copy>copy</button></div>
+      <pre tabindex="0"><span class="kw">from</span> patchling <span class="kw">import</span> filter_relevant, build_environment, generate_diff, smartapply
 
 result = filter_relevant(
     files,
     task,
     concurrency=<span class="kw">8</span>,
 )
+if result.failed_open:
+    raise ValueError("Review uncertain decisions first.")
 
 env = build_environment(result.files)
 diff = generate_diff(env, task)
 updated = smartapply(diff, files)</pre>
     </div>
   </div>
-  <p class="lead" style="margin-top:1rem">Each decision is <code class="inline">{ path, decision, reason, raw, tokens, promptTokens, completionTokens, cached, skippedReason, error, failedOpen }</code>. <code class="inline">decision</code> is <code class="inline">yes</code> or <code class="inline">no</code>. A leading standalone yes or no is required; other wording fails open and is not cached. <code class="inline">skippedReason</code> is <code class="inline">binary</code>, <code class="inline">oversize</code>, <code class="inline">truncated</code>, <code class="inline">ignored</code>, or null. The default model is <code class="inline">xiaomi/mimo-v2.6-flash</code> (<code class="inline">PATCHLING_FILTER_MODEL</code>). The cache key hashes prompt version 4, the model, the output-token limit, the reasoning effort actually sent, the task, the file path, the mode (`full`, `truncated`, or `binary`), the preview note, and the body that was sent (`byteLength:utf8` for each field). Token estimates use `ceil(code points / 4)`. Python uses the same fields in snake_case (<code class="inline">skipped_reason</code>, <code class="inline">prompt_tokens</code>, <code class="inline">failed_open</code>, <code class="inline">max_bytes</code>, <code class="inline">max_tokens</code>, <code class="inline">on_oversize</code>, <code class="inline">on_binary</code>).</p>
+  <p class="lead" style="margin-top:1rem">Each decision is <code class="inline">{ path, decision, reason, raw, tokens, promptTokens, completionTokens, cached, skippedReason, error, failedOpen }</code>. <code class="inline">decision</code> is <code class="inline">yes</code> or <code class="inline">no</code>. A leading standalone yes or no is required; other wording fails open and is not cached. <code class="inline">skippedReason</code> is <code class="inline">binary</code>, <code class="inline">oversize</code>, <code class="inline">truncated</code>, <code class="inline">ignored</code>, or null. The default model is <code class="inline">xiaomi/mimo-v2.6-flash</code> (<code class="inline">PATCHLING_FILTER_MODEL</code>). The cache key hashes prompt version 4, the model, the output-token limit, the reasoning effort actually sent, the task, the file path, the mode (<code class="inline">full</code>, <code class="inline">truncated</code>, or <code class="inline">binary</code>), the preview note, and the body that was sent (<code class="inline">byteLength:utf8</code> for each field). Token estimates use <code class="inline">ceil(code points / 4)</code>. Python uses the same fields in snake_case (<code class="inline">skipped_reason</code>, <code class="inline">prompt_tokens</code>, <code class="inline">failed_open</code>, <code class="inline">max_bytes</code>, <code class="inline">max_tokens</code>, <code class="inline">on_oversize</code>, <code class="inline">on_binary</code>).</p>
 </section>
 
 <section id="why">
-  <p class="kicker">Why it doesn't flake</p>
-  <h2>Why diffs — and why yours will apply.</h2>
+  <p class="kicker">Applying a patch</p>
+  <h2>What happens when a diff doesn’t match?</h2>
   <div class="whygrid">
     <div>
-      <p><b>Why a diff, and not “just rewrite the file”?</b> A diff is the safest thing an LLM can say. It's minimal — the model writes what <i>changed</i>, not a fresh copy of your state to subtly corrupt. It's reviewable — show it to your user before you apply it. It streams, it's cheap, and untouched files cost nothing.</p>
-      <p><b>The catch: LLM diffs are sloppy.</b> Drifted line numbers, context that doesn't quite match, malformed headers. <code class="inline">git apply</code> rejects them. <code class="inline">smartapply</code> heals them instead — deterministic patching when the hunks match, a scoped per-file LLM repair only when they don't. The sloppiness becomes patchling's problem instead of yours.</p>
+      <p>A diff lets you review individual edits. The model can still get details wrong, from a stale line number to a capital letter in a string.</p>
+      <p><code class="inline">smartapply</code> tries local patching first. If a hunk needs help, it can ask a model to repair that part of the file. Repair can cost extra. If an edit still fails, the call throws and your original files stay intact.</p>
     </div>
-    <div class="window" aria-hidden="true">
-      <div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="t">the-diff-your-llm-actually-wrote.patch</span></div>
-      <pre><span class="hdr">--- a/main.py</span>
+    <div class="window">
+      <div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="t">greeting example · excerpt</span></div>
+      <pre tabindex="0"><span class="hdr">--- a/main.py</span>
 <span class="hdr">+++ b/main.py</span>
 <span class="hdr">@@ -1,4 +1,4 @@</span>
 <span class="del">-from greet import greet</span>
@@ -634,17 +637,18 @@ updated = smartapply(diff, files)</pre>
 
  def main():
 <span class="del">-    greet("world")   <b>← file says "World". oops.</b></span>
-<span class="add">+    farewell("world")</span>
+<span class="add">+    farewell("World")</span>
 
 <span class="cmt">$ git apply changes.patch</span>
 <span class="bad">error: patch failed: main.py:1 ✗</span>
 
-<span class="cmt">&gt; await smartapply(diff, files)</span>
-<span class="ok">{ "greet.py": ✓ deterministic, "main.py": ✓ LLM-repaired }</span></pre>
+<span class="cmt">&gt; const { results } = await smartapplyDetailed(diff, files, { apiKey, model });
+&gt; results.map(r =&gt; [r.path, r.status])</span>
+<span class="ok">[["greet.py", "clean"], ["main.py", "llm"]]</span></pre>
     </div>
   </div>
 
-  <h2 style="margin-top:3rem;font-size:1.25rem">smartapply survives:</h2>
+  <h2 style="margin-top:3rem;font-size:1.25rem">What smartapply can recover</h2>
   <div class="survives">
     <div>drifted <code class="inline">@@</code> line numbers</div>
     <div>context that doesn't quite match</div>
@@ -659,32 +663,32 @@ updated = smartapply(diff, files)</pre>
 
 <section id="models">
   <p class="kicker">No lock-in</p>
-  <h2>Default: NanoGPT. Required: nothing.</h2>
-  <p class="lead">patchling speaks the OpenAI-compatible chat-completions protocol. Point <code class="inline">baseUrl</code> at any provider — or hand it your own client and it never opens a socket at all.</p>
+  <h2>Choose your provider</h2>
+  <p class="lead">NanoGPT is the default. You can use another OpenAI-compatible API or provide your own client. Choose one of the examples below. Each call to a hosted model can incur charges.</p>
   <div class="whygrid">
     <div>
-      <p><b>Why NanoGPT is the default:</b> it's the only setup that works everywhere patchling runs. One pay-per-use key covers 600+ models, and OAuth (PKCE) works from a static page — the token is issued to your visitor's browser, so you can ship an AI-edit feature with <b>no backend at all</b>. That's how this page and every demo run. (NanoGPT links here carry our referral code.)</p>
+      <p><b>NanoGPT in a browser.</b> Sign in with OAuth (PKCE) or paste a key. The playground stores the key in this browser when storage is available. Sign out to remove it. NanoGPT links here include our referral code.</p>
       <p><b>Already have a provider?</b> <code class="inline">baseUrl</code> takes any OpenAI-compatible endpoint — OpenAI, OpenRouter, Groq, a vLLM box in your rack, Ollama on localhost. <code class="inline">api.anthropic.com</code> is spoken natively. In Node and Python, <code class="inline">PATCHLING_LLM_API_KEY</code> and <code class="inline">PATCHLING_LLM_BASE_URL</code> configure it without touching code.</p>
-      <p><b>And the escape hatch is total.</b> Pass <code class="inline">callLlm</code> (and <code class="inline">callLlmForApply</code>) and patchling makes no network calls of its own — your gateway, your retries, your logging, your mocks in CI. The demo above runs on exactly this: its "model" is a canned reply.</p>
+      <p><b>Use a custom client.</b> Supply <code class="inline">callLlm</code> for generation and <code class="inline">callLlmForApply</code> for repair. Recorded samples use this approach to avoid model requests.</p>
     </div>
     <div class="window">
       <div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="t">bring-your-own-model.js</span></div>
-      <pre><span class="cmt">// default — NanoGPT: one key, 600+ models</span>
+      <pre tabindex="0"><span class="cmt">// NanoGPT</span>
 <span class="kw">await</span> generateDiff(env, goal, { apiKey });
 
-<span class="cmt">// any OpenAI-compatible endpoint</span>
+<span class="cmt">// Use the key for the selected provider</span>
 <span class="kw">await</span> generateDiff(env, goal, {
-  apiKey, model: <span class="hdr">"gpt-5.5"</span>,
+  apiKey: openaiKey, model: <span class="hdr">"gpt-5.5"</span>,
   baseUrl: <span class="hdr">"https://api.openai.com/v1"</span>,
 });
 
-<span class="cmt">// local &amp; private — Ollama, LM Studio, vLLM…</span>
+<span class="cmt">// Local Ollama with a placeholder key</span>
 <span class="kw">await</span> generateDiff(env, goal, {
-  model: <span class="hdr">"qwen3:32b"</span>,
+  apiKey: <span class="hdr">"local"</span>, model: <span class="hdr">"qwen3:32b"</span>,
   baseUrl: <span class="hdr">"http://localhost:11434/v1"</span>,
 });
 
-<span class="cmt">// yours entirely — patchling makes no network calls</span>
+<span class="cmt">// An injected completion client</span>
 <span class="kw">await</span> generateDiff(env, goal, { callLlm: myClient });</pre>
     </div>
   </div>
@@ -715,10 +719,10 @@ updated = smartapply(diff, files)</pre>
       <h3>JavaScript</h3>
       <p>Zero-dependency ESM. Import from npm or straight off a CDN — this page does.</p>
       <!--email_off-->
-      <pre><code>npm install patchling
+      <pre tabindex="0"><code>npm install patchling
 <span style="color:var(--hdr)"># or, in the browser, no build step:</span>
 import { generateDiff, smartapply }
-  from "https://esm.sh/patchling@0.3.2";</code></pre>
+  from "https://esm.sh/patchling@0.3.3";</code></pre>
       <!--/email_off-->
       <div class="links">
         <a href="https://github.com/255BITS/patchling" target="_blank" rel="noopener">GitHub</a>
@@ -729,7 +733,7 @@ import { generateDiff, smartapply }
     <div class="eco">
       <h3>Python</h3>
       <p>Use sync and async APIs, preview a diff with the CLI, or connect an MCP client.</p>
-      <pre><code>pip install patchling
+      <pre tabindex="0"><code>pip install patchling
 
 from patchling import (
     generate_diff, smartapply)</code></pre>
@@ -742,7 +746,7 @@ from patchling import (
     <div class="eco">
       <h3>Rust</h3>
       <p>Apply patches to UTF-8 files in memory. Enable the optional HTTP client to generate diffs.</p>
-      <pre><code># From the source checkout
+      <pre tabindex="0"><code># From the source checkout
 cd rust
 cargo run --example apply</code></pre>
       <div class="links">
@@ -765,13 +769,15 @@ cargo run --example apply</code></pre>
 </footer>
 </div>
 
-<script type="module">
+<script src="./browser-settings.js"></script>
+<script type="module" onerror="document.getElementById('hero-run').textContent = 'Demo unavailable'; document.getElementById('runhint').textContent = 'Could not load Patchling. Check your connection to esm.sh and reload the page.'">
+const pageSettings = window.PatchlingSettings || window.localStorage;
 import { buildEnvironment, generateDiff, smartapply, parseDiffPerFile, callLlmForApply }
-  from "https://esm.sh/patchling@0.3.2";
-import { registerClient, beginSignIn, completeSignIn }
-  from "https://esm.sh/patchling@0.3.2/oauth";
+  from "https://esm.sh/patchling@0.3.3";
+import { registerClient, beginSignIn, completeSignIn } from "./lib/oauth.js";
 import { filterRelevant, DEFAULT_FILTER_MODEL } from "./relevance.js";
 import { callLlm } from "./lib/llm.js";
+import { setEnv } from "./lib/env.js";
 
 const $ = (id) => document.getElementById(id);
 const DEFAULT_MODEL = "xiaomi/mimo-v2.6-flash";
@@ -810,13 +816,13 @@ const SCENARIOS = {
   night: {
     label: "Restyle a scene",
     desc: "Two files make this scene — one sentence turns it to night. Watch the diff stream in and apply.",
-    reveal: "The model's diff had context that didn't match style.css — git apply would have rejected it. patchling repaired just that file with a scoped LLM pass and applied the rest without spending a token.",
+    reveal: "The diff used stale CSS. Patchling applied the SVG locally and used a recorded model reply to repair style.css.",
     goal: "Make it a night launch",
     files: {
       "scene.svg": NIGHT_SCENE,
       "style.css": NIGHT_CSS,
     },
-    response: 'Turning day into night: the sun becomes a moon, stars go in, and everything is re-lit.\n\n```diff\n--- a/scene.svg\n+++ b/scene.svg\n@@ -2,3 +2,9 @@\n   <rect class="sky" width="320" height="200"/>\n-  <circle class="sun" cx="260" cy="48" r="26"/>\n+  <circle class="moon" cx="260" cy="48" r="22"/>\n+  <g class="stars">\n+    <circle cx="40" cy="36" r="2"/>\n+    <circle cx="96" cy="70" r="1.5"/>\n+    <circle cx="210" cy="24" r="2"/>\n+    <circle cx="284" cy="98" r="1.5"/>\n+  </g>\n   <rect class="ground" y="168" width="320" height="32"/>\n--- a/style.css\n+++ b/style.css\n@@ -1,2 +1,3 @@\n-.sky { fill: #87ceeb; }\n-.sun { fill: #ffd60a; }\n+.sky { fill: #0b1026; }\n+.moon { fill: #f4f1de; }\n+.stars circle { fill: #f4f1de; }\n@@ -7 +8 @@\n-.flame { fill: #ff6d00; }\n+.flame { fill: #ffd166; filter: drop-shadow(0 0 6px #ff9f1c); }\n```\n\nThe flame now glows against the dark sky.',
+    response: 'Turning day into night: the sun becomes a moon, stars go in, and everything is re-lit.\n\n```diff\n--- a/scene.svg\n+++ b/scene.svg\n@@ -2,3 +2,9 @@\n   <rect class="sky" width="320" height="200"/>\n-  <circle class="sun" cx="260" cy="48" r="26"/>\n+  <circle class="moon" cx="260" cy="48" r="22"/>\n+  <g class="stars">\n+    <circle cx="40" cy="36" r="2"/>\n+    <circle cx="96" cy="70" r="1.5"/>\n+    <circle cx="210" cy="24" r="2"/>\n+    <circle cx="284" cy="98" r="1.5"/>\n+  </g>\n   <rect class="ground" y="168" width="320" height="32"/>\n--- a/style.css\n+++ b/style.css\n@@ -1,3 +1,4 @@\n-.sky { fill: #8ECAE6; }\n-.sun { fill: #ffb703; }\n-.ground { fill: #74a57f; }\n+.sky { fill: #0b1026; }\n+.moon { fill: #f4f1de; }\n+.stars circle { fill: #f4f1de; }\n+.ground { fill: #24313a; }\n@@ -5,3 +6,3 @@\n-.porthole { fill: #219ebc; }\n+.porthole { fill: #ffd166; }\n .nose { fill: #d62828; }\n-.flame { fill: #fb8500; }\n+.flame { fill: #ffd166; filter: drop-shadow(0 0 6px #ff9f1c); }\n```\n\nThe flame now glows against the dark sky.',
     applied: {
       "style.css": `.sky { fill: #0b1026; }
 .moon { fill: #f4f1de; }
@@ -918,7 +924,7 @@ const SCENARIOS = {
       "greet.py": 'def greet(name):\n    print("Hello, " + name + "!")\n',
       "main.py": 'from greet import greet\n\ndef main():\n    greet("World")\n\nif __name__ == "__main__":\n    main()\n',
     },
-    response: 'Renaming the function and flipping the greeting in both files.\n\n```diff\n--- a/greet.py\n+++ b/greet.py\n@@ -7,2 +7,2 @@\n-def greet(name):\n-    print("Hello, " + name + "!")\n+def farewell(name):\n+    print("Goodbye, " + name + "!")\n--- a/main.py\n+++ b/main.py\n@@ -1,4 +1,4 @@\n-from greet import greet\n+from greet import farewell\n \n def main():\n-    greet("world")\n+    farewell("world")\n```\n\nBoth call sites now use `farewell`.',
+    response: 'Renaming the function and flipping the greeting in both files.\n\n```diff\n--- a/greet.py\n+++ b/greet.py\n@@ -7,2 +7,2 @@\n-def greet(name):\n-    print("Hello, " + name + "!")\n+def farewell(name):\n+    print("Goodbye, " + name + "!")\n--- a/main.py\n+++ b/main.py\n@@ -1,4 +1,4 @@\n-from greet import greet\n+from greet import farewell\n \n def main():\n-    greet("world")\n+    farewell("World")\n```\n\nBoth call sites now use `farewell`.',
     applied: {
       "main.py": 'from greet import farewell\n\ndef main():\n    farewell("World")\n\nif __name__ == "__main__":\n    main()\n',
     },
@@ -1013,19 +1019,34 @@ const SCENARIOS = {
 /* SCENARIOS:END */
 
 /* ---------- state ---------- */
-let mode = "demo";                    // "demo" | "real"
-let scenarioKey = "night";
+let scenarioKey;
 let files = {};                       // current { path: content } shown in the editors
 let running = false;
+let undo = null;
+const drafts = new Map();
 
 /* ---------- key + model storage ---------- */
-const getKey = () => localStorage.getItem("pl_key");
+let accountRevision = 0;
+const getKey = () => pageSettings.getItem("pl_key");
 const setKey = (k) => {
-  k ? localStorage.setItem("pl_key", k) : localStorage.removeItem("pl_key");
-  invalidateModels();
+  k ? pageSettings.setItem("pl_key", k) : pageSettings.removeItem("pl_key");
+  accountChanged();
 };
+function accountChanged() {
+  accountRevision++;
+  setEnv("PATCHLING_LLM_API_KEY", undefined);
+  if (running === "real") cancelRun("Account changed. Stopped the live run.");
+  $("keyinput").value = "";
+  $("authstatus").textContent = "";
+  invalidateModels();
+  renderAuth();
+  if (getKey() && $("realdetails").open) loadModels();
+}
+addEventListener("storage", event => {
+  if (event.key === "pl_key" || event.key === null) accountChanged();
+});
 // Replace previous factory picks; preserve visitors' custom model choices.
-const savedModel = localStorage.getItem("pl_model");
+const savedModel = pageSettings.getItem("pl_model");
 let MODEL = savedModel && !["zai-org/glm-5.2:thinking", "xiaomi/mimo-v2.5-pro-ultraspeed"].includes(savedModel)
   ? savedModel : DEFAULT_MODEL;
 
@@ -1043,7 +1064,7 @@ const LABS = [
 ];
 const PINNED = [DEFAULT_MODEL, "xiaomi/mimo-v2.6-pro", "z-ai/glm-5.3-flash"];
 const SMALL = /flash|nano|\blite\b|\bmini\b|-mini|\bsmall\b|tiny|oss|guard|preview|search|codex|:(low|medium|high)\b|cheaper|multi-agent|-\d+b\b|a\d+b\b|^tee\//i;
-const px = (x) => (x == null ? null : "$" + Number(x).toFixed(2));
+const px = (x) => x > 0 && x < .01 ? "$" + Number(x.toPrecision(3)) : "$" + x.toFixed(2);
 const priceOf = (id) => (allModels || []).find((m) => m.id === id);
 
 function computeTop() {
@@ -1062,13 +1083,20 @@ const rank = (id) => (topOrder.has(id) ? topOrder.get(id) : 1e9);
 
 function setModel(id) {
   MODEL = id;
-  localStorage.setItem("pl_model", id);
+  pageSettings.setItem("pl_model", id);
   renderModelRow();
 }
+function selectedPrice(id) {
+  const m = priceOf(id);
+  if (modelsLoaded && !m) return "Unlisted ID · check before running";
+  if (m?.prompt != null) return px(m.prompt) + " in / " + px(m.completion) + " out per 1M tokens";
+  return allModels ? "Price unavailable" : "";
+}
 function renderModelRow() {
-  const m = priceOf(MODEL) || {};
   $("modelname").textContent = MODEL;
-  $("modelprice").textContent = m.prompt != null ? `(${px(m.prompt)} / ${px(m.completion)} per 1M)` : "";
+  $("modelprice").textContent = selectedPrice(MODEL);
+  $("repairname").textContent = APPLY_MODEL;
+  $("repairprice").textContent = selectedPrice(APPLY_MODEL);
 }
 async function loadModels() {
   const key = getKey() || "";
@@ -1084,12 +1112,29 @@ async function loadModels() {
       if (!response.ok) throw new Error("Model catalog request failed");
       const data = (await response.json()).data;
       if (!Array.isArray(data)) throw new Error("Invalid model catalog");
-      next = data.filter((m) => m && typeof m.id === "string" && m.id.trim()).map((m) => ({
-        id: m.id, prompt: m.pricing?.prompt, completion: m.pricing?.completion, created: m.created,
-      }));
+      next = [];
+      const seen = new Set();
+      for (const model of data) {
+        const id = typeof model?.id === "string" && model.id.trim();
+        if (!id || seen.has(id) || model.available === false) continue;
+        const { input_modalities, output_modalities } = model.architecture || {};
+        if ([input_modalities, output_modalities].some(list => list != null && (!Array.isArray(list) || !list.includes("text")))) continue;
+        seen.add(id);
+        const row = { id, created: model.created };
+        const price = model.pricing;
+        if (price?.currency === "USD" && price.unit === "per_million_tokens" &&
+            [price.prompt, price.completion].every(n => Number.isFinite(n) && n >= 0)) {
+          row.prompt = price.prompt;
+          row.completion = price.completion;
+        }
+        next.push(row);
+      }
       if (!next.length) throw new Error("Empty model catalog");
       loaded = true;
-    } catch { next = [{ id: DEFAULT_MODEL }]; } // exact-id entry remains available; the next open retries
+    } catch {
+      // Keep exact choices without stale prices. The next open retries.
+      next = [...new Set([...PINNED, MODEL, FILTER_MODEL])].map(id => ({ id }));
+    }
     try {
       // A sign-in/out or newer request must not inherit an older account's catalog/prices.
       if (modelsRequest !== request || (getKey() || "") !== key) return allModels || [{ id: DEFAULT_MODEL }];
@@ -1107,6 +1152,12 @@ async function loadModels() {
   })();
   return request.promise;
 }
+function closePicker(prefix, restoreFocus = false) {
+  $(prefix + "picker").style.display = "none";
+  const trigger = $(prefix + "change");
+  trigger.setAttribute("aria-expanded", "false");
+  if (restoreFocus) trigger.focus();
+}
 function invalidateModels() {
   allModels = null;
   modelsLoaded = false;
@@ -1114,110 +1165,103 @@ function invalidateModels() {
   modelsRequest = null;
   topOrder = new Map();
   for (const prefix of ["model", "filtermodel"]) {
-    $(prefix + "picker").style.display = "none";
+    closePicker(prefix);
     $(prefix + "list").innerHTML = "";
     $(prefix + "count").textContent = "";
   }
   renderModelRow();
   renderFilterModelRow();
 }
-function modelButton(m) {
+function modelButton(m, selected, choose) {
   const b = document.createElement("button");
-  if (m.id === MODEL) b.className = "sel";
+  b.type = "button";
+  if (m.id === selected) { b.className = "sel"; b.setAttribute("aria-current", "true"); }
   const name = document.createElement("span"); name.className = "mono"; name.textContent = m.id;
   const price = document.createElement("span"); price.className = "price mono";
-  price.textContent = m.prompt != null ? `${px(m.prompt)} / ${px(m.completion)}` : "—";
+  price.textContent = m.prompt != null ? px(m.prompt) + " / " + px(m.completion) : "—";
   b.append(name, price);
-  b.addEventListener("click", () => { setModel(m.id); $("modelpicker").style.display = "none"; });
+  b.addEventListener("click", () => choose(m.id));
   return b;
 }
-function renderModelList() {
-  const q = $("modelsearch").value.trim().toLowerCase();
-  const matches = (allModels || []).filter((m) => m.id.toLowerCase().includes(q));
-  $("modellist").innerHTML = "";
-  let dividerPlaced = !!q;
-  for (const m of matches) {
-    if (!dividerPlaced && rank(m.id) === 1e9) {
-      const d = document.createElement("div"); d.className = "divider"; d.textContent = "— all models —";
-      $("modellist").appendChild(d); dividerPlaced = true;
+function setupPicker(prefix, selected, set) {
+  const trigger = $(prefix + "change");
+  const picker = $(prefix + "picker");
+  const search = $(prefix + "search");
+  const list = $(prefix + "list");
+  const count = $(prefix + "count");
+  const open = () => picker.style.display === "block";
+  function choose(id) {
+    set(id);
+    closePicker(prefix, true);
+  }
+  function render() {
+    if (!open() || modelsRequest) return;
+    const q = search.value.trim().toLowerCase();
+    const matches = (allModels || []).filter(m => m.id.toLowerCase().includes(q));
+    list.replaceChildren();
+    let dividerPlaced = !!q || !topOrder.size || prefix !== "model";
+    for (const m of matches) {
+      if (!dividerPlaced && !topOrder.has(m.id)) {
+        const d = document.createElement("div");
+        d.className = "divider"; d.textContent = "— all models —";
+        list.appendChild(d);
+        dividerPlaced = true;
+      }
+      list.appendChild(modelButton(m, selected(), choose));
     }
-    $("modellist").appendChild(modelButton(m));
+    const notice = modelsLoaded ? "" : "Catalog unavailable · saved choices and presets only · reopen to retry · ";
+    count.textContent = notice + matches.length + (matches.length === 1 ? " match" : " matches");
   }
-  $("modelcount").textContent = `${matches.length} match${matches.length === 1 ? "" : "es"}`;
-}
-$("modelchange").addEventListener("click", async () => {
-  const open = $("modelpicker").style.display === "block";
-  $("modelpicker").style.display = open ? "none" : "block";
-  if (!open) {
-    $("modelsearch").value = "";
-    $("modellist").innerHTML = "<div class='divider'>loading…</div>";
+  trigger.addEventListener("click", async () => {
+    if (open()) { closePicker(prefix, true); return; }
+    closePicker(prefix === "model" ? "filtermodel" : "model");
+    trigger.setAttribute("aria-expanded", "true");
+    picker.style.display = "block";
+    search.value = "";
+    list.replaceChildren();
+    count.textContent = "Loading models…";
+    search.focus();
     await loadModels();
-    renderModelList();
-    $("modelsearch").focus();
-  }
-});
-$("modelsearch").addEventListener("input", renderModelList);
-$("modelsearch").addEventListener("keydown", (e) => {
-  if (e.key === "Enter") { const v = $("modelsearch").value.trim(); if (v) { setModel(v); $("modelpicker").style.display = "none"; } }
-});
-renderModelRow();
-
-/* ---------- decision model (cheap yes/no pass) ---------- */
-let FILTER_MODEL = localStorage.getItem("pl_filter_model") || DEFAULT_FILTER_MODEL;
+    render();
+  });
+  picker.addEventListener("keydown", e => {
+    if (e.isComposing) return;
+    if (e.key === "Escape") { e.preventDefault(); closePicker(prefix, true); }
+    if (e.target === search && e.key === "Enter") {
+      e.preventDefault();
+      const id = search.value.trim();
+      if (id) choose(id);
+    }
+  });
+  $(prefix + "cancel").addEventListener("click", () => closePicker(prefix, true));
+  search.addEventListener("input", render);
+}
+let FILTER_MODEL = pageSettings.getItem("pl_filter_model") || DEFAULT_FILTER_MODEL;
 function setFilterModel(id) {
   FILTER_MODEL = id;
-  localStorage.setItem("pl_filter_model", id);
+  pageSettings.setItem("pl_filter_model", id);
   renderFilterModelRow();
 }
 function renderFilterModelRow() {
-  const m = priceOf(FILTER_MODEL) || {};
   $("filtermodelname").textContent = FILTER_MODEL;
-  $("filtermodelprice").textContent = m.prompt != null ? `(${px(m.prompt)} / ${px(m.completion)} per 1M)` : "";
-}
-function filterModelButton(m) {
-  const b = document.createElement("button");
-  b.type = "button";
-  if (m.id === FILTER_MODEL) b.className = "sel";
-  const name = document.createElement("span"); name.className = "mono"; name.textContent = m.id;
-  const price = document.createElement("span"); price.className = "price mono";
-  price.textContent = m.prompt != null ? `${px(m.prompt)} / ${px(m.completion)}` : "—";
-  b.append(name, price);
-  b.addEventListener("click", () => { setFilterModel(m.id); $("filtermodelpicker").style.display = "none"; });
-  return b;
-}
-function renderFilterModelList() {
-  const q = $("filtermodelsearch").value.trim().toLowerCase();
-  const matches = (allModels || []).filter((m) => m.id.toLowerCase().includes(q));
-  $("filtermodellist").innerHTML = "";
-  for (const m of matches) $("filtermodellist").appendChild(filterModelButton(m));
-  $("filtermodelcount").textContent = `${matches.length} match${matches.length === 1 ? "" : "es"}`;
+  $("filtermodelprice").textContent = selectedPrice(FILTER_MODEL);
 }
 function renderFilterChrome() {
   const on = $("filteron").checked;
   $("filtermodelrow").style.display = on ? "flex" : "none";
-  if (!on) $("filtermodelpicker").style.display = "none";
-  localStorage.setItem("pl_filter", on ? "1" : "0");
+  if (!on) closePicker("filtermodel");
 }
-$("filteron").checked = localStorage.getItem("pl_filter") === "1";
-$("filteron").addEventListener("change", renderFilterChrome);
-$("filtermodelchange").addEventListener("click", async () => {
-  const open = $("filtermodelpicker").style.display === "block";
-  $("filtermodelpicker").style.display = open ? "none" : "block";
-  if (!open) {
-    $("filtermodelsearch").value = "";
-    $("filtermodellist").innerHTML = "<div class='divider'>loading…</div>";
-    await loadModels();
-    renderFilterModelList();
-    $("filtermodelsearch").focus();
-  }
+$("filteron").addEventListener("change", () => {
+  pageSettings.setItem("pl_filter", $("filteron").checked ? "1" : "0");
+  renderFilterChrome();
 });
-$("filtermodelsearch").addEventListener("input", renderFilterModelList);
-$("filtermodelsearch").addEventListener("keydown", (e) => {
-  if (e.key === "Enter") {
-    const v = $("filtermodelsearch").value.trim();
-    if (v) { setFilterModel(v); $("filtermodelpicker").style.display = "none"; }
-  }
+$("realdetails").addEventListener("toggle", () => {
+  if (!$("realdetails").open) closePicker("model");
+  else if (getKey()) loadModels();
 });
+setupPicker("model", () => MODEL, setModel);
+setupPicker("filtermodel", () => FILTER_MODEL, setFilterModel);
+renderModelRow();
 renderFilterModelRow();
 renderFilterChrome();
 
@@ -1229,57 +1273,78 @@ const REDIRECT_URI = location.origin + location.pathname;
 const REFERRAL_CODE = "FXrrGWE4"; // nano-gpt.com/r/FXrrGWE4 — attributes new accounts on OAuth sign-up too
 
 async function clientId() {
-  const cached = JSON.parse(localStorage.getItem("pl_client") || "null");
-  if (cached && cached.redirect === REDIRECT_URI) return cached.id;
+  let cached;
+  try { cached = JSON.parse(pageSettings.getItem("pl_client")); } catch { pageSettings.removeItem("pl_client"); }
+  if (cached?.id && cached.redirect === REDIRECT_URI) return cached.id;
   const { client_id } = await registerClient({ clientName: "patchling.app", redirectUri: REDIRECT_URI });
-  localStorage.setItem("pl_client", JSON.stringify({ id: client_id, redirect: REDIRECT_URI }));
+  pageSettings.setItem("pl_client", JSON.stringify({ id: client_id, redirect: REDIRECT_URI }));
   return client_id;
 }
 
 $("signin").addEventListener("click", async () => {
   try {
     if (location.protocol === "file:") throw new Error("OAuth needs the page served over http(s) — use the paste-a-key box instead.");
-    const authUrl = await beginSignIn({ clientId: await clientId(), redirectUri: REDIRECT_URI, redirect: false });
-    location.assign(authUrl + "&invitation_code=" + REFERRAL_CODE);
-  } catch (e) { alert("Sign-in failed: " + e.message); }
+    if ((drafts.size || !atSample()) && !confirm("Sign-in reloads this page. To keep your edits, cancel and paste a key. Continue?")) return;
+    $("signin").disabled = true;
+    $("authstatus").textContent = "Opening NanoGPT…";
+    const revision = accountRevision;
+    const client = await clientId();
+    if (revision !== accountRevision || getKey()) return;
+    const authUrl = await beginSignIn({ clientId: client, redirectUri: REDIRECT_URI, redirect: false });
+    if (revision === accountRevision && !getKey()) location.assign(authUrl + "&invitation_code=" + REFERRAL_CODE);
+  } catch (e) { $("authstatus").textContent = "Sign-in failed. " + e.message; }
+  finally { $("signin").disabled = false; }
 });
 $("keysave").addEventListener("click", () => {
   const k = $("keyinput").value.trim();
-  if (k) { setKey(k); $("keyinput").value = ""; renderAuth(); }
+  if (k) setKey(k);
+  else $("authstatus").textContent = "Paste a key first.";
 });
-$("signout").addEventListener("click", () => { setKey(null); renderAuth(); });
+$("keyinput").addEventListener("keydown", e => { if (e.key === "Enter" && !e.isComposing) $("keysave").click(); });
+$("signout").addEventListener("click", () => setKey(null));
 
 function renderAuth() {
   const signed = !!getKey();
   $("signedout").style.display = signed ? "none" : "flex";
   $("signedin").style.display = signed ? "flex" : "none";
+  $("key-status").textContent = pageSettings.isTemporary?.("pl_key") ? "Key in this tab" : "Key saved";
   renderRun();
 }
 
-/* ---------- mode toggle ---------- */
-// No tab UI anymore: opening the "run it for real" disclosure IS switching to
-// real mode; closing it drops back to the canned demo.
-function setMode(m) {
-  mode = m;
-  renderRun();
-}
-$("realdetails").addEventListener("toggle", () => setMode($("realdetails").open ? "real" : "demo"));
+/* ---------- recorded and live actions ---------- */
 $("upsell-real").addEventListener("click", (e) => {
   e.preventDefault();
-  $("realdetails").open = true; // toggle event flips the mode
+  $("realdetails").open = true;
   $("goal").focus();
 });
 $("hero-run").addEventListener("click", () => {
-  $("playground").scrollIntoView({ behavior: "smooth", block: "nearest" });
-  if (!$("run").disabled) run();
+  if ($("run").disabled) $("playground").scrollIntoView({ block: "start" });
+  else run("demo");
 });
 
+function atSample() {
+  const scn = SCENARIOS[scenarioKey];
+  return $("goal").value.trim() === scn.goal && JSON.stringify(files) === JSON.stringify(scn.files);
+}
+
 function renderRun() {
-  const ok = !running && (mode === "demo" || !!getKey());
-  $("run").disabled = !ok;
-  $("run").textContent = mode === "demo" ? "▶ Run" : "▶ Run live";
-  if (mode === "real" && !getKey()) $("run").title = "Sign in or paste a key first";
-  else $("run").title = "";
+  const pristine = atSample();
+  $("run").disabled = !!running || !pristine;
+  $("run").hidden = !pristine || !!running;
+  $("runlive").disabled = !!running || !getKey() || !$("goal").value.trim();
+  $("hero-run").disabled = false;
+  $("hero-run").textContent = $("run").disabled ? "Go to the demo" : "▶ Run the demo";
+  $("restore").hidden = pristine || !!running;
+  $("undo").hidden = !undo || !!running;
+  $("cancel").hidden = !running;
+  $("filteron").disabled = !!running;
+  for (const prefix of ["model", "filtermodel"]) {
+    $(prefix + "change").disabled = !!running;
+    if (running) closePicker(prefix);
+  }
+  $("runhint").textContent = running ? (running === "real" ? "Live request · NanoGPT" : "Playing the sample · no model calls")
+    : pristine ? "Run sample uses a recorded reply. No key or model calls."
+    : "Choose Run live below for a custom edit. Restore sample brings back the original files and goal.";
 }
 
 /* ---------- scenarios + editors + preview ---------- */
@@ -1291,6 +1356,7 @@ function renderScenarios() {
     const b = document.createElement("button");
     b.textContent = s.label;
     b.classList.toggle("on", key === scenarioKey);
+    b.setAttribute("aria-pressed", String(key === scenarioKey));
     b.addEventListener("click", () => selectScenario(key));
     wrap.appendChild(b);
   }
@@ -1298,26 +1364,33 @@ function renderScenarios() {
 }
 
 function selectScenario(key) {
+  if (key === scenarioKey) return;
+  closePicker("model");
+  closePicker("filtermodel");
+  const interrupted = running;
   invalidateRun();
+  if (scenarioKey) drafts.set(scenarioKey, { files, goal: $("goal").value, undo, filter: $("filteron").checked });
   scenarioKey = key;
   const scn = SCENARIOS[key];
-  files = { ...scn.files };
-  $("goal").value = scn.goal;
-  if (scn.filterDefault) {
-    $("filteron").checked = true;
-    renderFilterChrome();
-  }
+  const draft = drafts.get(key);
+  files = { ...(draft || scn).files };
+  $("goal").value = (draft || scn).goal;
+  undo = draft?.undo ?? null;
+  $("filteron").checked = draft?.filter ?? scn.filterDefault ?? (pageSettings.getItem("pl_filter") === "1");
+  renderFilterChrome();
   renderScenarios();
   renderSampleSelection();
   renderEditors();
   renderPreview();
   clearOutputs();
   renderRun();
+  if (interrupted) showStopped("Stopped the previous example.", interrupted);
 }
 
 function renderSampleSelection() {
   for (const btn of document.querySelectorAll("[data-sample]")) {
     btn.classList.toggle("on", btn.dataset.sample === scenarioKey);
+    btn.setAttribute("aria-pressed", String(btn.dataset.sample === scenarioKey));
   }
 }
 
@@ -1331,13 +1404,18 @@ function renderEditors() {
     const p = document.createElement("span"); p.className = "path mono"; p.textContent = path;
     label.append(p);
     const ta = document.createElement("textarea");
+    ta.setAttribute("aria-label", path);
     ta.rows = Math.min(10, Math.max(4, content.split("\n").length + 1));
     ta.value = content;
     ta.addEventListener("input", () => {
       files[path] = ta.value;
+      const interrupted = running;
       invalidateRun();
+      undo = null;
+      clearOutputs();
       renderPreview();
       renderRun();
+      if (interrupted) showStopped("Stopped. Kept your edit.", interrupted);
     });
     div.append(label, ta);
     wrap.appendChild(div);
@@ -1365,8 +1443,42 @@ function clearOutputs() {
   $("verdict").innerHTML = "";
   $("status").style.display = "none";
   $("upsell").style.display = "none";
-  $("resetnote").style.display = "none";
 }
+
+function restore(snapshot, previous) {
+  files = { ...snapshot.files };
+  $("goal").value = snapshot.goal;
+  undo = previous;
+  clearOutputs();
+  renderEditors();
+  renderPreview();
+  renderRun();
+}
+$("restore").addEventListener("click", () => restore(SCENARIOS[scenarioKey], { files, goal: $("goal").value }));
+$("undo").addEventListener("click", () => { if (undo) restore(undo, null); });
+function showStopped(message, mode) {
+  $("status").style.display = "block";
+  document.querySelector("#status .spin").style.display = "none";
+  $("phase").textContent = message + (mode === "real" ? " A request already sent may still be billed." : "");
+}
+function cancelRun(message) {
+  const interrupted = running;
+  invalidateRun();
+  clearOutputs();
+  showStopped(message, interrupted);
+  if (document.activeElement === $("cancel")) $("status").focus({ preventScroll: true });
+  renderRun();
+}
+function focusStop() {
+  // The live button can be several screens below the progress controls.
+  const stop = $("cancel");
+  stop.focus({ preventScroll: true });
+  if (stop.getBoundingClientRect().top < 8 || $("status").getBoundingClientRect().bottom > innerHeight - 36) {
+    stop.scrollIntoView({ block: "center" });
+    $("status").scrollIntoView({ block: "nearest" });
+  }
+}
+$("cancel").addEventListener("click", () => cancelRun("Stopped. Files are unchanged."));
 
 /* ---------- fake (demo-mode) LLM clients ---------- */
 // Streams `text` through onToken in small chunks so demo mode *feels* like a
@@ -1421,17 +1533,19 @@ function renderDiff(diff) {
 }
 
 function fileCard(path) {
-  const card = document.createElement("div");
+  const card = document.createElement("details");
   card.className = "filecard";
   card.dataset.path = path;
-  const head = document.createElement("div");
+  const head = document.createElement("summary");
   head.className = "fhead";
   const p = document.createElement("span"); p.className = "fpath mono"; p.textContent = path;
   const b = document.createElement("span"); b.className = "badge wait"; b.textContent = "applying…";
   head.append(p, b);
   const pre = document.createElement("pre");
+  pre.tabIndex = 0;
+  pre.setAttribute("aria-label", path + " result");
   pre.textContent = "";
-  card.append(head, pre); // pre stays hidden unless the card gets .showpre
+  card.append(head, pre);
   return card;
 }
 
@@ -1444,7 +1558,10 @@ function resultMsg(text) {
 
 /* PLAYGROUND_HELPERS:START */
 let activeRun = 0;
+let controller;
 function beginRun() {
+  controller?.abort();
+  controller = new AbortController();
   activeRun += 1;
   return activeRun;
 }
@@ -1453,6 +1570,7 @@ function isCurrentRun(runId) {
 }
 function invalidateRun() {
   activeRun += 1;
+  controller?.abort();
   running = false;
 }
 function classifierTokens(decisions) {
@@ -1506,17 +1624,16 @@ function formatClassifierCost(decisions, price) {
 }
 /* PLAYGROUND_HELPERS:END */
 
-// The punchline, told only after it happened: which files git apply would
-// have bounced, and what smartapply did about it. Built from the actual run
-// outcome, so it's just as true in real mode as in the canned demo.
-function renderVerdict(perFile, inputFiles, updated, llmResolved, decisions, price, runMode = mode, scenario = SCENARIOS[scenarioKey]) {
+// Describe the work this run actually performed. The browser does not run Git.
+function renderVerdict(perFile, inputFiles, updated, llmResolved, decisions, price, runMode, scenario) {
   const v = $("verdict");
   v.innerHTML = "";
-  const repaired = [...llmResolved].filter((p) => p in updated);
-  const created = Object.keys(updated).filter((p) => !(p in inputFiles));
+  const repaired = [...llmResolved].filter((p) => Object.hasOwn(updated, p));
+  const created = Object.keys(updated).filter((p) => !Object.hasOwn(inputFiles, p));
+  const deleted = Object.keys(inputFiles).filter((p) => !Object.hasOwn(updated, p));
   const det = perFile
     .map(([p]) => p)
-    .filter((p) => p in updated && p in inputFiles && !llmResolved.has(p) && updated[p] !== inputFiles[p]);
+    .filter((p) => Object.hasOwn(updated, p) && Object.hasOwn(inputFiles, p) && !llmResolved.has(p) && updated[p] !== inputFiles[p]);
 
   const line = (cls, text) => {
     const p = document.createElement("p");
@@ -1525,21 +1642,18 @@ function renderVerdict(perFile, inputFiles, updated, llmResolved, decisions, pri
     v.appendChild(p);
   };
 
-  if (repaired.length) {
-    line("bad", "✗ git apply — error: patch failed: " + repaired.join(", "));
-    const okBits = ["✓ smartapply — " + repaired.join(", ") + ": LLM-repaired"];
-    if (det.length) okBits.push(det.join(", ") + ": deterministic, 0 tokens");
-    if (created.length) okBits.push(created.join(", ") + ": created");
-    line("ok", okBits.join(" · "));
-  } else {
-    const okBits = [];
-    if (det.length) okBits.push(det.join(", ") + ": deterministic, 0 tokens");
-    if (created.length) okBits.push(created.join(", ") + ": created");
-    if (!okBits.length) okBits.push("nothing to change");
-    line("ok", "✓ smartapply — " + okBits.join(" · "));
-  }
+  const summary = [];
+  if (repaired.length) summary.push(repaired.join(", ") + (runMode === "demo" ? " · recorded repair" : " · model repair"));
+  if (det.length) summary.push(det.join(", ") + " · applied locally");
+  if (created.length) summary.push("Created " + created.join(", "));
+  if (deleted.length) summary.push("Deleted " + deleted.join(", "));
+  for (const message of summary) line("ok", message);
+  if (!summary.length) line("ok", "No changes.");
 
-  if (decisions) line("ok", formatClassifierCost(decisions, price));
+  if (decisions) {
+    if (!decisions.some(d => d.decision === "yes")) line("ok", "Generated from the goal alone. No files selected.");
+    line("ok", runMode === "demo" ? "Recorded decisions · no charges" : formatClassifierCost(decisions, price));
+  }
 
   if (runMode === "demo" && scenario.reveal) {
     const why = document.createElement("p");
@@ -1558,46 +1672,29 @@ function setBadge(card, cls, text, title) {
 }
 
 /* ---------- the run ---------- */
-async function run() {
+async function run(runMode) {
+  if (running || (runMode === "demo" ? !atSample() : !getKey())) return;
   const scn = SCENARIOS[scenarioKey];
   // Settings changed during a run apply to the next run, never halfway through this one.
-  const runMode = mode;
   const runDiffModel = MODEL;
   const runApplyModel = APPLY_MODEL;
-
-  // Demo mode replays a canned response, so it must run against the canned
-  // files and goal. If the visitor edited either, reset (and say so) rather
-  // than lie about what produced the output.
-  if (runMode === "demo") {
-    const pristine = JSON.stringify(files) === JSON.stringify(scn.files)
-      && $("goal").value.trim() === scn.goal;
-    files = { ...scn.files };
-    $("goal").value = scn.goal;
-    if (!pristine) { renderEditors(); renderPreview(); $("resetnote").style.display = "block"; }
-    else $("resetnote").style.display = "none";
-  } else {
-    $("resetnote").style.display = "none";
-  }
 
   const goal = $("goal").value.trim();
   if (!goal) return;
   const runId = beginRun();
+  const signal = controller.signal;
   const runModel = FILTER_MODEL;
   const runPrice = priceOf(runModel);
   const inputFiles = { ...files };
 
-  running = true;
+  running = runMode;
+  clearOutputs();
   renderRun();
-  $("upsell").style.display = "none";
-  $("diffpane").textContent = "";
-  $("diffwrap").style.display = "none";
-  $("decisionlist").innerHTML = "";
-  $("decisionwrap").style.display = "none";
-  $("results").innerHTML = "";
   $("status").style.display = "block";
   document.querySelector("#status .spin").style.display = "";
   const filtering = $("filteron").checked;
   $("phase").textContent = filtering ? "checking which files are relevant…" : "generating diff…";
+  focusStop();
 
   const diffPane = $("diffpane");
   const onDiffToken = (t) => {
@@ -1606,14 +1703,17 @@ async function run() {
     diffPane.scrollTop = diffPane.scrollHeight;
   };
 
+  let decisions = null, proposalReady = false;
   try {
     const key = getKey();
-    let decisions = null;
     if (filtering) {
       $("decisionwrap").style.display = "block";
       $("filtersrc").textContent = runMode === "demo" ? "· pre-recorded decisions" : "· live, cheap model";
-      decisions = await collectDecisions(inputFiles, goal, runId, runModel);
+      decisions = await collectDecisions(inputFiles, goal, runId, runModel, runMode, signal);
       if (!isCurrentRun(runId)) return;
+      if (runMode === "real" && !decisions.some(d => d.decision === "yes")) {
+        $("filtersrc").textContent = "· no files selected · using the goal alone";
+      }
     }
 
     if (!isCurrentRun(runId)) return;
@@ -1621,12 +1721,13 @@ async function run() {
     $("diffsrc").textContent = runMode === "demo" ? "· pre-recorded reply, real engine" : "· live from NanoGPT";
     $("diffwrap").style.display = "block";
     const genOpts = runMode === "demo"
-      ? { callLlm: makeFakeCallLlm(scn), onToken: onDiffToken }
-      : { apiKey: key, model: runDiffModel, callLlm, onToken: onDiffToken };
+      ? { signal, callLlm: makeFakeCallLlm(scn), onToken: onDiffToken }
+      : { signal, apiKey: key, model: runDiffModel, callLlm, onToken: onDiffToken };
 
     const diff = await generateDiff(buildEnvironment(filesForDiff(inputFiles, decisions)), goal, genOpts);
     if (!isCurrentRun(runId)) return;
     renderDiff(diff);
+    diffPane.scrollTop = 0;
 
     const perFile = parseDiffPerFile(diff);
     if (!diff.trim() || !perFile.length) {
@@ -1637,6 +1738,7 @@ async function run() {
       return;
     }
 
+    proposalReady = true;
     // One card per touched file, up front, so LLM-resolved files have a pane
     // to stream into.
     $("phase").textContent = "smartapply…";
@@ -1647,46 +1749,51 @@ async function run() {
       $("results").appendChild(card);
     }
 
-    // Files that emit apply tokens went through the LLM fallback; silence
-    // means the deterministic patcher handled them.
+    // Count repair attempts even when the provider returns a single response.
     const llmResolved = new Set();
+    const preStarted = new Set();
     const onApplyToken = (t, path) => {
       if (!isCurrentRun(runId)) return;
       llmResolved.add(path);
       const card = cards.get(path);
       if (!card) return;
-      card.classList.add("showpre"); // the repair is worth watching — open the pane
+      if (!preStarted.has(path)) { card.open = true; preStarted.add(path); }
       setBadge(card, "llm", "LLM-repairing…");
       const pre = card.querySelector("pre");
       pre.textContent += t;
       pre.scrollTop = pre.scrollHeight;
     };
 
-    const applyOpts = runMode === "demo"
-      ? { callLlmForApply: makeFakeApply(scn), onToken: onApplyToken }
-      : {
-        apiKey: key, model: runApplyModel, onToken: onApplyToken,
-        callLlmForApply: (path, original, patch, model, opts) =>
-          callLlmForApply(path, original, patch, model, { ...opts, callLlm }),
-      };
+    const repair = runMode === "demo" ? makeFakeApply(scn) : callLlmForApply;
+    const applyOpts = {
+      signal, onToken: onApplyToken,
+      ...(runMode === "real" ? { apiKey: key, model: runApplyModel } : {}),
+      callLlmForApply(path, original, patch, model, opts) {
+        llmResolved.add(path);
+        return repair(path, original, patch, model, { ...opts, callLlm });
+      },
+    };
 
     const updated = await smartapply(diff, inputFiles, applyOpts);
     if (!isCurrentRun(runId)) return;
 
     for (const [path, card] of cards) {
       const pre = card.querySelector("pre");
-      if (!(path in updated)) {
-        setBadge(card, "gone", "deleted");
+      if (!Object.hasOwn(updated, path)) {
+        pre.textContent = Object.hasOwn(inputFiles, path) ? "Previous contents\n" + inputFiles[path] : "No file at this path.";
+        if (Object.hasOwn(inputFiles, path)) setBadge(card, "gone", "deleted");
+        else setBadge(card, "wait", "already absent");
         continue;
       }
       pre.textContent = updated[path];
-      if (!(path in inputFiles)) {
-        card.classList.add("showpre"); // a file born from thin air deserves to be seen
-        setBadge(card, "new", "new file", "Created by the diff — applied deterministically.");
+      pre.scrollTop = 0;
+      if (!Object.hasOwn(inputFiles, path)) {
+        card.open = true;
+        setBadge(card, "new", "new file");
       } else if (llmResolved.has(path)) {
-        setBadge(card, "llm", "LLM-repaired", "git apply / the deterministic patcher rejected this hunk; patchling rewrote the file with a scoped per-file LLM pass.");
+        setBadge(card, "llm", runMode === "demo" ? "recorded repair" : "model repair");
       } else if (updated[path] !== inputFiles[path]) {
-        setBadge(card, "det", "deterministic · 0 tokens", "The hunk applied without any LLM call, even though its line numbers drifted.");
+        setBadge(card, "det", "applied locally", "Patchling applied this file without a repair call.");
       } else {
         setBadge(card, "wait", "unchanged");
       }
@@ -1694,26 +1801,33 @@ async function run() {
 
     // Feed the results back into the editors so a second run iterates —
     // and re-render the preview so the change is *seen*, not just diffed.
+    const changed = perFile.some(([path]) => inputFiles[path] !== updated[path]);
+    if (changed) undo = { files: inputFiles, goal };
     files = { ...updated };
     renderEditors();
     renderPreview();
 
     renderVerdict(perFile, inputFiles, updated, llmResolved, decisions, runPrice, runMode, scn);
 
-    const cost = decisions ? formatClassifierCost(decisions, runPrice) : "";
-    $("phase").textContent = cost
-      ? "done ✓ — " + cost + " — the preview and files above are the new map"
-      : "done ✓ — the preview and files above are the new map";
+    $("phase").textContent = changed ? "Applied in memory. Review the files below." : "The patch made no changes.";
     document.querySelector("#status .spin").style.display = "none";
     if (runMode === "demo") $("upsell").style.display = "block";
   } catch (e) {
     if (!isCurrentRun(runId)) return;
-    $("phase").textContent = "error";
+    controller.abort();
+    if (!proposalReady) {
+      diffPane.textContent = "";
+      $("diffwrap").style.display = "none";
+    }
+    const failure = filtering && !decisions ? "Filter stopped. No diff requested."
+      : proposalReady ? "Could not apply the proposed change." : "Could not generate a complete diff.";
+    $("phase").textContent = failure + " Original files kept.";
     document.querySelector("#status .spin").style.display = "none";
     resultMsg("Error: " + e.message);
   } finally {
     if (isCurrentRun(runId)) {
       running = false;
+      if (document.activeElement === $("cancel")) $("status").focus({ preventScroll: true });
       renderRun();
     }
   }
@@ -1722,7 +1836,7 @@ async function run() {
 function filesForDiff(map, decisions) {
   if (!decisions) return map;
   const yes = new Set(decisions.filter((d) => d.decision === "yes").map((d) => d.path));
-  const out = {};
+  const out = Object.create(null);
   for (const [path, content] of Object.entries(map)) {
     if (yes.has(path)) out[path] = content;
   }
@@ -1734,17 +1848,17 @@ function renderDecision(d) {
   row.className = "drow";
   const skipped = d.skippedReason === "binary" || d.skippedReason === "oversize" || d.skippedReason === "ignored";
   const badge = document.createElement("span");
-  badge.className = "badge " + (skipped ? "skip" : d.decision === "yes" ? "yes" : "no");
-  badge.textContent = skipped ? "skipped" : d.decision;
+  badge.className = "badge " + (skipped || d.failedOpen ? "skip" : d.decision === "yes" ? "yes" : "no");
+  badge.textContent = d.failedOpen ? "keep?" : skipped ? "skipped" : d.decision;
   const path = document.createElement("span");
   path.className = "mono";
   path.textContent = d.path;
   const why = document.createElement("span");
   why.className = "why";
   const bits = [];
+  if (d.failedOpen) bits.push("No clear answer. Kept for review.");
   if (d.skippedReason) bits.push(d.skippedReason);
-  if (d.reason) bits.push(d.reason);
-  if (d.error) bits.push(d.error);
+  if (!d.failedOpen && (d.error || d.reason)) bits.push(d.error || d.reason);
   if (d.cached) bits.push("cached");
   if (d.tokens) bits.push(d.tokens + " tokens");
   why.textContent = bits.join(" · ");
@@ -1752,8 +1866,8 @@ function renderDecision(d) {
   $("decisionlist").appendChild(row);
 }
 
-async function collectDecisions(inputFiles, goal, runId, runModel) {
-  if (mode === "demo") {
+async function collectDecisions(inputFiles, goal, runId, runModel, runMode, signal) {
+  if (runMode === "demo") {
     const canned = SCENARIOS[scenarioKey].decisions || {};
     const out = [];
     for (const path of Object.keys(inputFiles)) {
@@ -1783,6 +1897,7 @@ async function collectDecisions(inputFiles, goal, runId, runModel) {
   $("decisionlist").innerHTML = "";
   const scn = SCENARIOS[scenarioKey];
   const result = await filterRelevant(inputFiles, goal, {
+    signal,
     apiKey: getKey(),
     model: runModel,
     // MiMo supports none/high; avoid thinking overhead for the yes/no demo.
@@ -1793,6 +1908,14 @@ async function collectDecisions(inputFiles, goal, runId, runModel) {
     onBinary: scn.onBinary,
     onDecision: (d) => { if (isCurrentRun(runId)) renderDecision(d); },
   });
+  if (result.rejectedStatus) {
+    const help = result.rejectedStatus === 402 ? "Check your balance." : "Check your key and access to this model.";
+    throw new Error(`Provider rejected the filter (HTTP ${result.rejectedStatus}). ${help}`);
+  }
+  const checked = result.decisions.filter(d => !d.skippedReason || d.skippedReason === "truncated");
+  if (checked.length && checked.every(d => d.failedOpen)) {
+    throw new Error("All filter answers were uncertain. Retry, choose another model or turn off the filter.");
+  }
   return result.decisions;
 }
 
@@ -1803,34 +1926,55 @@ for (const btn of document.querySelectorAll("[data-sample]")) {
   });
 }
 
-$("run").addEventListener("click", run);
+$("run").addEventListener("click", () => run("demo"));
+$("runlive").addEventListener("click", () => run("real"));
+$("goal").addEventListener("input", () => {
+  if (running) cancelRun("Stopped. Your new goal is ready.");
+  else { clearOutputs(); renderRun(); }
+});
 $("goal").addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && !$("run").disabled) { e.preventDefault(); run(); }
+  if (e.key !== "Enter" || e.isComposing || running) return;
+  e.preventDefault();
+  if (atSample()) run("demo");
+  else {
+    $("realdetails").open = true;
+    $(getKey() ? "runlive" : "keyinput").focus();
+  }
 });
 
 /* ---------- copy-to-clipboard pills ---------- */
 for (const btn of document.querySelectorAll("[data-copy]")) {
   btn.addEventListener("click", async () => {
+    btn.disabled = true;
+    const prev = btn.textContent;
     try {
-      await navigator.clipboard.writeText(btn.dataset.copy);
-      const prev = btn.textContent;
+      const text = btn.dataset.copy || btn.closest(".snippet").querySelector("pre").textContent;
+      await navigator.clipboard.writeText(text);
       btn.textContent = "copied ✓";
-      setTimeout(() => { btn.textContent = prev; }, 1200);
-    } catch { /* clipboard unavailable (e.g. some file:// contexts) */ }
+    } catch {
+      btn.textContent = "copy failed";
+    }
+    setTimeout(() => { btn.textContent = prev; btn.disabled = false; }, 1400);
   });
 }
 
 /* ---------- boot ---------- */
 (async () => {
-  selectScenario(scenarioKey);
-  setMode("demo");
+  selectScenario("night");
+  const revision = accountRevision;
   try {
     // Finish an OAuth redirect if one is in flight (also sets the library's
     // PATCHLING_LLM_API_KEY override).
     const token = await completeSignIn();
-    if (token) { setKey(token); $("realdetails").open = true; } // toggle handler flips to real mode
+    if (revision !== accountRevision) {
+      // A pasted key or sign-out takes precedence over an earlier browser redirect.
+      setEnv("PATCHLING_LLM_API_KEY", undefined);
+    } else if (token) { setKey(token); $("realdetails").open = true; }
   } catch (e) {
-    console.warn("OAuth completion failed:", e);
+    if (revision === accountRevision) {
+      $("realdetails").open = true;
+      $("authstatus").textContent = e.message;
+    }
   }
   renderAuth();
 })();

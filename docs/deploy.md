@@ -26,9 +26,11 @@ a preview, and "PR preview comments" (`pr_comments_enabled`) posts its URL
 on each PR. The domain set is exact: a
 missing or extra domain is drift.
 
-Because the build output is `landing/` with no build step, everything the
-page loads must live under `landing/`. `landing/lib/*.js` are byte-identical
-copies of `src/*.js`.
+Cloudflare serves `landing/` without a build step. Keep all local assets in
+that directory. The page loads `browser-settings.js`,
+`relevance.js` and the modules in `landing/lib/` from the same site.
+The files in `landing/lib/` mirror the corresponding files in `src/`.
+Generation and patch application use the published version pinned on esm.sh.
 
 Python docs are published by the patchling-py GitHub Pages workflow at
 <https://gptdiff.255labs.xyz/>. The `landing/_redirects` file sends
@@ -43,7 +45,7 @@ on that site. For example, `/py/api/` redirects to
 - there is no `wrangler.toml` / `wrangler.json(c)` that could override the
   dashboard settings;
 - `landing/index.html` exists;
-- every relative import under `landing/` resolves to a file inside `landing/`
+- every relative import or script under `landing/` resolves to a file inside `landing/`
   (nothing reaches into `src/` or `node_modules`, which Pages would not serve);
 - `test/landing_lib_sync.test.js` keeps `landing/lib/` identical to `src/`.
 
@@ -80,10 +82,13 @@ for each check.
 
 - **Bump the demo pin after npm publication.** Confirm the target version with
   `npm view patchling@X.Y.Z version` and check that esm.sh serves the package
-  root and `/oauth` at that version. Update the CDN URLs and the expected pin
-  in `test/deploy_config.test.js` here and `test/demo-pin.test.mjs` in
-  `255BITS/patchling-examples`. Run `npm test` here and
-  `node --test test/demo-pin.test.mjs` in the examples checkout before merging.
+  root, `/element` and `/oauth` at that version. Update the CDN URLs, README
+  and expected pin in `test/deploy_config.test.js`. In `255BITS/patchling-examples`,
+  update the demos, `test/demo-pin.test.mjs`, `test/browser/resume.mjs` and
+  the two sample package manifests and lockfiles. Run `npm test` here and
+  the [example checks](https://github.com/255BITS/patchling-examples#run-the-checks)
+  before merging. Verify the recorded edits again because an engine update
+  can move a patch from model repair to local application.
 
 ## Verify a production merge
 

@@ -3,163 +3,245 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>patchling — browser demo</title>
+  <title>patchling — browser sandbox</title>
   <style>
-    :root { color-scheme: light dark; }
-    body { font-family: system-ui, sans-serif; max-width: 900px; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
-    h1 { margin-bottom: 0.2rem; }
-    .sub { opacity: 0.7; margin-top: 0; }
-    label { display: block; font-weight: 600; margin: 1rem 0 0.25rem; }
-    textarea, input { width: 100%; box-sizing: border-box; font-family: ui-monospace, monospace; font-size: 13px; padding: 0.5rem; }
-    textarea { min-height: 140px; }
-    button { margin: 0.5rem 0.5rem 0.5rem 0; padding: 0.5rem 1rem; cursor: pointer; }
-    pre { background: rgba(127,127,127,0.12); padding: 0.75rem; overflow: auto; white-space: pre-wrap; border-radius: 6px; }
-    .row { display: flex; gap: 1rem; flex-wrap: wrap; }
-    .row > div { flex: 1; min-width: 280px; }
-    .status { font-size: 13px; opacity: 0.8; }
-    .auth { border: 1px solid rgba(127,127,127,0.3); border-radius: 8px; padding: 0.75rem 1rem; }
+    :root { color-scheme: light dark; background: Canvas; color: CanvasText; --edge: rgba(127,127,127,.42); }
+    input::placeholder { color: currentColor; opacity: .8; }
+    body { font: 1rem/1.5 system-ui, sans-serif; max-width: 900px; margin: 1.5rem auto; padding: 0 1rem; overflow-wrap: anywhere; }
+    h1, h2, p { margin: .4rem 0; }
+    h2 { font-size: 1rem; margin-top: 1rem; }
+    label { display: block; font-weight: 600; margin: .75rem 0 .25rem; }
+    textarea, input, pre { width: 100%; box-sizing: border-box; font: 14px/1.5 ui-monospace, monospace; padding: .5rem; }
+    textarea, input, button, .auth { border: 1px solid var(--edge); border-radius: .5rem; }
+    textarea { resize: vertical; }
+    button { padding: .55rem .8rem; font: 600 .9rem system-ui, sans-serif; cursor: pointer; }
+    button:disabled { cursor: default; }
+    .primary:enabled { background: #06664f; color: white; }
+    pre { background: rgba(127,127,127,.1); padding: .75rem; white-space: pre-wrap; border-radius: .5rem; margin-top: .5rem;
+      max-height: min(21rem, 45vh); overflow: auto; }
+    .row, .actions { display: flex; gap: .5rem; flex-wrap: wrap; align-items: baseline; }
+    .row > div { flex: 1 1 16rem; min-width: 0; }
+    .actions { margin: .5rem 0; }
+    .status { font-size: .9rem; }
+    .auth { margin-top: 1rem; padding: .75rem 1rem; }
+    [hidden] { display: none; }
   </style>
 </head>
 <body>
   <h1>patchling</h1>
-  <p class="sub">Generate &amp; apply git diffs with an LLM — entirely in the browser, via NanoGPT.</p>
-
+  <p>Generate a diff with NanoGPT. Review it here and apply it to a copy of your files.</p>
+  <p class="status">Live requests send your goal and files to NanoGPT and can incur charges.
+    Try the <a href="./landing/">recorded samples</a> without a key.</p>
   <div class="auth">
-    <strong>Authentication</strong>
-    <p class="status" id="authStatus">Not signed in.</p>
-    <div class="row">
+    <strong>NanoGPT</strong>
+    <div id="storage-alert" class="status" role="status"></div>
+    <p class="status" id="authStatus" role="status">Loading Patchling…</p>
+    <div class="row" id="signedOut">
       <div>
-        <label for="clientId">NanoGPT OAuth client_id (ngpt_…)</label>
-        <input id="clientId" placeholder="ngpt_… (or click “Register a client”)" />
-        <button id="registerBtn">Register a client</button>
-        <button id="signInBtn">Sign in with NanoGPT</button>
+        <label for="apiKey">API key</label>
+        <input id="apiKey" placeholder="sk-nano-…" type="password" autocomplete="off" />
+        <div class="actions"><button id="useKeyBtn" disabled>Use this key</button></div>
       </div>
       <div>
-        <label for="apiKey">…or paste an API key directly (sk-nano-…)</label>
-        <input id="apiKey" placeholder="sk-nano-…" type="password" />
-        <button id="useKeyBtn">Use this key</button>
+        <label for="clientId">Or use an OAuth client ID</label>
+        <input id="clientId" placeholder="ngpt_… or register below" />
+        <div class="actions">
+          <button id="registerBtn" disabled>Register a client</button>
+          <button id="signInBtn" disabled>Sign in with NanoGPT</button>
+        </div>
       </div>
     </div>
+    <button id="signOutBtn" hidden>Sign out</button>
   </div>
-
   <label for="model">Model</label>
   <input id="model" value="xiaomi/mimo-v2.6-flash" />
-
-  <label for="files">Files (JSON object of path → content)</label>
-  <textarea id="files">{
+  <label for="files">Files as JSON • each path maps to its text</label>
+  <textarea id="files" rows="4" spellcheck="false">{
   "greet.py": "def greet():\n    print(\"hello\")\n"
 }</textarea>
-
   <label for="goal">Goal</label>
-  <textarea id="goal" style="min-height:60px">Change the greeting from "hello" to "goodbye".</textarea>
+  <textarea id="goal" rows="2">Change the greeting from "hello" to "goodbye".</textarea>
+  <div class="actions">
+    <button class="primary" id="genBtn" disabled>Generate diff</button>
+    <button id="bothBtn" disabled>Generate and apply in one step</button>
+    <button id="cancelBtn" hidden>Stop</button>
+  </div>
+  <p role="status" id="status" tabindex="-1"></p>
+  <h2>Diff</h2>
+  <pre id="diffOut" tabindex="0" aria-label="Generated diff">—</pre>
+  <div class="actions">
+    <button class="primary" id="applyBtn" disabled>Apply displayed diff</button>
+    <span class="status">A patch that needs repair can trigger extra model calls.</span>
+  </div>
+  <h2>Resulting files in memory</h2>
+  <pre id="filesOut" tabindex="0" aria-label="Resulting files">—</pre>
 
-  <button id="genBtn">Generate diff</button>
-  <button id="applyBtn">Generate diff &amp; smartapply</button>
-
-  <label>Diff</label>
-  <pre id="diffOut">—</pre>
-
-  <label>Resulting files</label>
-  <pre id="filesOut">—</pre>
-
-  <script type="module">
-    import { generateDiff, smartapply, buildEnvironment, setEnv, getEnv } from './src/index.js';
+  <script src="./landing/browser-settings.js"></script>
+<script type="module" onerror="document.getElementById('authStatus').textContent = 'Could not load Patchling. Serve the checkout over HTTP and reload.'">
+const pageSettings = window.PatchlingSettings || window.localStorage;
+    import { generateDiff, smartapply, buildEnvironment, parseDiffPerFile, setEnv, getEnv } from './src/index.js';
     import { beginSignIn, completeSignIn, registerClient } from './src/oauth.js';
 
-    // Browser-demo default; library defaults remain independently configurable.
     const DEFAULT_MODEL = 'xiaomi/mimo-v2.6-flash';
-    const $ = (id) => document.getElementById(id);
-    const authStatus = $('authStatus');
+    const $ = id => document.getElementById(id);
+    const keyName = 'PATCHLING_LLM_API_KEY';
+    let active, review, result;
+    $('model').placeholder = DEFAULT_MODEL;
 
-    function markSignedIn(source) {
-      const key = getEnv('PATCHLING_LLM_API_KEY');
-      authStatus.textContent = key ? `Signed in (${source}). Ready to call NanoGPT.` : 'Not signed in.';
+    function controls() {
+      const signed = !!getEnv(keyName);
+      $('signedOut').hidden = signed;
+      $('signOutBtn').hidden = !signed;
+      $('genBtn').disabled = $('bothBtn').disabled = !!active || !signed || !$('goal').value.trim();
+      $('genBtn').textContent = review ? 'Generate a new diff' : 'Generate diff';
+      $('bothBtn').hidden = !!review;
+      $('applyBtn').disabled = !!active || !review || !signed || !!result;
+      $('cancelBtn').hidden = !active;
     }
 
-    // Restore a saved client_id and complete any pending OAuth redirect.
-    $('clientId').value = localStorage.getItem('gptdiff_client_id') || '';
-    try {
-      const token = await completeSignIn();
-      if (token) markSignedIn('OAuth');
-    } catch (e) {
-      authStatus.textContent = `Sign-in error: ${e.message}`;
+    function reset(message, keepReview = false) {
+      if (active) message = (message || 'Stopped.') + ' A request already sent may still be billed.';
+      active?.abort();
+      active = null;
+      if (!keepReview) review = null;
+      result = null;
+      $('diffOut').textContent = review?.diff || '—';
+      $('filesOut').textContent = '—';
+      $('status').textContent = message;
+      if (document.activeElement === $('cancelBtn')) $('status').focus({ preventScroll: true });
+      controls();
     }
 
-    $('registerBtn').onclick = async () => {
-      try {
-        authStatus.textContent = 'Registering client…';
-        const redirectUri = window.location.origin + window.location.pathname;
-        const reg = await registerClient({ clientName: 'patchling demo', redirectUri });
-        $('clientId').value = reg.client_id;
-        localStorage.setItem('gptdiff_client_id', reg.client_id);
-        authStatus.textContent = `Registered client ${reg.client_id}. Now click “Sign in”.`;
-      } catch (e) {
-        authStatus.textContent = `Registration failed (likely CORS — register server-side or paste a key): ${e.message}`;
-      }
-    };
-
-    $('signInBtn').onclick = async () => {
-      const clientId = $('clientId').value.trim();
-      if (!clientId) { authStatus.textContent = 'Enter or register a client_id first.'; return; }
-      localStorage.setItem('gptdiff_client_id', clientId);
-      await beginSignIn({ clientId }); // redirects away
-    };
-
-    $('useKeyBtn').onclick = () => {
-      const key = $('apiKey').value.trim();
-      if (!key) return;
-      setEnv('PATCHLING_LLM_API_KEY', key);
-      markSignedIn('manual key');
-    };
+    function account(key) {
+      setEnv(keyName, key);
+      $('apiKey').value = '';
+      $('authStatus').textContent = key ? 'Signed in for this page only. Reloading clears the key.' : 'Sign in or paste a key to generate a diff.';
+      reset('');
+    }
 
     function readFiles() {
-      return JSON.parse($('files').value);
-    }
-
-    // Stream the raw model output into #diffOut as tokens arrive, then
-    // replace it with the extracted diff once generation finishes.
-    function makeDiffStreamer() {
-      const out = $('diffOut');
-      out.textContent = 'Generating…';
-      let streamed = '';
-      return (text) => {
-        streamed += text;
-        out.textContent = streamed;
-      };
-    }
-
-    $('genBtn').onclick = async () => {
-      try {
-        const env = buildEnvironment(readFiles());
-        const diff = await generateDiff(env, $('goal').value, {
-          model: $('model').value.trim() || DEFAULT_MODEL,
-          onToken: makeDiffStreamer(),
-        });
-        $('diffOut').textContent = diff || '(empty diff)';
-      } catch (e) {
-        $('diffOut').textContent = `Error: ${e.message}`;
+      let files;
+      try { files = JSON.parse($('files').value); }
+      catch { throw new Error('Enter valid JSON in Files. Escape any line breaks inside strings as \\n.'); }
+      if (!files || Array.isArray(files) || typeof files !== 'object' ||
+          Object.entries(files).some(([path, body]) => !path.trim() || typeof body !== 'string')) {
+        throw new Error('Use a JSON object with nonempty file paths and text values, such as {"hello.txt":"Hello"}.');
       }
-    };
+      return files;
+    }
 
-    $('applyBtn').onclick = async () => {
-      $('filesOut').textContent = '…';
+    async function run(action) {
+      if (active || !getEnv(keyName) || (action === 'apply' && (!review || result))) return;
+      const goal = $('goal').value.trim();
+      if (!goal) return;
+      reset('', action === 'apply');
+      active = new AbortController();
+      const { signal } = active;
+      controls();
+      $('cancelBtn').focus();
       try {
-        const files = readFiles();
-        const env = buildEnvironment(files);
-        const model = $('model').value.trim() || DEFAULT_MODEL;
-        const diff = await generateDiff(env, $('goal').value, {
-          model,
-          onToken: makeDiffStreamer(),
-        });
-        $('diffOut').textContent = diff || '(empty diff)';
-        const updated = await smartapply(diff, files, { model });
+        if (!review) {
+          const files = readFiles();
+          const model = $('model').value.trim() || DEFAULT_MODEL;
+          $('status').textContent = 'Generating a diff…';
+          let streamed = '';
+          const diff = await generateDiff(buildEnvironment(files), goal, {
+            model, signal, onToken: text => {
+              if (!signal.aborted) $('diffOut').textContent = streamed += text;
+            },
+          });
+          if (signal.aborted) return;
+          $('diffOut').textContent = diff || '—';
+          if (!parseDiffPerFile(diff).length) {
+            $('status').textContent = 'No applicable diff returned. Try a more specific goal.';
+            return;
+          }
+          review = { files, model, diff };
+          if (action === 'generate') {
+            $('status').textContent = 'Review the diff, then apply it below. Your input files are unchanged.';
+            return;
+          }
+        }
+        $('status').textContent = 'Applying the displayed diff to a copy…';
+        const { files, model, diff } = review;
+        const updated = await smartapply(diff, files, { model, signal });
+        if (signal.aborted) return;
+        result = updated;
         $('filesOut').textContent = JSON.stringify(updated, null, 2);
-      } catch (e) {
-        $('diffOut').textContent = `Error: ${e.message}`;
+        const changed = Object.keys({ ...files, ...updated }).some(path => files[path] !== updated[path]);
+        $('status').textContent = changed ? 'Applied in memory. Copy the result below to keep it.' : 'The diff made no changes.';
+      } catch (error) {
+        if (signal.aborted) return;
+        if (!review) $('diffOut').textContent = '—';
+        $('status').textContent = (review ? 'Could not apply this diff. ' : '') + error.message;
+      } finally {
+        if (!signal.aborted) {
+          if (document.activeElement === $('cancelBtn')) $(result ? 'filesOut' : 'status').focus();
+          active = null;
+          controls();
+        }
+      }
+    }
+
+    $('genBtn').onclick = () => run('generate');
+    $('bothBtn').onclick = () => run('both');
+    $('applyBtn').onclick = () => run('apply');
+    $('cancelBtn').onclick = () => reset('Stopped. Input files are unchanged.', true);
+    for (const field of ['files', 'model', 'goal']) {
+      $(field).oninput = () => reset(active ? 'Stopped because the input changed.' :
+        !$('goal').value.trim() ? 'Enter a goal to continue.' : '');
+    }
+
+    function authBusy(busy) {
+      for (const id of ['registerBtn', 'signInBtn', 'useKeyBtn', 'clientId', 'apiKey']) $(id).disabled = busy;
+    }
+    const authStatus = $('authStatus');
+    $('registerBtn').onclick = async () => {
+      authBusy(true);
+      try {
+        authStatus.textContent = 'Registering client…';
+        const redirectUri = location.origin + location.pathname;
+        const reg = await registerClient({ clientName: 'patchling demo', redirectUri });
+        $('clientId').value = reg.client_id;
+        pageSettings.setItem('gptdiff_client_id', reg.client_id);
+        authStatus.textContent = 'Client registered. Choose Sign in with NanoGPT to continue.';
+      } catch {
+        authStatus.textContent = 'Registration failed. Try again or paste a key.';
+      } finally { authBusy(false); }
+    };
+    $('signInBtn').onclick = async () => {
+      const clientId = $('clientId').value.trim();
+      if (!clientId) { authStatus.textContent = 'Enter or register a client ID first.'; return; }
+      const edited = ['model', 'files', 'goal'].some(id => $(id).value !== $(id).defaultValue);
+      if (edited && !confirm('Sign-in reloads this page and clears your edits. Cancel to paste a key instead. Continue?')) return;
+      authBusy(true);
+      try {
+        pageSettings.setItem('gptdiff_client_id', clientId);
+        await beginSignIn({ clientId });
+      } catch (error) {
+        authStatus.textContent = error.message;
+        authBusy(false);
       }
     };
+    $('useKeyBtn').onclick = () => {
+      const key = $('apiKey').value.trim();
+      if (key) account(key);
+      else authStatus.textContent = 'Paste a key first.';
+    };
+    $('apiKey').onkeydown = event => {
+      if (event.key === 'Enter') $('useKeyBtn').click();
+      if (event.key === 'Escape') $('apiKey').value = '';
+    };
+    $('signOutBtn').onclick = () => account(undefined);
 
-    markSignedIn('existing');
+    authBusy(true);
+    try {
+      $('clientId').value = pageSettings.getItem('gptdiff_client_id') || '';
+      account(await completeSignIn() || undefined);
+    } catch (error) {
+      account(undefined);
+      authStatus.textContent = error.message;
+    } finally { authBusy(false); }
   </script>
 </body>
 </html>
