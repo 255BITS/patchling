@@ -1,5 +1,7 @@
 # Rescued patches
 
+These tables describe the historical engine with recorded model responses. [Replay the measurement](#replay-the-measurement) or [run the current engine locally](../../docs/fast-apply-comparison.md#reproduce) for a separate comparison.
+
 **On these 200 deliberately difficult model-emitted patches, smartapply produced the exact expected files in 160 cases, returned wrong files in 5 and refused 35.** Of the 162 cases Git refused, smartapply recovered 123 exactly. Its fallback used a local Qwen2.5-Coder-1.5B-Instruct model and was invoked on 36 cases.
 
 The sample contains 42 archived compiler-repair benchmark attempts, one failed Aider edit from SWE-bench Lite, and 157 controlled `generateDiff` trials on historical edits. The counts measure file application on this selection. A typical project's success rate, whether the submitted code compiles, and the behavior of other fallback models require separate measurements.
@@ -31,14 +33,17 @@ The sample contains 42 archived compiler-repair benchmark attempts, one failed A
 
 ## Replay the measurement
 
-Use a supported Node runtime, Git and GNU patch. The default command runs all four tools offline. It writes each native tool's inputs into a fresh temporary directory. The runner treats patch text and patched files as data.
+Use a supported Node runtime, Git, tar and GNU patch. From the repository root, use `--reference` to replay the published table offline. It unpacks the [recorded benchmark revision](https://github.com/255BITS/patchling/commit/f2585f3431380fcb585fe2857afbc4ea91521fda) from local Git history in a temporary directory. This requires a checkout containing that commit. Your branch and working files stay in place.
 
 ```sh
-node benchmark/rescued/run.js
-node benchmark/rescued/run.js --json > /tmp/rescued-results.json
-diff -u benchmark/rescued/results.json /tmp/rescued-results.json
+node benchmark/rescued/run.js --reference
+results=$(mktemp)
+node benchmark/rescued/run.js --reference --json > "$results"
+diff -u benchmark/rescued/results.json "$results"
 node --test benchmark/rescued/*.test.js
 ```
+
+For the **current checkout**, run `node benchmark/compare/run.js benchmark/rescued/corpus.json`. It scores local edits and counts cases that need a model as deferred. To test the current engine with recorded replies, use `node benchmark/rescued/run.js` without `--reference`. If a repair request has changed, replay stops at the first missing recording. That prevents a reply from being credited to a different prompt.
 
 - [corpus.json](corpus.json) is an array of single-file cases. Each has a stable `id`, an `original` file map, the emitted `patch`, an `expected` file map and `provenance`. Source links, original paths, revisions and applicable license notices are in each record.
 - [results.json](results.json) records each tool's outcome, the cohort and whether smartapply called its model. Join to the corpus by `id`.
@@ -71,6 +76,6 @@ Generation used llama.cpp build 9616 (`f58bad413`), Q4_K_M quantization, tempera
 
 For the 0.5B and 1.5B runs, the environment was `buildEnvironment(original)` and the goal was `provenance.goal`. The 7B run appended `"\nRequested change:\n" + provenance.goal` to that environment and used `"Edit " + filename + " as requested below."` as the goal. Each controlled case includes the source project path and both commits.
 
-Smartapply used the 1.5B weights above as its fallback, temperature 0 and a 4,096-token output limit. To capture missing responses, serve those weights with llama.cpp under the alias `qwen-coder-1.5b` and run `node benchmark/rescued/run.js --record-local http://127.0.0.1:39185/v1`. This opt-in mode contacts loopback only and reuses matching captures. To capture the entire fallback set afresh, start with an empty JSON object in `replies.json` in a scratch checkout. Rerunning model inference can change individual completions. The checked-in recordings reproduce the published run exactly.
+Smartapply used the 1.5B weights above as its fallback, temperature 0 and a 4,096-token output limit. **Use a scratch checkout for recording.** The command rewrites `benchmark/rescued/replies.json` after each batch and removes unused recordings at completion. To capture missing responses, serve those weights with llama.cpp under the alias `qwen-coder-1.5b` and run `node benchmark/rescued/run.js --record-local http://127.0.0.1:39185/v1`. This opt-in mode contacts loopback only and reuses matching captures. To capture the entire fallback set afresh, start with an empty JSON object in `replies.json`. Rerunning model inference can change individual completions.
 
 Redistribution notices are retained in [licenses/](licenses/). Each case lists the grants covering its source material.

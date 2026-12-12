@@ -8,6 +8,8 @@ cargo run --locked --example generate
 
 You should see a unified diff and a French greeting in the preview. The original map and the working directory stay unchanged.
 
+Run `cargo run --locked --example generate -- --help` for the mode choices. Only `--live` alone enables a provider request. The example checks that the preview changed the greeting and contains only a nonempty `greeting.txt`. Read the proposed translation to check its meaning.
+
 ## Use your own client
 
 `model::build_environment(&files)` serializes the full text in path order. Include only files that the provider should receive. `model::generate_diff` passes a `DiffRequest` to your callback once. It returns a proposal for review. The caller chooses whether to apply it.

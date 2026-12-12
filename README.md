@@ -52,13 +52,20 @@ Review the resulting text before accepting a model repair. Use `applyDiff` for a
 
 ### Browser and development setup
 
-A pinned CDN import works in a module script. The browser demos use this published build.
+A pinned CDN import works in a module script. The browser demos use this published build. If you bundle npm 0.3.3 for a browser, esbuild may try to resolve optional Node imports used for disk caching. Pass `--external:node:*` in that case. This checkout loads those built-ins only in Node.
 
 ```js
-import { generateDiff, smartapply } from 'https://esm.sh/patchling@0.3.2';
+import { generateDiff, smartapply } from 'https://esm.sh/patchling@0.3.3';
 ```
 
-From a checkout, import `./src/index.js` or serve `index.html` with a static server. To run the offline suites, use the following commands.
+From a checkout, import `./src/index.js` or run `python3 -m http.server 8000 --bind 127.0.0.1` in the repository root.
+
+- Open [the playground](http://localhost:8000/landing/) for recorded samples. **Run sample** works without a key. Each sample keeps its own edits while the page stays open. **Undo** steps back one change. **Restore sample** restores the original goal and files.
+- Open [the sandbox](http://localhost:8000/) for the local source build. **Generate diff** lets you review a patch. **Apply displayed diff** uses that same patch on a copy. Editing the goal, model or files cancels pending work and clears the old result.
+
+Live runs send your input to NanoGPT. Generation, filtering and repair can incur separate charges. The playground saves its key in browser storage until you sign out. The sandbox keeps its key in memory until sign-out or reload.
+
+Run the offline suites with the following commands.
 
 ```sh
 npm ci
@@ -80,7 +87,7 @@ and reload when the saved credential changes.
 OpenAI-compatible streaming completions must include `[DONE]` or a successful terminal finish
 reason. A truncated stream, malformed JSON data, or text received after the
 terminal choice raises `IncompleteCompletionError`. The same error covers
-`finish_reason: length` and `content_filter` on streaming and non-streaming paths.
+length limits, filtering, explicit errors, cancellations and requests to use a tool on streaming and non-streaming paths.
 Tokens may already have reached `onToken`, so publish file changes only after
 the completion promise resolves. Partial streams are not automatically retried,
 avoiding replay of a possibly billed request.
@@ -97,9 +104,8 @@ their existing behavior.
 
 ## Review changes in an app
 
-The `element` and `react` subpaths are available in the source tree. Use a build
-containing these exports. The element works with native ES modules. React 18+
-is an optional peer for the hook.
+The `element` and `react` subpaths are available in 0.3.3 and in this checkout.
+The element works with native ES modules. React 18+ is an optional peer for the hook.
 
 ```html
 <describe-change></describe-change>
@@ -126,20 +132,25 @@ import { usePatchling } from 'patchling/react';
 function Editor({ initialFiles, apiKey }) {
   const [goal, setGoal] = useState('');
   const edit = usePatchling(initialFiles, { apiKey });
+  const busy = edit.status === 'generating' || edit.status === 'preparing';
   return <>
     <label>Describe a change <input value={goal} onChange={e => {
       setGoal(e.target.value);
       edit.discard();
     }} /></label>
-    <button disabled={!goal.trim()} onClick={() => edit.generate(goal)}>Generate diff</button>
-    <pre>{edit.diff}</pre>
+    <button disabled={busy || !goal.trim()} onClick={() => edit.generate(goal)}>
+      {edit.proposedFiles ? 'Generate a new diff' : 'Generate diff'}
+    </button>
+    {busy && <button onClick={edit.discard}>Stop</button>}
+    {edit.diff && <pre aria-label="Diff" tabIndex={0}>{edit.diff}</pre>}
     {edit.proposedFiles && <section>
       <details><summary>Proposed files</summary><pre>{JSON.stringify(edit.proposedFiles, null, 2)}</pre></details>
       <button onClick={edit.apply}>Apply changes</button>
       <button onClick={edit.discard}>Discard</button>
     </section>}
-    <button disabled={!edit.canUndo} onClick={edit.undo}>Undo</button>
+    <button disabled={!edit.canUndo || busy || !!edit.proposedFiles} onClick={edit.undo}>Undo</button>
     <p role="status">{edit.error || edit.status}</p>
+    <h2>Current files</h2>
     <pre>{JSON.stringify(edit.files, null, 2)}</pre>
   </>;
 }
@@ -148,9 +159,12 @@ function Editor({ initialFiles, apiKey }) {
 Both adapters stream the model response into `diff` while generating. Once
 generation finishes, they extract the diff and run `smartapply` in memory.
 The approval view includes the exact proposed files, including any model
-repair. Approval installs that snapshot. Undo restores the previous file map.
+repair. Generation and repair may incur charges before the review opens.
+Approval installs that snapshot without another model call. Undo restores the previous file map.
 Changing files invalidates a pending preview and undo. Starting another
 request, discarding, or removing the UI invalidates outstanding results.
+In this checkout, changing the API key or provider URL also discards a
+pending change. When you load a different project, pass its files explicitly.
 
 Pass `generateDiff` options through `options`. The key, endpoint, model and token
 limit also apply to `smartapply`. Use `options.apply` for overrides such as a
@@ -181,6 +195,8 @@ Patchling JS · NanoGPT transformations · 2026-12-03 UTC
 
 Configuration comes from environment variables (Node) or `setEnv(...)` overrides (browser). OAuth sign-in sets the API key override for you.
 
+In this checkout, the built-in client checks for a key before sending a request. Pass an empty `apiKey` to prevent reuse of a configured key for one call. Local matching still works. To guarantee a local-only operation, use `applyDiff`. In 0.3.3, a missing key can still send your prompt to the provider.
+
 | Variable | Purpose | Default |
 | --- | --- | --- |
 | `PATCHLING_LLM_API_KEY` | NanoGPT API key (`sk-nano-…`) | — (required for live calls) |
@@ -195,24 +211,40 @@ setEnv('PATCHLING_LLM_API_KEY', 'sk-nano-…'); // browser, no process.env
 
 ## Sign in with NanoGPT (OAuth 2.0 + PKCE)
 
-`src/oauth.js` implements the [NanoGPT OAuth PKCE flow](https://nano-gpt.com/blog/sign-in-with-nanogpt-oauth-pkce) using Web Crypto. In a browser:
+`src/oauth.js` implements the [NanoGPT OAuth PKCE flow](https://nano-gpt.com/blog/sign-in-with-nanogpt-oauth-pkce) using Web Crypto. Serve your app over HTTPS or localhost and allow session storage. Resolve `patchling/oauth` with a bundler or import map. Process the callback on page load and start registration only on a click.
 
-```js
-import { registerClient, beginSignIn, completeSignIn } from 'patchling/oauth';
+```html
+<button id="signin" disabled>Sign in with NanoGPT</button>
+<p id="account" role="status"></p>
+<script type="module">
+  import { registerClient, beginSignIn, completeSignIn } from 'patchling/oauth';
 
-// On page load — finishes the redirect and stores the access token as
-// the PATCHLING_LLM_API_KEY override automatically:
-await completeSignIn();
+  const button = document.querySelector('#signin');
+  const status = document.querySelector('#account');
+  button.onclick = async () => {
+    button.disabled = true;
+    status.textContent = 'Opening NanoGPT…';
+    try {
+      const redirectUri = location.origin + location.pathname;
+      const { client_id } = await registerClient({ clientName: 'My App', redirectUri });
+      await beginSignIn({ clientId: client_id, redirectUri });
+    } catch (error) {
+      status.textContent = error.message;
+      button.disabled = false;
+    }
+  };
 
-// To start sign-in (clientId from a one-time dynamic registration):
-const { client_id } = await registerClient({
-  clientName: 'My App',
-  redirectUri: location.origin + location.pathname,
-});
-await beginSignIn({ clientId: client_id }); // redirects to NanoGPT
+  try {
+    button.hidden = !!(await completeSignIn());
+    status.textContent = button.hidden ? 'Signed in' : 'Signed out';
+  } catch (error) {
+    status.textContent = error.message;
+  }
+  button.disabled = button.hidden;
+</script>
 ```
 
-Low-level helpers are also exported: `generatePkce`, `buildAuthorizeUrl`, `exchangeCodeForToken`, `generateCodeChallenge`.
+The redirect reloads the page, so save drafts first. `completeSignIn()` returns `null` on an ordinary visit. On success it sets the in-memory `PATCHLING_LLM_API_KEY` override for this module instance. Clear it with `setEnv('PATCHLING_LLM_API_KEY', undefined)` when signing out. For repeat sign-ins you can reuse the registered client ID for the same redirect URI. The package also exports `generatePkce`, `buildAuthorizeUrl`, `exchangeCodeForToken` and `generateCodeChallenge`.
 
 ## API
 
@@ -233,15 +265,16 @@ const environment = buildEnvironment(files, {
 The default budget is 128,000 tokens. Exceeding it calls `console.warn` and returns the full environment. Set `onOverBudget: 'error'` to throw a `RangeError`, or `tokenBudget: null` to disable the limit. The optional callback receives the estimate before any warning or error. To reduce the size, pass the decisions from `filterRelevant` or build from its `result.files`.
 
 ### `generateDiff(environment, goal, opts?) → Promise<string>`
-Builds the prompt, calls the LLM, and returns the unified diff extracted from the ` ```diff ` block(s) of the response.
+Builds the prompt, calls the provider and returns the text extracted from fenced `diff` blocks. A complete response with no such block can return an empty string. Check `parseDiffPerFile(diff)` and the actual changes before reporting success. An unrecognized diff can leave the original text unchanged.
 
 - `opts.model`, `opts.temperature`, `opts.maxTokens`, `opts.apiKey`, `opts.baseUrl`, `opts.prepend`, `opts.images`
-- `opts.onToken` — `(text) => void` streaming callback. When provided, the completion is streamed (SSE) and called once per token as it arrives; the returned promise still resolves to the extracted diff. Tokens are the raw model output, which may include prose around the ` ```diff ` block.
+- `opts.onToken` receives raw text chunks over an OpenAI-compatible stream. Use the final returned diff for review. A stream can end in an error after partial text arrives.
+- With the direct `https://api.anthropic.com` endpoint, generation and filtering use the non-streaming Messages API. That request omits `reasoning_effort`. Compatible proxy URLs stay on the configured chat endpoint in this checkout.
 - `opts.callLlm` — inject a custom/mock completion client (used heavily in tests).
 - `opts.onUsage` — optional callback invoked with `{ promptTokens, completionTokens, totalTokens }` after the LLM call completes, so callers can surface cost/usage without changing the `Promise<string>` return type.
 
 ### `filterRelevant(files, task, opts?) → Promise<Result>`
-Opt-in pass for a large file map. Each candidate file is sent with the task to a cheap model that answers `is this file relevant to the task? yes/no`. `result.files` is the `yes` map, in input order, with the original contents. Hand that to `generateDiff`. `smartapply` still takes the full map, so files the diff never mentions are left as they were.
+Opt-in pass for a large file map. The filter sends each eligible file or preview and the task to a model. It keeps a “yes” and also keeps an uncertain answer for review. `result.files` retains the full contents in input order. An empty map lets `generateDiff` work from the goal alone, for example to create a new file. Apply to the full original map to keep untouched files.
 
 ```js
 import { filterRelevant, buildEnvironment, generateDiff, smartapply } from 'patchling';
@@ -256,8 +289,9 @@ const result = await filterRelevant(files, task, {
   // maxTokens: 12000,                      // input-token cap; 0 or null disables
   // onOversize: 'truncate',                // include | exclude | truncate
   // onBinary: 'exclude',                   // include | exclude | truncate
-  onDecision(d) { console.log(d.path, d.decision); },
+  onDecision(d) { console.log(d.path, d.failedOpen ? 'keep?' : d.decision); },
 });
+if (result.failedOpen) throw new Error('Review uncertain decisions before generating.');
 const diff = await generateDiff(buildEnvironment(result.files), task);
 const next = await smartapply(diff, files);
 ```
@@ -270,7 +304,8 @@ const next = await smartapply(diff, files);
 - `opts.ignore` — lockfiles and generated paths are excluded with `skippedReason: "ignored"`. Matching is case-insensitive. `**` crosses directories and `*` does not. `false` classifies every path. An array replaces the default list. The canonical list is `DEFAULT_IGNORE_PATTERNS`: `**/package-lock.json`, `**/yarn.lock`, `**/pnpm-lock.yaml`, `**/bun.lock`, `**/bun.lockb`, `**/npm-shrinkwrap.json`, `**/Cargo.lock`, `**/Gemfile.lock`, `**/poetry.lock`, `**/Pipfile.lock`, `**/composer.lock`, `**/go.sum`, `**/uv.lock`, `**/pdm.lock`, `**/flake.lock`, `**/pubspec.lock`, `**/packages.lock.json`, `**/Package.resolved`, `**/*.min.js`, `**/*.min.mjs`, `**/*.min.css`, `**/*.map`, `**/dist/**`, `**/build/**`, `**/.next/**`, `**/coverage/**`, `**/__pycache__/**`, `**/*.pyc`, `**/*.pyo`, `**/*.generated.*`. The same list is in `test/fixtures/parity/relevance.json`.
 - `opts.maxOutputTokens` caps the completion at 1,024 tokens by default.
 - `opts.reasoningEffort` defaults to `"none"` for `xiaomi/mimo-v2.6-flash` and `xiaomi/mimo-v2.6-pro`, and `"low"` for other IDs. Pass `null` to omit it. If the provider returns a 4xx naming the parameter, the filter retries once without it.
-- `opts.retries` — extra attempts after a timeout, an HTTP 5xx (including 503), or a billing-reservation error (default 2), with exponential backoff.
+- `opts.retries` controls extra attempts with exponential backoff (default 2) after timeouts, HTTP 5xx and billing-reservation errors. This checkout also retries HTTP 429.
+- In this checkout, HTTP 401, 402 or 403 stops new checks and sets `result.rejectedStatus`. Unchecked files are marked `failedOpen` and left uncached. Requests already in flight can finish.
 - `opts.onDecision` — called as each file finishes, in completion order. `result.decisions` stays in input order.
 - `opts.callLlm` — inject a mock client.
 
@@ -290,7 +325,9 @@ On one Flask CLI task (2026-12-03, Flask `182ce3d`), `xiaomi/mimo-v2.6-flash` wi
 ### `smartapply(diffText, files, opts?) → Promise<{ path: content }>`
 Applies a diff to an in-memory file map with per-file, LLM-assisted conflict resolution (runs files concurrently). Handles creation, modification, and deletion; `<think>…</think>` and reasoning preambles are stripped automatically. Returns a **new** map; deleted files are omitted.
 
-JavaScript and Python both raise `SmartApplyError` immediately when a model rewrite fails validation. For a parseable hunk, the model may resolve the named `-` and `+` lines. Other lines must keep their text and order. For example, changing a setting and dropping an unrelated footer rejects the whole call, even if the setting could be recovered from the diff. The caller keeps the original file map.
+JavaScript and Python both raise `SmartApplyError` when a model rewrite fails validation. For a parseable hunk, the rewrite must account for the requested removals and additions. A partial replacement can be refused even if every returned line looks plausible. Other lines must keep their text and order. For example, changing a setting and dropping an unrelated footer rejects the whole call, even if the setting could be recovered from the diff. The caller keeps the original file map.
+
+In this checkout, a failed `smartapply` stops queued repairs and suppresses late stream tokens from other files. Requests already sent can still incur charges. Use `concurrency: 1` to process one file at a time.
 
 A model rewrite of a nonblank file also fails if it is blank or contains less than half the expected non-whitespace text after the diff. Explicit file deletions bypass the model.
 
@@ -303,6 +340,8 @@ The parser accepts Git-quoted UTF-8 paths, spaces, paired mnemonic prefixes, and
 - `opts.onToken` — `(text, path) => void` streaming callback for LLM-resolved files. Files stream concurrently, so calls for different files interleave; use the `path` argument to demultiplex. Files applied by the deterministic fast path emit no tokens.
 - `opts.callLlmForApply` receives the hunk and its source excerpt when the fallback can locate the edit. Return the complete updated excerpt. The excerpt includes up to 60 lines on either side. If a location is ambiguous, the callback receives the original file and its full patch. `onToken` streams the model reply, and `smartapply` returns the assembled, checked file.
 - `opts.forceLlm` sends the whole file directly to the model.
+
+In this checkout, a missing `---` before `a/path` can be recovered when `+++ b/path` and a hunk follow. Explicitly replacing an identifier wins over a reverse rename inferred from stale context. References outside the changed lines stay untouched. Run project checks before saving the result.
 
 **Aider edit blocks.** Pass a relative path on its own line, followed by a fenced SEARCH/REPLACE block or the complete file in a code fence. Wrap paths containing spaces in backticks.
 
@@ -334,7 +373,9 @@ the model's rewrite was accepted. A `deleted` path is omitted from `updated`.
 A `failed` path keeps its original content or stays absent if it was new.
 The `error` field holds the failure message on failure and `null` on success.
 
-### `transform(files, goal, { verify, maxRounds })`
+In this checkout, HTTP 401, 402 or 403 stops new model calls in that batch. Local edits still run, and already started requests can finish. A path needing a skipped repair gets status `failed` with the reason in `error`.
+
+### `transform(files, goal, { verify, maxRounds, signal })`
 
 Generate a diff, apply it in memory, and check the result. This example stops as soon as the generated file is valid JSON with the requested value.
 
@@ -355,6 +396,8 @@ else console.error(result.log.at(-1).error);
 `verify` receives a copy of the latest file map and can be async. Return `true` or `undefined` to pass. Return `false` or a diagnostic string, or throw an error, to request another round. Each retry uses the current files, the original goal and the latest failure. A `SmartApplyError` retries from the last applied files. Provider errors propagate.
 
 `maxRounds` is a positive integer and defaults to 3. The result contains `files`, `verified`, and a `log` of `{ round, diff, error }` entries, numbered from 1. A passing round has `error: null`. On exhaustion, `verified` is false and `files` holds the last applied candidate. Use the optional `generate` and `apply` options objects to configure `generateDiff` and `smartapply` separately.
+
+In this checkout, pass a top-level `signal` to stop the whole loop. Aborting rejects with `AbortError`, including while waiting for `verify`, and prevents another round. If your verifier starts its own work, pass it the same signal to cancel that work too.
 
 ### `applyDiff(files, diffText) → { changed, files }`
 Deterministic, no-LLM patch application (the strict "basic" applier). `changed` is `true` iff something was created, modified, or deleted; `files` is the updated map (equal to the input on failure — no partial writes).
