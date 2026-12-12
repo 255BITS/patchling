@@ -7,6 +7,7 @@
  *   - clean-correct: applied with no LLM and matched the expected output
  *   - clean-wrong:   applied with no LLM but produced WRONG output (silent
  *                    corruption — the dangerous case worth watching)
+ *   - refused:       conflicting file operation, no LLM request
  *   - fallback:      could not apply (returned null) -> would call the LLM
  *
  * Counts are reported per file and per example, broken down by category, plus
@@ -19,7 +20,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
-import { parseDiffPerFile, applyPatchToFile, applyAdaptedIdentifiers, applyChangesOnly, isDeletionPatch } from '../src/applydiff.js';
+import { parseDiffPerFile, applyPatchToFile, applyAdaptedIdentifiers, applyChangesOnly, fileOperation } from '../src/applydiff.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -46,14 +47,14 @@ const normalize = (s) => {
   return (s ?? '').replace(/\n+$/, '\n').replace(/\n$/, '');
 };
 
-const FILE = { cleanCorrect: 0, cleanWrong: 0, fallback: 0 };
+const FILE = { cleanCorrect: 0, cleanWrong: 0, refused: 0, fallback: 0 };
 const byCategory = new Map();
-const exampleOutcomes = { allCleanCorrect: 0, anyFallback: 0, anyWrong: 0 };
+const exampleOutcomes = { allCleanCorrect: 0, anyFallback: 0, anyRefused: 0, anyWrong: 0 };
 const wrongSamples = [];
 
 function catBucket(cat) {
   if (!byCategory.has(cat)) {
-    byCategory.set(cat, { cleanCorrect: 0, cleanWrong: 0, fallback: 0, files: 0 });
+    byCategory.set(cat, { cleanCorrect: 0, cleanWrong: 0, refused: 0, fallback: 0, files: 0 });
   }
   return byCategory.get(cat);
 }
@@ -64,14 +65,22 @@ for (const ex of examples) {
   const patches = parseDiffPerFile(ex.diff);
   const result = { ...(ex.original || {}) };
 
+  let exRefused = false;
   let exFallback = false;
   let exWrong = false;
 
   for (const [path, patch] of patches) {
     bucket.files += 1;
 
-    if (isDeletionPatch(patch)) {
-      // Deletion: always deterministic, no LLM.
+    const original = Object.hasOwn(result, path) ? result[path] : undefined;
+    const operation = fileOperation(original, patch);
+    if (operation === 'conflict') {
+      FILE.refused += 1;
+      bucket.refused += 1;
+      exRefused = true;
+      continue;
+    }
+    if (operation === 'delete') {
       delete result[path];
       const stillThere = Object.prototype.hasOwnProperty.call(ex.expected || {}, path);
       if (stillThere) {
@@ -85,10 +94,9 @@ for (const ex of examples) {
       continue;
     }
 
-    const original = Object.prototype.hasOwnProperty.call(result, path) ? result[path] : '';
-    let applied = applyPatchToFile(original, patch);
+    let applied = operation === 'keep' ? original : applyPatchToFile(original ?? '', patch);
     if (applied === null && smart) {
-      applied = applyAdaptedIdentifiers(original, patch) ?? applyChangesOnly(original, patch);
+      applied = applyAdaptedIdentifiers(original ?? '', patch) ?? applyChangesOnly(original ?? '', patch);
     }
 
     if (applied === null) {
@@ -124,12 +132,17 @@ for (const ex of examples) {
     }
   }
 
+  if (exRefused) exampleOutcomes.anyRefused += 1;
+  if (exRefused !== Boolean(ex.refused)) {
+    console.error(`Unexpected refusal outcome for ${ex.name}: ${exRefused}`);
+    process.exitCode = 1;
+  }
   if (exFallback) exampleOutcomes.anyFallback += 1;
   if (exWrong) exampleOutcomes.anyWrong += 1;
-  if (!exFallback && !exWrong) exampleOutcomes.allCleanCorrect += 1;
+  if (!exRefused && !exFallback && !exWrong) exampleOutcomes.allCleanCorrect += 1;
 }
 
-const totalFiles = FILE.cleanCorrect + FILE.cleanWrong + FILE.fallback;
+const totalFiles = FILE.cleanCorrect + FILE.cleanWrong + FILE.refused + FILE.fallback;
 const pct = (n, d) => (d ? ((100 * n) / d).toFixed(1) + '%' : '—');
 
 console.log(`\nCorpus: ${examples.length} examples, ${totalFiles} file-patches`);
@@ -139,16 +152,18 @@ console.log(`Strategy: ${smart ? 'strict, rename, changes-only' : 'strict'}; exp
 console.log('Per-file deterministic outcome:');
 console.log(`  clean-correct : ${FILE.cleanCorrect}  (${pct(FILE.cleanCorrect, totalFiles)})`);
 console.log(`  clean-WRONG   : ${FILE.cleanWrong}  (${pct(FILE.cleanWrong, totalFiles)})`);
+console.log(`  refused       : ${FILE.refused}  (${pct(FILE.refused, totalFiles)})`);
 console.log(`  fallback->LLM : ${FILE.fallback}  (${pct(FILE.fallback, totalFiles)})\n`);
 
 console.log('Per-example outcome:');
 console.log(`  fully clean & correct (no LLM) : ${exampleOutcomes.allCleanCorrect}  (${pct(exampleOutcomes.allCleanCorrect, examples.length)})`);
+console.log(`  refused a conflicting change   : ${exampleOutcomes.anyRefused}  (${pct(exampleOutcomes.anyRefused, examples.length)})`);
 console.log(`  needed >=1 LLM fallback        : ${exampleOutcomes.anyFallback}  (${pct(exampleOutcomes.anyFallback, examples.length)})`);
 console.log(`  had >=1 silent wrong apply     : ${exampleOutcomes.anyWrong}  (${pct(exampleOutcomes.anyWrong, examples.length)})\n`);
 
 console.log('By category (files):');
 const rows = [...byCategory.entries()].sort((a, b) => a[0].localeCompare(b[0]));
-console.log('  ' + 'category'.padEnd(24) + 'files  correct  wrong  fallback');
+console.log('  ' + 'category'.padEnd(24) + 'files  correct  wrong  refused  fallback');
 for (const [cat, b] of rows) {
   console.log(
     '  ' +
@@ -156,9 +171,12 @@ for (const [cat, b] of rows) {
       String(b.files).padStart(5) +
       String(b.cleanCorrect).padStart(9) +
       String(b.cleanWrong).padStart(7) +
+      String(b.refused).padStart(9) +
       String(b.fallback).padStart(10),
   );
 }
+
+if (reviewed && FILE.cleanWrong) process.exitCode = 1;
 
 if (wrongSamples.length) {
   console.log('\nSample silent-wrong applies (review these — fast path corrupted output):');

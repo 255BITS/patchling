@@ -3,10 +3,11 @@
  *
  * Handles file creations (`--- /dev/null`), deletions (`+++ /dev/null` or
  * "deleted file mode"), standard modifications, headerless LLM diffs, and the
- * `*** Begin Patch` / `*** Update File:` delimiter style.
+ * `*** Begin Patch` envelopes with Add, Update and Delete File directives.
  *
  * @param {string} diffText
  * @returns {Array<[string, string]>} list of [filePath, patch] tuples
+ * @throws {SyntaxError} for ambiguous Git paths, unsupported operations or malformed envelopes
  */
 export function parseDiffPerFile(diffText: string): Array<[string, string]>;
 /** @param {string} diffText @returns {Array<[string,string[]]>} */
@@ -31,6 +32,15 @@ export function applyPatchToFile(originalContent: string, patch: string): string
  * @param {string} patch
  */
 export function isDeletionPatch(patch: string): boolean;
+/**
+ * Check a parsed section before either deterministic replay or model repair.
+ * An explicit creation must not prepend to a populated file. A deletion with
+ * hunks must account for every line, including any local additions.
+ * @param {string | undefined} original Absent paths are already deleted.
+ * @param {string} patch
+ * @returns {'apply' | 'keep' | 'delete' | 'conflict'}
+ */
+export function fileOperation(original: string | undefined, patch: string): "apply" | "keep" | "delete" | "conflict";
 /**
  * Apply a unified diff or path-labelled edit blocks to an in-memory file map.
  *

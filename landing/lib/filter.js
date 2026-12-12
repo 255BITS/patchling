@@ -31,15 +31,28 @@ export const DEFAULT_FILTER_MAX_BYTES = 200_000;
 /** Input-token cap (`ceil(code points / 4)`). `0` or `null` disables it. */
 export const DEFAULT_FILTER_MAX_TOKENS = 12_000;
 
-/**
- * Completion cap for the yes/no call. High enough that a reasoning model's
- * scratchpad does not consume the whole answer. `reasoning_effort` is also
- * sent as `low`.
- */
+/** Completion cap shared by all yes/no calls. */
 export const DEFAULT_FILTER_MAX_OUTPUT_TOKENS = 1024;
 
-/** Sent on the filter call so reasoning models keep the yes/no inside the budget. */
-export const DEFAULT_FILTER_REASONING_EFFORT = 'low';
+/** Effort used with DEFAULT_FILTER_MODEL. MiMo 2.6 Flash and Pro support none or high. */
+export const DEFAULT_FILTER_REASONING_EFFORT = 'none';
+
+/**
+ * Match exact catalog IDs so custom and thinking variants retain their defaults.
+ * @param {string} model
+ * @param {string | null} [effort]
+ * @returns {string | null}
+ */
+function resolveReasoningEffort(model, effort) {
+  if (effort === undefined) {
+    return model === 'xiaomi/mimo-v2.6-flash' || model === 'xiaomi/mimo-v2.6-pro'
+      ? DEFAULT_FILTER_REASONING_EFFORT : 'low';
+  }
+  if (effort !== null && typeof effort !== 'string') {
+    throw new TypeError('reasoningEffort must be a string or null');
+  }
+  return effort || null;
+}
 
 /**
  * Bumped when the prompt or the yes/no contract changes so an old judgment is
@@ -151,6 +164,7 @@ const SYSTEM_PROMPT = (
  * @property {string | null} [error]
  * @property {boolean} [failed_open]
  * @property {string} [cache_key]
+ * @property {string} [rejected_effort] effort rejected before a successful retry without it
  */
 
 /** @typedef {{ version: number, hostname: string, pid_scope: string | null, pid: number, token: string, ticket: number }} CacheClaim */
@@ -320,7 +334,7 @@ export class RelevanceCache {
    * @param {'full' | 'truncated' | 'binary'} [fields.mode] default `full`
    * @param {string} [fields.note] exact preview note, or empty
    * @param {number} [fields.maxOutputTokens]
-   * @param {string | null} [fields.reasoningEffort] effort actually sent
+   * @param {string | null} [fields.reasoningEffort] model default unless supplied, `null` for omission
    * @param {number | string} [fields.promptVersion]
    * @returns {Promise<string>}
    */
@@ -332,9 +346,7 @@ export class RelevanceCache {
     const tokenLimit = String(
       fields.maxOutputTokens === undefined ? DEFAULT_FILTER_MAX_OUTPUT_TOKENS : fields.maxOutputTokens,
     );
-    const effort = fields.reasoningEffort == null || fields.reasoningEffort === undefined
-      ? ''
-      : String(fields.reasoningEffort);
+    const effort = resolveReasoningEffort(model, fields.reasoningEffort) ?? '';
     const task = String(fields.task ?? fields.intent ?? '');
     const path = String(fields.path);
     const mode = fields.mode == null || fields.mode === undefined ? 'full' : String(fields.mode);
@@ -1260,7 +1272,7 @@ function rejectSnakeCaseOptions(opts) {
  * @param {'include' | 'exclude' | 'truncate'} [opts.onOversize] default `truncate`
  * @param {'include' | 'exclude' | 'truncate'} [opts.onBinary] default `exclude`
  * @param {number} [opts.maxOutputTokens] completion cap (default {@link DEFAULT_FILTER_MAX_OUTPUT_TOKENS})
- * @param {string | null} [opts.reasoningEffort] default {@link DEFAULT_FILTER_REASONING_EFFORT}; `null` omits it
+ * @param {string | null} [opts.reasoningEffort] defaults to `none` for MiMo 2.6 Flash and Pro, `low` otherwise. Pass `null` to omit it.
  * @param {number} [opts.retries] extra attempts after a timeout, HTTP 5xx, or a billing-reservation error (default 2). A 4xx that names `reasoning_effort` is retried once without that parameter and does not consume one of these attempts.
  * @param {number} [opts.retryBaseMs] backoff base in ms (default 200, doubles, capped at 30s)
  * @param {boolean | string[] | null} [opts.ignore] lockfile and generated-file patterns.
@@ -1295,14 +1307,12 @@ export async function filterRelevant(files, task, opts = {}) {
   const maxOutputTokens = opts.maxOutputTokens === undefined
     ? DEFAULT_FILTER_MAX_OUTPUT_TOKENS
     : opts.maxOutputTokens;
-  const reasoningEffort = opts.reasoningEffort === undefined
-    ? DEFAULT_FILTER_REASONING_EFFORT
-    : opts.reasoningEffort;
   const retries = resolveRetries(opts.retries);
   const retryBaseMs = opts.retryBaseMs === undefined ? 200 : Math.max(0, Number(opts.retryBaseMs) || 0);
   const ignorePatterns = resolveIgnore(opts.ignore);
 
   const model = resolveFilterModel(opts.model);
+  const configuredEffort = resolveReasoningEffort(model, opts.reasoningEffort);
   const store = resolveCache(opts.cache);
   const callLlm = opts.callLlm || defaultCallLlm;
   const apiKey = opts.apiKey == null ? resolveApiKey(undefined) : opts.apiKey;
@@ -1425,8 +1435,6 @@ export async function filterRelevant(files, task, opts = {}) {
     }
   }
 
-  const configuredEffort = reasoningEffort || null;
-
   /**
    * Key for a lookup before the call, using the configured reasoning effort.
    * @param {PendingFile} item
@@ -1448,8 +1456,8 @@ export async function filterRelevant(files, task, opts = {}) {
   }
 
   /**
-   * The configured effort is tried first. A judgment stored after the
-   * provider rejected that parameter lives under the empty effort.
+   * A retry without the parameter can satisfy the same rejected setting.
+   * An explicitly omitted effort must not mask a later override.
    * @param {PendingFile} item
    * @returns {Promise<{ hit: RelevanceCacheRecord, key: string } | null>}
    */
@@ -1461,7 +1469,9 @@ export async function filterRelevant(files, task, opts = {}) {
     if (configuredEffort) {
       const fallbackKey = await keyFor(item, null);
       const fallback = await readCache(fallbackKey);
-      if (fallback && reusableHit(fallback)) return { hit: fallback, key: fallbackKey };
+      if (fallback?.rejected_effort === configuredEffort && reusableHit(fallback)) {
+        return { hit: fallback, key: fallbackKey };
+      }
     }
     return null;
   }
@@ -1602,6 +1612,7 @@ export async function filterRelevant(files, task, opts = {}) {
         error: null,
         cache_key: storeKey,
         failed_open: false,
+        ...(strippedEffort ? { rejected_effort: configuredEffort } : {}),
       };
       try {
         await withSignal(signal, () => cachePut(store, storeKey, record));

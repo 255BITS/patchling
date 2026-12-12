@@ -37,6 +37,8 @@ test('extractDiffBlocks force-closes an unterminated block', () => {
 test('stripThinkTags removes an unterminated <think> tag', () => {
   assert.equal(stripThinkTags('before<think>never closed'), 'before');
   assert.equal(stripThinkTags('<think>a</think>\nkept'), 'kept');
+  const markdown = '\n  > Reasoning about edits\n';
+  assert.equal(stripThinkTags(markdown + '<think>never closed', true), markdown);
 });
 
 test('smartapply does not leak an unclosed think block into a file', async () => {
@@ -44,5 +46,5 @@ test('smartapply does not leak an unclosed think block into a file', async () =>
   const mock = async () => 'def x():\n    pass\n<think>leaking reasoning with no close';
   // forceLlm: this exercises the LLM think-stripping path, not the fast path.
   const updated = await smartapply(diff, { 'x.py': 'old\n' }, { callLlmForApply: mock, forceLlm: true });
-  assert.equal(updated['x.py'], 'def x():\n    pass');
+  assert.equal(updated['x.py'], 'def x():\n    pass\n');
 });

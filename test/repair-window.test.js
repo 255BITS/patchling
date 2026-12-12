@@ -111,3 +111,34 @@ test('an out-of-diff region fails the detailed path without changing the origina
   assert.equal(result.results[0].status, 'failed');
   assert.equal(result.files['settings.ini'], source);
 });
+
+test('full-file repairs retain indentation, blank rows, trailing spaces and exact EOF', async () => {
+  for (const [prefix, eol, suffix] of [
+    ['', '\n', '\n'],
+    ['\r\n', '\r\n', '\r\n\r\n'],
+    ['\n\n', '\n', ''],
+    ['\r', '\r', '\r'],
+  ]) {
+    const original = prefix + '    export const timeout = 3000;' + eol + '    keep();  ' + suffix;
+    const expected = original.replace('3000', '5000');
+    const row = 1 + (prefix.match(/\r\n|[\r\n]/g)?.length ?? 0);
+    const diff = header + `@@ -${row} +${row} @@\n-    export const timeout = 2500;\n+    export const timeout = 5000;\n`;
+    for (const response of [
+      expected,
+      '  <think>notes</think>' + eol + expected,
+      '> Reasoning\nnotes\nReasoned for 3 seconds' + eol + expected,
+      '> Reasoning\nnotes\nReasoned for 3 seconds' + eol + '  <think>more</think>' + eol + expected,
+      expected + '<think>unfinished',
+    ]) {
+      for (const forceLlm of [false, true]) {
+        let calls = 0;
+        const result = await smartapply(diff, { 'settings.ini': original }, {
+          forceLlm,
+          callLlmForApply: async () => { calls++; return response; },
+        });
+        assert.equal(calls, 1);
+        assert.equal(result['settings.ini'], expected);
+      }
+    }
+  }
+});

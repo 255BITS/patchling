@@ -81,8 +81,7 @@ test('wrong context: a model result that already respects +/- lines is kept', as
     forceLlm: true,
     callLlmForApply: async () => good,
   });
-  // stripThinkTags trims; the exact model text (not a rebuilt file) is kept.
-  assert.equal(result['cfg.py'], good.trim());
+  assert.equal(result['cfg.py'], good);
 });
 
 test('refuses to write when the model corrupts the file and the diff cannot be anchored', async () => {
@@ -148,7 +147,7 @@ test('hard_moved_block: indent-shifted class method is accepted, not refused', a
   assert.ok(result['calc.py'].includes("            s += it.price * it.qty * (1 - getattr(it, 'discount', 0))"));
   assert.ok(result['calc.py'].includes('def total(self, items)'));
   assert.ok(!result['calc.py'].includes('def total(items)'));
-  assert.equal(result['calc.py'], corrected.trim());
+  assert.equal(result['calc.py'], corrected);
 });
 
 test('hard_moved_block: deleting unrelated lines is still a violation', async () => {

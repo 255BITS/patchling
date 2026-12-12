@@ -8,7 +8,7 @@ import { runInNewContext } from 'node:vm';
 import { execFile, spawnSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { syncBuiltinESMExports } from 'node:module';
-import { RelevanceCache } from '../src/filter.js';
+import { filterRelevant, RelevanceCache } from '../src/filter.js';
 
 const exec = promisify(execFile);
 const moduleUrl = new URL('../src/filter.js', import.meta.url).href;
@@ -221,4 +221,39 @@ cache.flush()
   await Promise.all(writers);
   const restored = new RelevanceCache(path);
   for (const key of ['n1', 'n2', 'p1', 'p2']) assert.equal((await restored.get(key)).raw, key);
+});
+
+test('Python and Node reuse model defaults, overrides and rejected-effort retries', {
+  skip: !process.env.PATCHLING_PY_SOURCE,
+}, async (t) => {
+  const { path } = await fixture(t);
+  const model = 'xiaomi/mimo-v2.6-flash';
+  const files = { 'café.py': 'body' };
+  const opts = { model, cache: path, apiKey: 'test', callLlm: async () => ({
+    choices: [{ message: { content: 'yes' } }],
+  }) };
+  await filterRelevant(files, 'edit', opts);
+  const pythonSource = resolve(process.env.PATCHLING_PY_SOURCE);
+  const python = `
+import sys
+from patchling import filter_relevant
+def classify(reasoning_effort, **kwargs):
+    if reasoning_effort == 'high':
+        raise ValueError('400 unsupported reasoning_effort')
+    return {'choices': [{'message': {'content': 'no'}}]}
+opts = dict(model=sys.argv[2], cache=sys.argv[1], api_key='test', call_llm=classify)
+files = {'café.py': 'body'}
+initial = filter_relevant(files, 'edit', **opts)
+assert initial.files == files and initial.decisions[0].cached
+retry = filter_relevant(files, 'edit', reasoning_effort='high', **opts)
+assert not retry.files and not retry.decisions[0].cached and not retry.errors
+`;
+  await exec(process.env.PATCHLING_PYTHON || 'python3', ['-c', python, path, model], {
+    cwd: pythonSource, env: { ...process.env, PYTHONPATH: pythonSource },
+  });
+  for (const reasoningEffort of ['high', null, 'none']) {
+    const result = await filterRelevant(files, 'edit', { ...opts, reasoningEffort, apiKey: '' });
+    assert.equal(result.decisions[0].cached, true);
+    assert.deepEqual(result.files, reasoningEffort === 'none' ? files : {});
+  }
 });

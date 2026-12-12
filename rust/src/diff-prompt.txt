@@ -1,0 +1,11 @@
+Return a unified diff that git apply can read. Use relative paths, both file headers and accurate hunk counts. Include unchanged context when available.
+```diff
+diff --git a/file.py b/file.py
+--- a/file.py
++++ b/file.py
+@@ -1,2 +1,2 @@
+-def old():
++def new():
+     return 42
+```
+Use --- /dev/null to create a file and +++ /dev/null to delete one. A deletion must remove the entire original file. Preserve unrelated text and final newlines.

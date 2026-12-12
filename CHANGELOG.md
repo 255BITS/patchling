@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## [0.3.3] — Unreleased
+
+- Generation and repair default to `xiaomi/mimo-v2.6-flash`. Set `PATCHLING_MODEL` to keep your previous choice. The generation prompt now includes a valid Git hunk. Markdown fences in hunk context and literal carriage returns survive extraction.
+- The relevance filter requests `none` for MiMo 2.6 Flash and Pro and `low` for other models. Override with `reasoningEffort` or pass `null` to omit it. Python and Node share cache entries for matching effective settings.
+- Stale deletion hunks and conflicting file creations fail before model repair. The parser handles ordered Add, Update and Delete directives and Git-quoted filenames. Conflicting headers, unsupported file renames and binary patches can now raise `SyntaxError` in `parseDiffPerFile`.
+- Full-file repairs preserve indentation, blank lines and the final newline in the returned code.
+- A source-only [Rust crate](rust/README.md) now supports local patch application, opt-in recovery of unique replacements with stale context, injected completions and optional HTTP generation. Its tests use the same exact-output fixtures as the JavaScript and Python libraries. Rust stays outside the npm tarball.
 
 - `smartapply` now throws `SmartApplyError` as soon as a model rewrite fails
   validation, including when a deterministic replay could recover the change.

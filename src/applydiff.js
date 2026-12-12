@@ -7,10 +7,12 @@
 import { applyEditBlocks, isParsedEditBlock, readEditBlocks } from './editblocks.js';
 import { extractDiffBlocks, splitLines } from './text.js';
 
-// Git frames patches with LF. A CR in a body row is file data when the
-// headers use LF. Uniformly CRLF- or CR-framed patches still use logical lines.
+// Git frames patches with LF. Indexed Git hunks write literal line endings
+// even for LF-only insertions into a CRLF file. Uniformly CRLF- or CR-framed
+// patches and LF-only model edits still use logical lines.
+const INDEX_LINE = /^index [0-9a-f]+\.\.[0-9a-f]+(?: [0-7]+)?$/m;
 function hasLiteralCR(patch) {
-  return patch.includes('\r') && /^(?:diff --git |--- |@@)[^\r\n]*\n/m.test(patch);
+  return (patch.includes('\r') || INDEX_LINE.test(patch)) && /^(?:diff --git |--- |@@)[^\r\n]*\n/m.test(patch);
 }
 
 function contentLines(text, literalCR) {
@@ -25,10 +27,11 @@ function contentLines(text, literalCR) {
  *
  * Handles file creations (`--- /dev/null`), deletions (`+++ /dev/null` or
  * "deleted file mode"), standard modifications, headerless LLM diffs, and the
- * `*** Begin Patch` / `*** Update File:` delimiter style.
+ * `*** Begin Patch` envelopes with Add, Update and Delete File directives.
  *
  * @param {string} diffText
  * @returns {Array<[string, string]>} list of [filePath, patch] tuples
+ * @throws {SyntaxError} for ambiguous Git paths, unsupported operations or malformed envelopes
  */
 export function parseDiffPerFile(diffText) {
   return parsePatchGroups(diffText).map(([path, sections]) => {
@@ -51,6 +54,132 @@ function groupSections(diffs) {
   return Array.from(groups);
 }
 
+// Git quotes path bytes with C escapes. Consecutive octal escapes form one
+// UTF-8 sequence. A replacement character could select a different file.
+function decodePath(label) {
+  if (!label || label.includes('\0')) throw new SyntaxError('Invalid Git path');
+  if (!label.startsWith('"')) return label;
+  if (!/^"(?:[^"\\]|\\(?:[abtnvfr"\\]|[0-3][0-7]{2}))*"$/.test(label)) {
+    throw new SyntaxError('Invalid quoted Git path');
+  }
+  const escapes = { a: '\x07', b: '\b', t: '\t', n: '\n', v: '\v', f: '\f', r: '\r', '"': '"', '\\': '\\' };
+  const path = label.slice(1, -1).replace(/(?:\\[0-3][0-7]{2})+|\\./g, escape => {
+    if (escape.length === 2) return escapes[escape[1]];
+    const bytes = Uint8Array.from(escape.slice(1).split('\\'), value => parseInt(value, 8));
+    try {
+      return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+    } catch {
+      throw new SyntaxError('Invalid UTF-8 in quoted Git path');
+    }
+  });
+  if (!path || path.includes('\0')) throw new SyntaxError('Invalid quoted Git path');
+  return path;
+}
+
+// Git's diff.mnemonicPrefix names the two sides according to what is
+// compared (e.g. index vs. worktree). Only strip those prefixes as a pair.
+const gitPrefixes = new Set(['ab', 'ba', 'iw', 'wi', 'ci', 'ic', 'cw', 'wc', '12', '21']);
+
+function gitHeader(line) {
+  const git = line.startsWith('diff --git ');
+  if (!git && !(line.startsWith('a/') && line.includes(' b/'))) return null;
+  const names = git ? line.slice('diff --git '.length) : line;
+  // Git leaves spaces unquoted. The separator for a same-path edit is in
+  // the middle, even if the path contains another literal " b/".
+  const mid = (names.length - 1) / 2;
+  const pair = names[mid] === ' ' ? [names.slice(0, mid), names.slice(mid + 1)] : names.trim().split(/\s+/);
+  if (pair.length !== 2) throw new SyntaxError('Ambiguous Git paths or unsupported rename');
+  const [from, to] = pair.map(decodePath);
+  if (from[1] === '/' && to[1] === '/' && gitPrefixes.has(from[0] + to[0])
+      && from.length > 2 && from.slice(2) === to.slice(2)) {
+    return { path: to.slice(2), from, to };
+  }
+  if (from && from === to) return { path: from, from, to }; // git diff --no-prefix
+  throw new SyntaxError('Mismatched Git paths or unsupported rename');
+}
+
+function unifiedTarget(from, to, git) {
+  function nameOf(match) {
+    const raw = git || match[2] ? match[1] : match[1].trimEnd();
+    const name = decodePath(raw);
+    if (name === '/dev/null' && raw !== name) throw new SyntaxError('Unexpected quoted /dev/null');
+    return name;
+  }
+  const source = nameOf(from), dest = nameOf(to);
+  const target = dest === '/dev/null' ? source : dest;
+  if (!target || target === '/dev/null') throw new SyntaxError('Missing file path in unified diff');
+  const stripPrefix = name => name.replace(/^[ab]\//, '');
+  if (git) {
+    const matches = (name, expected) => name === '/dev/null' || name === expected || stripPrefix(name) === git.path
+      || name === git.path;
+    if (!matches(source, git.from) || !matches(dest, git.to)) {
+      throw new SyntaxError('Conflicting Git and unified diff paths');
+    }
+    return git.path;
+  }
+  if (/^[ab]\//.test(source) && /^[ab]\//.test(dest) && stripPrefix(source) !== stripPrefix(dest)) {
+    throw new SyntaxError('Conflicting paths in file headers');
+  }
+  if (!stripPrefix(target)) throw new SyntaxError('Missing file path in unified diff');
+  return stripPrefix(target);
+}
+
+// Translate envelope operations into the same sections as unified diffs.
+// Parse the entire input before applying anything, so a malformed directive
+// cannot leave a previous operation (particularly Delete File) in effect.
+function parseEnvelopes(lines) {
+  /** @type {Array<[string, string]>} */
+  const diffs = [];
+  let inside = false, operation = null, path = null, body = [];
+  function finish() {
+    if (operation === 'Add') {
+      if (body.some(line => !line.startsWith('+'))) throw new SyntaxError('Expected + lines in Add File');
+      const header = `--- /dev/null\n+++ b/${path}`;
+      // In an Add File envelope each + is a required marker. Carry that
+      // information through the public patch string for literal + lines.
+      const label = body.some(doubledPlus) ? ' *** Add File' : '';
+      const hunk = body.length ? `\n@@ -0,0 +1,${body.length} @@${label}\n${body.join('\n')}` : '';
+      diffs.push([path, header + hunk]);
+    } else if (operation === 'Delete') {
+      if (body.length) throw new SyntaxError('Unexpected Delete File contents');
+      diffs.push([path, `--- a/${path}\n+++ /dev/null`]);
+    } else if (operation === 'Update') {
+      if (!body.some(line => /^[-+]/.test(line))) throw new SyntaxError('Empty Update File');
+      if (!body[0].startsWith('@@')) body.unshift('@@');
+      diffs.push([path, body.join('\n')]);
+    }
+    operation = path = null;
+    body = [];
+  }
+  for (const line of lines) {
+    const marker = line.trimEnd();
+    if (marker === '*** Begin Patch') {
+      if (inside) throw new SyntaxError('Nested Begin Patch');
+      inside = true;
+    } else if (inside) {
+      const directive = /^\*\*\* (Add|Delete|Update) File:(.*)$/.exec(marker);
+      if (marker === '*** End Patch') {
+        finish();
+        inside = false;
+      } else if (directive) {
+        finish();
+        operation = directive[1];
+        path = directive[2].trim();
+        if (!path || /[\t\0]/.test(path)) throw new SyntaxError('Invalid file path in patch envelope');
+      } else if (marker === '*** End of File' && operation === 'Update') {
+        continue;
+      } else if (!operation || marker.startsWith('***')) {
+        throw new SyntaxError('Unexpected patch directive');
+      } else {
+        // Envelope hunk labels may name a function instead of line numbers.
+        body.push(line.startsWith('@@') && !HUNK_HEADER_RE.test(line) ? '@@' : line);
+      }
+    }
+  }
+  if (inside) throw new SyntaxError('Missing End Patch');
+  return groupSections(diffs);
+}
+
 /** @param {string} diffText @returns {Array<[string,string[]]>} */
 export function parsePatchGroups(diffText) {
   const edits = readEditBlocks(diffText);
@@ -68,6 +197,7 @@ export function parsePatchGroups(diffText) {
   }
 
   const lines = contentLines(diffText, hasLiteralCR(diffText));
+  if (lines.some(line => line.trimEnd() === '*** Begin Patch')) return parseEnvelopes(lines);
   /** @type {Array<[string, string]>} */
   const diffs = [];
   let path = null;
@@ -77,7 +207,7 @@ export function parsePatchGroups(diffText) {
 
   function finish() {
     if (path !== null) {
-      if (implicitDeletion) {
+      if (implicitDeletion && section[1] !== '+++ /dev/null') {
         section.splice(1, 0, '+++ /dev/null');
       }
       diffs.push([path, section.join('\n')]);
@@ -87,47 +217,18 @@ export function parsePatchGroups(diffText) {
     implicitDeletion = false;
   }
 
-  if (lines.some(line => line.trimEnd() === '*** Begin Patch')) {
-    let envelope = null;
-    for (const line of lines) {
-      const marker = line.trimEnd();
-      if (marker === '*** Begin Patch') {
-        envelope = [];
-        path = null;
-        section = [];
-      } else if (envelope !== null) {
-        if (marker === '*** End Patch' || marker.startsWith('*** Update File:')) {
-          if (path !== null) envelope.push([path, section.join('\n')]);
-          section = [];
-          if (marker === '*** End Patch') {
-            for (const entry of envelope) diffs.push(entry);
-            envelope = null;
-            path = null;
-          } else {
-            path = marker.slice('*** Update File:'.length).trim();
-          }
-        } else {
-          section.push(line);
-        }
-      }
-    }
-    return groupSections(diffs);
-  }
-
-  const gitHeader = /^(?:diff --git\s+)?a\/[^ ]+\s+b\/(.+?)\s*$/;
-  const stripPrefix = name => name.replace(/^[ab]\//, '');
-  let gitPreamble = false;
+  let gitPreamble = null;
   let inHunk = false;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    const git = line.match(gitHeader);
-    if (git) {
+    const git = gitHeader(line);
+    if (git !== null) {
       finish();
-      path = git[1];
-      gitPreamble = true;
+      path = git.path;
+      gitPreamble = git;
       inHunk = false;
     } else if (line.startsWith('@@')) {
-      gitPreamble = false;
+      gitPreamble = null;
       inHunk = true;
       // Within a counted hunk even paired ---/+++ lines can be payload.
       const end = countedHunkEnd(lines, i);
@@ -138,18 +239,20 @@ export function parsePatchGroups(diffText) {
         continue;
       }
     } else {
+      if (gitPreamble && /^(?:(?:rename|copy) (?:from|to) |GIT binary patch|Binary files )/.test(line)) {
+        throw new SyntaxError('Unsupported Git rename, copy or binary patch');
+      }
       if (gitPreamble && /^deleted file mode [0-7]+$/.test(line)) implicitDeletion = true;
-      const from = line.match(/^-{2,3}\s+([^\t]+)/);
-      const to = lines[i + 1]?.match(/^\+{2,3}\s+([^\t]+)/);
+      const from = line.match(/^-{2,3}\s+([^\t]+)(\t?)/);
+      const to = lines[i + 1]?.match(/^\+{2,3}\s+([^\t]+)(\t?)/);
       // LLMs also emit bare @@ or inaccurate counts. In that case a new
       // header pair is recognizable by the hunk which follows it.
       if (from && to && (!inHunk || lines[i + 2]?.startsWith('@@'))) {
         if (!gitPreamble) finish();
-        const dest = to[1].trim();
-        path = stripPrefix(dest === '/dev/null' ? from[1].trim() : dest);
+        path = unifiedTarget(from, to, gitPreamble);
         implicitDeletion = false;
         section.push(line, lines[++i]);
-        gitPreamble = false;
+        gitPreamble = null;
         inHunk = false;
         continue;
       }
@@ -161,6 +264,15 @@ export function parsePatchGroups(diffText) {
 }
 
 const HUNK_HEADER_RE = /^@@(?: -(\d+)(?:,(\d+))?)?(?: \+(\d+)(?:,(\d+))?)? @@/;
+
+const doubledPlus = line => line.startsWith('++') && !line.startsWith('+++');
+function hasGitIndex(lines) {
+  for (const line of lines) {
+    if (line.startsWith('@@')) break;
+    if (INDEX_LINE.test(line)) return true;
+  }
+  return false;
+}
 
 // With zero old lines, the coordinate names the line *before* the insertion.
 function hunkOffset(header) {
@@ -214,16 +326,22 @@ function joinOutput(rows, unterminated, literalCR) {
  * @returns {string | null} the patched content, or null if the patch fails
  */
 export function applyPatchToFile(originalContent, patch) {
-  const sections = repeatedSections(patch);
-  if (sections) {
-    let content = originalContent;
-    for (const section of sections) {
-      content = deletionSection(section) ? '' : applySinglePatch(content, section);
-      if (content === null) return null;
-    }
-    return content;
+  let sections;
+  try {
+    sections = singleFileSections(patch);
+  } catch (error) {
+    if (error instanceof SyntaxError) return null;
+    throw error;
   }
-  return applySinglePatch(originalContent, patch);
+  let content = originalContent;
+  for (const section of sections) {
+    const action = fileOperation(content, section);
+    if (action === 'conflict') return null;
+    if (action === 'delete') content = undefined;
+    if (action === 'apply') content = applySinglePatch(content ?? '', section);
+    if (content === null) return null;
+  }
+  return content ?? '';
 }
 
 function applySinglePatch(originalContent, patch) {
@@ -234,6 +352,7 @@ function applySinglePatch(originalContent, patch) {
   const literalCR = hasLiteralCR(patch);
   const originalLines = contentLines(originalContent || '', literalCR);
   const patchLines = contentLines(patch, literalCR);
+  const indexed = hasGitIndex(patchLines);
 
   // Parse the patch into hunks: { hint, ops: [{ kind, text }] } where kind is
   // 'context' | 'del' | 'add'.
@@ -267,7 +386,7 @@ function applySinglePatch(originalContent, patch) {
           if (ops.length) ops[ops.length - 1].noNewline = true;
         } else if (pline.startsWith(' ')) {
           ops.push({ kind: 'context', text: pline.slice(1) });
-        } else if (pline.startsWith('++') && !pline.startsWith('+++')) {
+        } else if (doubledPlus(pline) && !indexed && !line.endsWith('@@ *** Add File')) {
           // A `++`-prefixed body line is ambiguous: it may be a malformed
           // double-plus addition (LLM emitted `++foo` meaning "add foo") or a
           // legitimate addition of a line whose content itself starts with
@@ -411,10 +530,11 @@ function applySinglePatch(originalContent, patch) {
 
 // parseDiffPerFile exposes one joined string per path. Low-level consumers
 // can pass that string back to the single-file APIs without losing boundaries.
-function repeatedSections(patch) {
-  if (!/^(?:diff --git |---?\s|a\/|\*\*\* Begin Patch)/.test(patch)) return null;
+function singleFileSections(patch) {
+  if (!/^(?:diff --git |---?\s|a\/|\*\*\* Begin Patch)/.test(patch)) return [patch];
   const groups = parsePatchGroups(patch);
-  return groups.length === 1 && groups[0][1].length > 1 ? groups[0][1] : null;
+  if (groups.length > 1) throw new SyntaxError('Expected a single-file patch');
+  return groups[0]?.[1] ?? [patch];
 }
 
 /**
@@ -422,17 +542,64 @@ function repeatedSections(patch) {
  * @param {string} patch
  */
 export function isDeletionPatch(patch) {
-  const sections = repeatedSections(patch);
-  return deletionSection(sections ? sections.at(-1) : patch);
+  return sectionKind(singleFileSections(patch).at(-1)) === 'delete';
 }
 
-function deletionSection(patch) {
-  if (isParsedEditBlock(patch)) return false;
+const DELETE_HEADER = /^\+{2,3}[ \t]+\/dev\/null(?:\t.*| *)$/;
+
+function sectionKind(patch) {
+  if (isParsedEditBlock(patch) || readEditBlocks(patch, true) !== null) return 'edit';
+  let create = false;
   for (const line of splitLines(patch)) {
     if (line.startsWith('@@')) break;
-    if (/^\+{2,3}[ \t]+\/dev\/null(?:\t.*| *)$/.test(line)) return true;
+    if (DELETE_HEADER.test(line)) return 'delete';
+    if (/^-{2,3}[ \t]+\/dev\/null(?:\t.*| *)$/.test(line) || /^new file mode [0-7]+$/.test(line)) create = true;
   }
-  return false;
+  return create ? 'create' : 'edit';
+}
+
+function matchesDeletion(original, patch) {
+  const lines = contentLines(patch, hasLiteralCR(patch));
+  const start = lines.findIndex(line => line.startsWith('@@'));
+  if (start < 0) {
+    // A metadata-only Git deletion describes an empty file. A standalone
+    // /dev/null header is an explicit delete command only without a body.
+    if (lines.some(line => /^deleted file mode [0-7]+$/.test(line))) return original === '';
+    return lines.slice(lines.findIndex(line => DELETE_HEADER.test(line)) + 1).every(line => !line.trim());
+  }
+  if (applySinglePatch(original, patch) !== '') return false;
+  // A Git index line signals a literal patch. In contrast to a model edit,
+  // reject a stale deletion even if only the file's terminator changed.
+  if (!hasGitIndex(lines)) return true;
+  const removed = [];
+  for (let i = start; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.startsWith('@@')) continue;
+    if (line.startsWith('-')) removed.push(line.slice(1) + '\n');
+    else if (line === '\\ No newline at end of file' && removed.length && i === lines.length - 1) {
+      removed[removed.length - 1] = removed.at(-1).slice(0, -1);
+    } else return false;
+  }
+  return removed.join('') === original;
+}
+
+/**
+ * Check a parsed section before either deterministic replay or model repair.
+ * An explicit creation must not prepend to a populated file. A deletion with
+ * hunks must account for every line, including any local additions.
+ * @param {string | undefined} original Absent paths are already deleted.
+ * @param {string} patch
+ * @returns {'apply' | 'keep' | 'delete' | 'conflict'}
+ */
+export function fileOperation(original, patch) {
+  const kind = sectionKind(patch);
+  if (kind === 'delete') {
+    return original === undefined || matchesDeletion(original, patch) ? 'delete' : 'conflict';
+  }
+  if (kind === 'create' && original) {
+    return applySinglePatch('', patch) === original ? 'keep' : 'conflict';
+  }
+  return 'apply';
 }
 
 /**
@@ -445,7 +612,13 @@ function deletionSection(patch) {
  *   `files` is a new map; on failure it equals the input (no partial changes).
  */
 export function applyDiff(files, diffText) {
-  const filePatches = parsePatchGroups(diffText);
+  let filePatches;
+  try {
+    filePatches = parsePatchGroups(diffText);
+  } catch (error) {
+    if (error instanceof SyntaxError) return { changed: false, files: { ...files } };
+    throw error;
+  }
   if (!filePatches.length) {
     return { changed: false, files: { ...files } };
   }
@@ -455,7 +628,10 @@ export function applyDiff(files, diffText) {
 
   for (const [filePath, sections] of filePatches) {
     for (const patch of sections) {
-      if (deletionSection(patch)) {
+      const action = fileOperation(working[filePath], patch);
+      if (action === 'conflict') return { changed: false, files: original };
+      if (action === 'keep') continue;
+      if (action === 'delete') {
         delete working[filePath];
         continue;
       }
@@ -496,6 +672,7 @@ export function applyDiff(files, diffText) {
  */
 export function parsePatchHunks(patch) {
   const patchLines = contentLines(patch || '', hasLiteralCR(patch || ''));
+  const indexed = hasGitIndex(patchLines);
   /** @type {Array<{ hint: number, ops: Array<{ kind: string, text: string }> }>} */
   const hunks = [];
   let i = 0;
@@ -518,7 +695,7 @@ export function parsePatchHunks(patch) {
       const pline = patchLines[i];
       i += 1;
       if (pline.startsWith('\\')) continue;
-      if (pline.startsWith('++') && !pline.startsWith('+++')) return null;
+      if (doubledPlus(pline) && !indexed && !line.endsWith('@@ *** Add File')) return null;
       if (pline.startsWith('-')) ops.push({ kind: 'del', text: pline.slice(1) });
       else if (pline.startsWith('+')) ops.push({ kind: 'add', text: pline.slice(1) });
       else if (pline.startsWith(' ')) ops.push({ kind: 'context', text: pline.slice(1) });

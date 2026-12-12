@@ -19,7 +19,16 @@ def cases():
     if not examples:
         raise ValueError("Empty benchmark corpus")
     for example in examples:
-        yield {"name": example["name"], "original": example["original"], "diff": example["diff"]}
+        yield {"name": example["name"], "original": example["original"], "diff": example["diff"],
+               "refused": example.get("refused", False)}
+
+    # Compare against an independent expected map, not just the other runtime.
+    # Rust reads these same inputs in rust/tests/conformance.rs.
+    portable = json.loads((FIXTURES.parent / "portable-patches.json").read_bytes())["cases"]
+    if not portable:
+        raise ValueError("Empty portable fixture")
+    for row in portable:
+        yield {"name": "portable/" + row["id"], "portable": True, **row}
 
     for fixture in sorted(FIXTURES.glob("*.json")):
         data = fixture.read_bytes()
@@ -96,6 +105,13 @@ def main():
         js["fallback"].sort()  # Ignore completion order of concurrent file jobs.
         file_patches += len(js.get("outcomes", {}))
         fallbacks += len(js["fallback"])
+        if example.get("portable") or example.get("refused"):
+            refused = py.get("refused") or "failed" in py.get("outcomes", {}).values()
+            expected = example.get("expected", example["original"])
+            if (refused != example.get("refused", False) or py["fallback"]
+                    or py.get("files", example["original"]) != expected):
+                failures += 1
+                print(f"Unexpected outcome in {example['name']!r}: {py!r}")
         if js != py:
             failures += 1
             print(f"Mismatch in {example['name']!r}")

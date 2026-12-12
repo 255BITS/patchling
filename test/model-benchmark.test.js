@@ -53,9 +53,11 @@ test('a stale patch can call the same model for repair; both calls count', async
     assert.equal(options.model, models[0]);
     return reply(metric.stage === 'generate' ? generated : task.after['timer.js']);
   });
-  // The repair cleans the final newline, so the strict code oracle fails.
-  assert.equal(result.outcome, 'wrong-files');
+  assert.equal(result.outcome, 'correct');
   assert.deepEqual(result.calls.map(c => c.stage), ['generate', 'repair']);
+  const missingLF = await trial(task, models[0], async (_options, metric) =>
+    reply(metric.stage === 'generate' ? generated : task.after['timer.js'].trimEnd()));
+  assert.equal(missingLF.outcome, 'wrong-files');
 });
 
 const catalog = models.map(id => ({ id, architecture: { output_modalities: ['text'] },

@@ -1,71 +1,80 @@
-# patchling
+# Patchling
 
-<p align="center">
-  <img src="infographic.svg" alt="patchling: Smart Diffs, Applied Intelligently — generateDiff creates a unified diff from your files and goal, smartapply resolves conflicts per-file with LLM, and you iterate until done" width="100%">
-</p>
+Turn a goal into a unified diff, inspect the proposal, then apply it to a map of text files. Patchling returns a new snapshot so you can test it before changing anything on disk.
 
-> _Formerly **gptdiff-js**._
+[Browser playground](https://patchling.app) · [Example gallery](https://255bits.github.io/patchling-examples/) · [Python library and CLI](https://github.com/255BITS/patchling-py) · [Rust crate](rust/README.md)
 
-**Natural-language code transformation, browser-first.** Hand patchling an in-memory `{ path: content }` file map plus a plain-English goal; **`generateDiff`** returns a unified git diff, and **`smartapply`** melds that diff into your source — even when `git apply` would reject it (drifted lines, fuzzy hunks, renames, new files, deletions). It's a bounded primitive you embed in your own app, not an open-ended coding agent. Wired to [NanoGPT](https://nano-gpt.com) for completions (including "Sign in with NanoGPT" OAuth PKCE).
+## Choose a runtime
 
-Everything runs in the browser (and in Node 18+): no filesystem, no build step, zero runtime dependencies. The diff engine is a faithful port of the [Python patchling](https://github.com/255BITS/patchling-py) (formerly gptdiff); it operates on an in-memory file map instead of a directory on disk.
+| Runtime | Start here | What you get |
+| --- | --- | --- |
+| JavaScript | `npm install patchling` | Browser and Node ES modules, streaming, model repair, relevance filtering and review components |
+| Python 3.10+ | `python -m pip install patchling` | [Sync and async APIs](https://github.com/255BITS/patchling-py/blob/main/docs/api.md), filesystem tools, CLI and MCP server |
+| Rust | [Use a local Cargo path](rust/README.md) | Native in-memory patch application, injected model clients and optional HTTP generation. Available from source |
 
-See it in action: **[patchling.app](https://patchling.app)** (live demo on the homepage) · **[live browser demos →](https://255bits.github.io/patchling-examples/)**
+This README describes the source checkout. Published versions may have different defaults and patch behavior. JavaScript uses zero runtime dependencies for the core. For Node, use the version in [`.nvmrc`](.nvmrc) or a supported range from [`package.json`](package.json).
 
-> **The family** —
-> [**patchling.app**](https://patchling.app) (project home + live demo) ·
-> **patchling** (this package — the browser/Node runtime, [npm](https://www.npmjs.com/package/patchling)) ·
-> [**patchling for Python**](https://github.com/255BITS/patchling-py) (library + CLI, [docs](https://gptdiff.255labs.xyz/), [PyPI](https://pypi.org/project/patchling/)) ·
-> [**nanoodle.com**](https://nanoodle.com) (visual AI workflow editor built on it)
+## Try a local edit
 
-```js
-import { generateDiff, smartapply, buildEnvironment } from 'patchling';
-
-const files = { 'greet.py': 'def greet():\n    print("hello")\n' };
-
-// 1. Ask the model for a unified diff
-const diff = await generateDiff(buildEnvironment(files), 'Say goodbye instead of hello');
-
-// 2. Apply it with AI-powered conflict resolution
-const updated = await smartapply(diff, files);
-console.log(updated['greet.py']);
-```
-
-## Install / run
-
-```bash
-npm install patchling
-```
+Save this as `review.mjs` after installing the package, then run `node review.mjs`. No API key is needed.
 
 ```js
-import { generateDiff, smartapply } from 'patchling';
+import { applyDiff } from 'patchling';
+
+const files = { 'settings.py': 'TIMEOUT = 10\n' };
+const diff = '--- a/settings.py\n+++ b/settings.py\n@@ -1 +1 @@\n-TIMEOUT = 10\n+TIMEOUT = 30\n';
+const preview = applyDiff(files, diff);
+if (!preview.changed) throw new Error('No change. Check the target and original text.');
+console.log(preview.files['settings.py']); // TIMEOUT = 30
+console.log(files['settings.py']);         // TIMEOUT = 10
 ```
 
-**Browser, no build step** — it's zero-dependency ESM, so a CDN import works directly:
+From this checkout, run `node examples/review.mjs` for a [two-file edit](examples/review.mjs) with a recorded model answer. It checks the target paths and exact output. The [Python example](https://github.com/255BITS/patchling-py/blob/main/examples/usage_example.py) makes the same edit. Try `cargo run --manifest-path rust/Cargo.toml --example apply` for a native Rust example.
+
+## Generate a proposal
+
+Set `PATCHLING_LLM_API_KEY` for [NanoGPT](https://nano-gpt.com/) or supply a compatible endpoint and model in [configuration](#configuration). Generation sends the selected text and goal to that provider. A difficult hunk may also send a file or excerpt for repair. Keep secrets out of the input. With a key configured, `node examples/review.mjs --live` makes a real generation request and checks the result locally.
+
+```js
+import { buildEnvironment, generateDiff, parseDiffPerFile, smartapply } from 'patchling';
+
+const files = { 'greet.py': 'print("Hello")\n' };
+const diff = await generateDiff(buildEnvironment(files), 'Change Hello to Goodbye');
+const targets = parseDiffPerFile(diff);
+if (targets.length !== 1 || targets[0][0] !== 'greet.py') {
+  throw new Error('Expected a patch for greet.py only');
+}
+const preview = await smartapply(diff, files);
+console.log(diff, preview['greet.py']);
+```
+
+Review the resulting text before accepting a model repair. Use `applyDiff` for a strictly local attempt and [`smartapplyDetailed`](#smartapplydetaileddifftext-files-opts) for per-file outcomes.
+
+### Browser and development setup
+
+A pinned CDN import works in a module script. The browser demos use this published build.
 
 ```js
 import { generateDiff, smartapply } from 'https://esm.sh/patchling@0.3.2';
 ```
 
-**Run from source** — point an import at `src/index.js`, or open `index.html` from a static server:
+From a checkout, import `./src/index.js` or serve `index.html` with a static server. To run the offline suites, use the following commands.
 
-```bash
-npx serve .        # then visit the printed URL and try the demo
-npm ci && npm run test:ui  # run the optional React and custom-element checks
-npm test           # run the unit suite (Node's built-in test runner)
-npm run test:live  # hit NanoGPT for real (requires env vars, see below)
+```sh
+npm ci
+npm test
+npm run test:ui
+node examples/review.mjs
+cargo test --locked --all-features --manifest-path rust/Cargo.toml
 ```
 
-The browser demos explicitly use `xiaomi/mimo-v2.6-flash` for diff generation
-and repair. The landing-page picker also pins `xiaomi/mimo-v2.6-pro` and
-`z-ai/glm-5.3-flash`. These IDs, capabilities, and prices were checked against
-[NanoGPT's public catalog](https://nano-gpt.com/api/v1/models?detailed=true)
-on 2026-10-13 (re-checked 2026-10-21, when the default `deepseek/deepseek-v4.1-flash-1017` was added); the offline snapshot is in `test/fixtures/demo-models.json`.
-The decision demo requests MiMo's supported `none` reasoning effort.
-Library environment defaults below are independent of the demo choices.
+### Model selection
 
-The homepage snapshots its mode and models for each run; changes made while it
-is working apply to the next run. Model catalogs retry after temporary failures
+The source defaults to `xiaomi/mimo-v2.6-flash` for generation and repair. In the [December 3 benchmark](#model-benchmark), MiMo completed all 30 tasks without a repair and had the lowest estimated list cost among the four perfect scores. This small recorded sample predates the current prompt. Your workload and prices can differ.
+
+To retain the previous generation model, set `PATCHLING_MODEL=deepseek/deepseek-v4.1-flash-1017`. An explicit `model` option overrides the environment. The playground also offers `xiaomi/mimo-v2.6-pro` and `z-ai/glm-5.3-flash`. Check [NanoGPT’s model list](https://nano-gpt.com/models/text) before choosing a provider ID. The [offline catalog fixture](test/fixtures/demo-models.json) captures October pricing and capabilities.
+
+The homepage snapshots the mode and models at the start of each run. Changes apply to the next run. Model catalogs retry after temporary failures
 and reload when the saved credential changes.
 
 OpenAI-compatible streaming completions must include `[DONE]` or a successful terminal finish
@@ -176,7 +185,7 @@ Configuration comes from environment variables (Node) or `setEnv(...)` overrides
 | --- | --- | --- |
 | `PATCHLING_LLM_API_KEY` | NanoGPT API key (`sk-nano-…`) | — (required for live calls) |
 | `PATCHLING_LLM_BASE_URL` | OpenAI-compatible base URL | `https://nano-gpt.com/api/v1/` |
-| `PATCHLING_MODEL` | Model id | `deepseek/deepseek-v4.1-flash-1017` |
+| `PATCHLING_MODEL` | Generation and repair | `xiaomi/mimo-v2.6-flash` |
 | `PATCHLING_FILTER_MODEL` | Cheap model for `filterRelevant` | `xiaomi/mimo-v2.6-flash` |
 
 ```js
@@ -237,6 +246,8 @@ Opt-in pass for a large file map. Each candidate file is sent with the task to a
 ```js
 import { filterRelevant, buildEnvironment, generateDiff, smartapply } from 'patchling';
 
+const files = { 'a.py': 'def hello(): pass\n', 'menu.md': 'Soup\n' };
+const task = 'Rename hello to greet';
 const result = await filterRelevant(files, task, {
   // model: 'xiaomi/mimo-v2.6-flash',       // PATCHLING_FILTER_MODEL, else this default
   concurrency: 8,                           // max in-flight calls
@@ -247,22 +258,23 @@ const result = await filterRelevant(files, task, {
   // onBinary: 'exclude',                   // include | exclude | truncate
   onDecision(d) { console.log(d.path, d.decision); },
 });
-const diff = await generateDiff(buildEnvironment(result.files), task, { model });
+const diff = await generateDiff(buildEnvironment(result.files), task);
 const next = await smartapply(diff, files);
 ```
 
 - `opts.model`, `opts.apiKey`, `opts.baseUrl` — same key and base URL resolution as `generateDiff` (`PATCHLING_LLM_API_KEY`, `PATCHLING_LLM_BASE_URL`). The model falls back to `PATCHLING_FILTER_MODEL`, then `xiaomi/mimo-v2.6-flash`.
 - `opts.concurrency` — at most this many classifications in flight (default 8).
-- `opts.cache` — a `RelevanceCache`, a `{ get, set }` object, or a filesystem path (Node writes `{ version: 1, entries }` atomically; a corrupt file is ignored). Omit it, or pass `true`, for a fresh in-memory cache used only by this call. `null` and `false` turn caching off. `createMemoryCache()` builds another memory cache you can share. The key is the SHA-256 of the length-prefixed classification inputs. Each field is written as its UTF-8 byte length, a colon, the bytes, and a newline, in this order: prompt version (`3`), model, output-token limit, the reasoning effort actually sent (`""` when that parameter was omitted or rejected), task, file path, mode (`full`, `truncated`, or `binary`), the preview note (or `""`), and the body that was sent. A later lookup tries the configured effort first, then the empty effort. A full file and a preview truncated to the same bytes do not share a key. Each path is its own decision, including paths with identical contents. A cache read failure is a miss. A cache write failure is logged and the run continues. Fallback and error decisions are not stored.
+- `opts.cache` accepts a `RelevanceCache`, a `{ get, set }` object or a path for Node persistence. Omit it for a fresh in-memory cache. Set it to `null` or `false` to disable caching. Share a cache across calls with `createMemoryCache()`. Keys include prompt version 4, the model, effective reasoning effort, token budget, task, path and exact preview. Only definitive answers are cached. See the [shared cache protocol](CACHE_PROTOCOL.md) for cross-runtime behavior.
 - `opts.maxBytes` — UTF-8 size cap (default 200000). `opts.maxTokens` — input-token cap (default 12000; `ceil(code points / 4)`, so a surrogate pair is one code point). `0` or `null` disables either limit. Token truncation keeps the first `maxTokens * 4` code points. Byte truncation stays on a UTF-8 code-point boundary.
 - `opts.onOversize` and `opts.onBinary` — `include` (keep, no model call), `exclude` (drop, no model call), or `truncate` (ask about a preview). Defaults are `truncate` and `exclude`. A `yes` on a truncated preview still forwards the original text in `result.files`. An included binary file keeps the original bytes.
 - `opts.ignore` — lockfiles and generated paths are excluded with `skippedReason: "ignored"`. Matching is case-insensitive. `**` crosses directories and `*` does not. `false` classifies every path. An array replaces the default list. The canonical list is `DEFAULT_IGNORE_PATTERNS`: `**/package-lock.json`, `**/yarn.lock`, `**/pnpm-lock.yaml`, `**/bun.lock`, `**/bun.lockb`, `**/npm-shrinkwrap.json`, `**/Cargo.lock`, `**/Gemfile.lock`, `**/poetry.lock`, `**/Pipfile.lock`, `**/composer.lock`, `**/go.sum`, `**/uv.lock`, `**/pdm.lock`, `**/flake.lock`, `**/pubspec.lock`, `**/packages.lock.json`, `**/Package.resolved`, `**/*.min.js`, `**/*.min.mjs`, `**/*.min.css`, `**/*.map`, `**/dist/**`, `**/build/**`, `**/.next/**`, `**/coverage/**`, `**/__pycache__/**`, `**/*.pyc`, `**/*.pyo`, `**/*.generated.*`. The same list is in `test/fixtures/parity/relevance.json`.
-- `opts.maxOutputTokens` — completion cap (default 1024). The call also sends `reasoning_effort: "low"` so a reasoning model does not spend the whole budget before the yes/no. A 4xx that names that parameter is retried once without it. An empty answer is an error.
+- `opts.maxOutputTokens` caps the completion at 1,024 tokens by default.
+- `opts.reasoningEffort` defaults to `"none"` for `xiaomi/mimo-v2.6-flash` and `xiaomi/mimo-v2.6-pro`, and `"low"` for other IDs. Pass `null` to omit it. If the provider returns a 4xx naming the parameter, the filter retries once without it.
 - `opts.retries` — extra attempts after a timeout, an HTTP 5xx (including 503), or a billing-reservation error (default 2), with exponential backoff.
 - `opts.onDecision` — called as each file finishes, in completion order. `result.decisions` stays in input order.
 - `opts.callLlm` — inject a mock client.
 
-Each decision is `{ path, decision, reason, raw, tokens, promptTokens, completionTokens, cached, skippedReason, error }`.
+Each decision is `{ path, decision, reason, raw, tokens, promptTokens, completionTokens, cached, skippedReason, error, failedOpen }`.
 
 - `decision` is `"yes"` or `"no"`. After `<think>` / `<thinking>` blocks are stripped, the decision is a leading standalone `yes` or `no` (quotes, markdown bold, backticks, and an `Answer:` or `Decision:` prefix are wrappers, including when a reason follows, as in `**no** unrelated`). Any other wording, including a negated "no" later in the sentence, is malformed: the file is included, `failedOpen` is true, and the judgment is not cached. An empty answer, a non-string message content, and a thrown call do the same. `error` is set when the call throws or the answer is empty. `result.failedOpen` counts those files, and `formatFilterSummary` includes that count.
 - Options are camelCase. Every patchling-py keyword in snake_case (`on_binary`, `max_bytes`, `skip_patterns`, `max_attempts`, `retry_backoff`, `sleep`, ...) throws a `TypeError` before any model call, naming the JS option: `skip_patterns` is `ignore`, `max_attempts: n` is `retries: n - 1`, `retry_backoff: s` (seconds) is `retryBaseMs: s * 1000`, and `sleep` is not supported in JS (pass `retryBaseMs: 0` in tests).
@@ -281,6 +293,10 @@ Applies a diff to an in-memory file map with per-file, LLM-assisted conflict res
 JavaScript and Python both raise `SmartApplyError` immediately when a model rewrite fails validation. For a parseable hunk, the model may resolve the named `-` and `+` lines. Other lines must keep their text and order. For example, changing a setting and dropping an unrelated footer rejects the whole call, even if the setting could be recovered from the diff. The caller keeps the original file map.
 
 A model rewrite of a nonblank file also fails if it is blank or contains less than half the expected non-whitespace text after the diff. Explicit file deletions bypass the model.
+
+A creation can fill an empty file. Replaying an identical creation or deleting an absent file is a no-op. A creation that would overwrite other text or a deletion hunk that leaves unmatched content fails. A header-only deletion or an explicit `*** Delete File` directive removes its target without checking old text. Review those directives before applying untrusted patches.
+
+The parser accepts Git-quoted UTF-8 paths, spaces, paired mnemonic prefixes, and ordered `Add File`, `Update File` and `Delete File` envelopes. File renames, copies and binary Git patches are unsupported. `parseDiffPerFile` can throw `SyntaxError` for conflicting paths or malformed sections. `applyDiff` returns the original content on failure. `smartapply` reports refused edits as `SmartApplyError`.
 
 - `opts.model`, `opts.apiKey`, `opts.baseUrl`, `opts.maxTokens`
 - `opts.concurrency` — maximum files processed at once. Pass a positive integer. The default is 8.
@@ -354,7 +370,7 @@ A single blank line and a file with zero bytes remain distinct.
 ## Differences from the Python package
 
 - **No filesystem.** `applyDiff`/`smartapply` take and return a `{ path: content }` map rather than reading/writing a project directory.
-- **Scope.** Only `generateDiff` + `smartapply` (and their dependencies) are ported — not the Python package's CLIs (`patchling`, `patchling-apply`).
+- **Scope.** Use the Python package for `patchling` and `patchling-apply` on disk. The JavaScript APIs operate on a file map.
 - **Dependency injection** replaces Python's `monkeypatch`: pass `callLlm` / `callLlmForApply` to test without a network.
 - **`fetch` + Web Crypto** replace `openai`/`requests`/`tiktoken`. Relevance token counts use the same characters/4 estimate Python uses when tiktoken is absent. A disk-backed `RelevanceCache` is Node-only; the browser keeps the in-memory cache.
 

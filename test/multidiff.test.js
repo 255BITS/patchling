@@ -47,3 +47,11 @@ test('generateDiff reports token usage via opts.onUsage without changing its ret
   assert.equal(result.trim(), 'DIFF');
   assert.deepEqual(usage, { promptTokens: 42, completionTokens: 7, totalTokens: 49 });
 });
+
+test('generation keeps Markdown fences in hunk context and literal carriage returns', async () => {
+  const patch = '--- a/guide.md\n+++ b/guide.md\n@@ -1,4 +1,4 @@\n ```diff\n old\n ```\n-LF\n+CRLF\r\n';
+  const diff = await generateDiff('', 'change line endings', {
+    callLlm: async () => ({ choices: [{ message: { content: '```diff\n' + patch + '```' } }] }),
+  });
+  assert.equal(diff, patch);
+});

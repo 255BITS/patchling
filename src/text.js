@@ -168,8 +168,11 @@ export function stripBadOutput(updated, original) {
  */
 export function extractDiffBlocks(text) {
   const blocks = [];
-  const lines = text.split(/\r\n|\r|\n/);
+  // A CR on a payload row can be literal data in an LF-framed Git patch.
+  const literalCR = text.includes('\r') && /^(?:diff --git |--- |@@)[^\r\n]*\n/m.test(text);
+  const lines = literalCR ? text.split('\n') : text.split(/\r\n|\r|\n/);
   let inBlock = false;
+  let indent = '';
   let current = [];
   const flush = () => {
     // Mirror the Markdown tool parser: the captured block body keeps the
@@ -183,11 +186,13 @@ export function extractDiffBlocks(text) {
       // matching the Python source (which routes solely the "diff" tool).
       if (stripped.startsWith('```') && stripped.slice(3).trim() === 'diff') {
         inBlock = true;
+        indent = line.slice(0, line.indexOf('```'));
         current = [];
       }
       continue;
     }
-    if (stripped.startsWith('```')) {
+    // A space-prefixed Markdown fence inside a hunk is source context.
+    if (line.trimEnd() === '```' || line.trimEnd() === indent + '```') {
       flush();
       inBlock = false;
       current = [];
@@ -215,10 +220,18 @@ export function stripThinkTags(response, preserveWhitespace = false) {
   // written into the file.
   withoutThink = withoutThink.replace(/<think>[\s\S]*$/, '');
   if (preserveWhitespace) {
-    if (withoutReasoning !== response || withoutThink !== withoutReasoning) {
-      return withoutThink.replace(/^\r?\n/, '');
+    // The parsers leave the whitespace between successive wrappers.
+    // Remove it and just one final separator before the source text.
+    const wrapper = /(\s*)(?:<think>.*?<\/think>|>\s*Reasoning.*?Reasoned.*?seconds)/sy;
+    let pos = 0;
+    let wrapped = false;
+    let match;
+    while ((match = wrapper.exec(response))) {
+      wrapped = true;
+      pos += match[1].length;
     }
-    return withoutThink;
+    if (!wrapped) return withoutThink;
+    return withoutThink.slice(pos).replace(/^(?:\r\n|[\r\n])/, '');
   }
   return withoutThink.trim();
 }

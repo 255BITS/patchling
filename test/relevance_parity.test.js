@@ -21,7 +21,7 @@ const fixturePath = fileURLToPath(new URL('./fixtures/parity/relevance.json', im
 const fixtureBytes = readFileSync(fixturePath);
 const fixture = JSON.parse(fixtureBytes.toString('utf8'));
 
-const FIXTURE_SHA256 = 'abc055bbcb6d02bc745d5c14a6804013dbc429c8a2dea6df98d6220b74d61029';
+const FIXTURE_SHA256 = '8dc03a2e48d702c3a86591bd743965db0c6ca30557af232ad2fa64ee246e8d37';
 
 function lengthPrefixed(parts) {
   const chunks = [];
@@ -72,6 +72,25 @@ test('parity fixture: prompt version, token estimate, and ignore list', () => {
   assert.ok(fixture.ignore.patterns.includes('**/*.min.mjs'));
   for (const example of fixture.ignore.examples) {
     assert.equal(isIgnoredPath(example.path), example.ignored, example.path);
+  }
+});
+
+test('parity fixture: filter and key helper use the same model-specific effort', async () => {
+  const { text } = JSON.parse(readFileSync(new URL('./fixtures/demo-models.json', import.meta.url)));
+  for (const [model, effort] of Object.entries(fixture.reasoningEffortByModel)) {
+    if (text[model]) assert.ok(text[model].reasoning_efforts.includes(effort), model);
+    const cache = new RelevanceCache();
+    let sent;
+    await filterRelevant({ 'src/été.py': 'abc' }, 'edit', {
+      apiKey: 'k', model, cache,
+      callLlm: async (req) => {
+        sent = req.reasoningEffort;
+        return { choices: [{ message: { content: 'yes' } }] };
+      },
+    });
+    assert.equal(sent, effort, model);
+    const key = await RelevanceCache.makeKey({ model, path: 'src/été.py', task: 'edit', content: 'abc' });
+    assert.equal((await cache.get(key)).decision, 'yes', model);
   }
 });
 

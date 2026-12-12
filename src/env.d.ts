@@ -7,10 +7,12 @@
 export function setEnv(name: string, value: string | undefined): void;
 /**
  * Read an environment variable. Overrides take precedence over `process.env`.
+ * `PATCHLING_*` variables also resolve through their legacy `GPTDIFF_*`
+ * alias (and vice versa), with the `PATCHLING_` spelling taking precedence.
  * @param {string} name
  * @param {string} [fallback]
  * @returns {string | undefined}
  */
 export function getEnv(name: string, fallback?: string): string | undefined;
-export const DEFAULT_MODEL: "deepseek/deepseek-v4.1-flash-1017";
+export const DEFAULT_MODEL: "xiaomi/mimo-v2.6-flash";
 export const DEFAULT_BASE_URL: "https://nano-gpt.com/api/v1/";

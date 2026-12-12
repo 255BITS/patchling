@@ -5,7 +5,7 @@
  *   PATCHLING_LIVE=1
  *   PATCHLING_LLM_API_KEY=<your NanoGPT key>   (e.g. sk-nano-... from OAuth sign-in)
  *
- * Model defaults to deepseek/deepseek-v4.1-flash-1017 (override with PATCHLING_MODEL).
+ * Model defaults to xiaomi/mimo-v2.6-flash (override with PATCHLING_MODEL).
  * Base URL defaults to https://nano-gpt.com/api/v1/ (override PATCHLING_LLM_BASE_URL).
  *
  * Run with:  npm run test:live
