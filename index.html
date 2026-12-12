@@ -68,13 +68,13 @@
   </div>
   <p role="status" id="status" tabindex="-1"></p>
   <h2>Diff</h2>
-  <pre id="diffOut" tabindex="0" aria-label="Generated diff">—</pre>
+  <pre role="group" id="diffOut" tabindex="0" aria-label="Generated diff">—</pre>
   <div class="actions">
     <button class="primary" id="applyBtn" disabled>Apply displayed diff</button>
     <span class="status">A patch that needs repair can trigger extra model calls.</span>
   </div>
   <h2>Resulting files in memory</h2>
-  <pre id="filesOut" tabindex="0" aria-label="Resulting files">—</pre>
+  <pre role="group" id="filesOut" tabindex="0" aria-label="Resulting files">—</pre>
 
   <script src="./landing/browser-settings.js"></script>
 <script type="module" onerror="document.getElementById('authStatus').textContent = 'Could not load Patchling. Serve the checkout over HTTP and reload.'">

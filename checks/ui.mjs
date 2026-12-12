@@ -32,6 +32,7 @@ test('describe-change streams inert text, reviews three file operations and emit
   const ui = editor.shadowRoot;
   ui.querySelector('button[type=submit]').click();
   assert.equal(ui.querySelector('pre').textContent, '<b>partial</b>');
+  assert.equal(ui.querySelector('pre[role="group"]').getAttribute('aria-label'), 'Generated diff');
   assert.equal(ui.querySelector('b'), null);
   assert.equal(ui.querySelector('#apply').hidden, true);
   result.resolve(answer);
@@ -41,6 +42,7 @@ test('describe-change streams inert text, reviews three file operations and emit
     'Modify note.txt', 'Delete gone.txt', 'Create added.txt',
   ]);
   assert.equal(ui.querySelector('details pre').textContent, after['note.txt']);
+  assert.equal(ui.querySelector('details pre[role="group"]').getAttribute('aria-label'), 'Proposed contents');
   assert.equal(ui.querySelector('b'), null);
   assert.deepEqual(editor.files, before);
   assert.deepEqual(events, []);

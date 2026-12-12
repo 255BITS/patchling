@@ -23,7 +23,7 @@ const template = `
     </div>
   </form>
   <p id="status" role="status" tabindex="-1"></p>
-  <pre tabindex="0" aria-label="Generated diff"></pre>
+  <pre role="group" tabindex="0" aria-label="Generated diff"></pre>
   <div id="preview"></div>
   <button type="button" id="apply" hidden>Apply changes</button>
 `;
@@ -148,6 +148,7 @@ export class DescribeChange extends ElementBase {
       summary.textContent = `${action} ${path}`;
       const content = this.ownerDocument.createElement('pre');
       content.tabIndex = 0;
+      content.setAttribute('role', 'group');
       content.setAttribute('aria-label', exists ? 'Proposed contents' : 'Contents before deletion');
       content.textContent = exists ? proposedFiles[path] : files[path];
       details.append(summary, content);

@@ -427,7 +427,7 @@
       </div>
       <div id="diffwrap">
         <span class="dlabel">the diff the model wrote <span id="diffsrc"></span></span>
-        <pre id="diffpane" tabindex="0" aria-label="Generated diff"></pre>
+        <pre role="group" id="diffpane" tabindex="0" aria-label="Generated diff"></pre>
       </div>
       <div id="results"></div>
       <div id="verdict"></div>
@@ -1602,6 +1602,7 @@ function fileCard(path) {
   head.append(p, b);
   const pre = document.createElement("pre");
   pre.tabIndex = 0;
+  pre.setAttribute("role", "group");
   pre.setAttribute("aria-label", path + " result");
   pre.textContent = "";
   card.append(head, pre);

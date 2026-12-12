@@ -164,18 +164,18 @@ function Editor({ initialFiles, apiKey }) {
     <p ref={feedback} tabIndex={-1} role="status" style={{ overflowWrap: 'anywhere' }}>
       {edit.error || messages[edit.status]}
     </p>
-    {edit.diff && <pre style={code} aria-label="Diff" tabIndex={0}>{edit.diff}</pre>}
+    {edit.diff && <pre style={code} role="group" aria-label="Diff" tabIndex={0}>{edit.diff}</pre>}
     {edit.proposedFiles && <section>
       <details>
         <summary>Proposed files</summary>
-        <pre style={code} tabIndex={0}>{JSON.stringify(edit.proposedFiles, null, 2)}</pre>
+        <pre style={code} role="group" aria-label="Proposed files" tabIndex={0}>{JSON.stringify(edit.proposedFiles, null, 2)}</pre>
       </details>
       <button onClick={() => finish(edit.apply)}>Apply changes</button>
       <button onClick={() => finish(edit.discard)}>Discard</button>
     </section>}
     <button disabled={!edit.canUndo || busy || !!edit.proposedFiles} onClick={() => finish(edit.undo)}>Undo</button>
     <h2>Current files</h2>
-    <pre style={code} tabIndex={0}>{JSON.stringify(edit.files, null, 2)}</pre>
+    <pre style={code} role="group" aria-label="Current files" tabIndex={0}>{JSON.stringify(edit.files, null, 2)}</pre>
   </>;
 }
 ```
