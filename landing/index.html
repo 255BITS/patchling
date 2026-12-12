@@ -722,7 +722,7 @@ updated = smartapply(diff, files)</pre>
       <pre tabindex="0"><code>npm install patchling
 <span style="color:var(--hdr)"># or, in the browser, no build step:</span>
 import { generateDiff, smartapply }
-  from "https://esm.sh/patchling@0.3.3";</code></pre>
+  from "https://esm.sh/patchling@0.3.4";</code></pre>
       <!--/email_off-->
       <div class="links">
         <a href="https://github.com/255BITS/patchling" target="_blank" rel="noopener">GitHub</a>
@@ -773,7 +773,7 @@ cargo run --example apply</code></pre>
 <script type="module" onerror="document.getElementById('hero-run').textContent = 'Demo unavailable'; document.getElementById('runhint').textContent = 'Could not load Patchling. Check your connection to esm.sh and reload the page.'">
 const pageSettings = window.PatchlingSettings || window.localStorage;
 import { buildEnvironment, generateDiff, smartapply, parseDiffPerFile, callLlmForApply }
-  from "https://esm.sh/patchling@0.3.3";
+  from "https://esm.sh/patchling@0.3.4";
 import { registerClient, beginSignIn, completeSignIn } from "./lib/oauth.js";
 import { filterRelevant, DEFAULT_FILTER_MODEL } from "./relevance.js";
 import { callLlm } from "./lib/llm.js";

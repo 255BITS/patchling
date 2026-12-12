@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.3.4] — Unreleased
+## [0.3.4] — 2026-12-12
 
 - A disk cache opened with a relative path stays in the original working directory. Saving after switching projects no longer redirects the write.
 - The built-in client stops before sending an unauthenticated prompt. Passing an empty `apiKey` disables the configured key for that call. Local matches need no key.
