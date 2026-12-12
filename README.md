@@ -60,10 +60,10 @@ import { generateDiff, smartapply } from 'https://esm.sh/patchling@0.3.3';
 
 From a checkout, import `./src/index.js` or run `python3 -m http.server 8000 --bind 127.0.0.1` in the repository root.
 
-- Open [the playground](http://localhost:8000/landing/) for recorded samples. **Run sample** works without a key. Each sample keeps its own edits while the page stays open. **Undo** steps back one change. **Restore sample** restores the original goal and files.
+- Open [the playground](http://localhost:8000/landing/) for recorded samples. **Run sample** works without a key. Each sample keeps its own edits while the page stays open. **Undo** reverts the last file change and keeps any newer goal you typed. **Restore sample** resets the goal and files. You can undo that reset.
 - Open [the sandbox](http://localhost:8000/) for the local source build. **Generate diff** lets you review a patch. **Apply displayed diff** uses that same patch on a copy. Editing the goal, model or files cancels pending work and clears the old result.
 
-Live runs send your input to NanoGPT. Generation, filtering and repair can incur separate charges. The playground saves its key in browser storage until you sign out. The sandbox keeps its key in memory until sign-out or reload.
+Live runs send your input to NanoGPT. Generation, filtering and repair can incur separate charges. In the playground, Enter on a custom goal moves to the live controls. Choose **Run live** to send it. Signing in reloads the page. To keep a draft, paste a key instead. The playground saves its key in browser storage until you sign out. The sandbox keeps its key in memory until sign-out or reload.
 
 Run the offline suites with the following commands.
 

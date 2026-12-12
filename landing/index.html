@@ -396,13 +396,13 @@
       <iframe id="preview" sandbox="" title="live preview of the file map"></iframe>
       <p id="scdesc"></p>
       <div class="goalrow">
-        <input id="goal" aria-label="What should change? Plain English." />
+        <input id="goal" aria-label="What should change? Plain English." aria-describedby="runhint" required />
         <button class="btn primary" id="run" disabled>▶ Run sample</button>
         <button class="btn" id="restore" hidden>Restore sample</button>
         <button class="btn" id="undo" hidden>Undo</button>
         <button class="btn" id="cancel" hidden>Stop</button>
       </div>
-      <p id="runhint">Loading Patchling…</p>
+      <p id="runhint" role="status">Loading Patchling…</p>
       <div class="hint" id="storage-alert" role="status"></div>
       <div class="filterbar">
         <label for="filteron"><input type="checkbox" id="filteron" /> Relevance filter</label>
@@ -1282,17 +1282,28 @@ async function clientId() {
 }
 
 $("signin").addEventListener("click", async () => {
+  const revision = accountRevision;
+  const run = activeRun, source = files, goal = $("goal").value;
+  function stillCurrent() {
+    if (revision !== accountRevision || getKey()) return false;
+    // Changing files, samples or the goal while registration is pending must
+    // not let the old click navigate away from the newer work.
+    if (!isCurrentRun(run) || source !== files || goal !== $("goal").value) {
+      $("authstatus").textContent = "Sign-in stopped because the demo changed. Paste a key to keep your edits on this page.";
+      return false;
+    }
+    return true;
+  }
   try {
     if (location.protocol === "file:") throw new Error("OAuth needs the page served over http(s) — use the paste-a-key box instead.");
-    if ((drafts.size || !atSample()) && !confirm("Sign-in reloads this page. To keep your edits, cancel and paste a key. Continue?")) return;
+    if (hasPlaygroundDraft() && !confirm("Sign-in reloads this page. To keep your edits, cancel and paste a key. Continue?")) return;
     $("signin").disabled = true;
     $("authstatus").textContent = "Opening NanoGPT…";
-    const revision = accountRevision;
     const client = await clientId();
-    if (revision !== accountRevision || getKey()) return;
+    if (!stillCurrent()) return;
     const authUrl = await beginSignIn({ clientId: client, redirectUri: REDIRECT_URI, redirect: false });
-    if (revision === accountRevision && !getKey()) location.assign(authUrl + "&invitation_code=" + REFERRAL_CODE);
-  } catch (e) { $("authstatus").textContent = "Sign-in failed. " + e.message; }
+    if (stillCurrent()) location.assign(authUrl + "&invitation_code=" + REFERRAL_CODE);
+  } catch (e) { if (stillCurrent()) $("authstatus").textContent = "Sign-in failed. " + e.message; }
   finally { $("signin").disabled = false; }
 });
 $("keysave").addEventListener("click", () => {
@@ -1318,20 +1329,32 @@ $("upsell-real").addEventListener("click", (e) => {
   $("goal").focus();
 });
 $("hero-run").addEventListener("click", () => {
-  if ($("run").disabled) $("playground").scrollIntoView({ block: "start" });
-  else run("demo");
+  if (!$("run").disabled) return run("demo");
+  if (running) return focusStop();
+  $("playground").scrollIntoView({ block: "start" });
+  $("goal").focus();
 });
 
-function atSample() {
-  const scn = SCENARIOS[scenarioKey];
-  return $("goal").value.trim() === scn.goal && JSON.stringify(files) === JSON.stringify(scn.files);
+function atSample(key = scenarioKey, source = files, goal = $("goal").value) {
+  const scn = SCENARIOS[key];
+  return goal.trim() === scn.goal && JSON.stringify(source) === JSON.stringify(scn.files);
+}
+
+function hasPlaygroundDraft() {
+  if (running || undo || !atSample()) return true;
+  for (const [key, draft] of drafts) {
+    if (key !== scenarioKey && (draft.undo || !atSample(key, draft.files, draft.goal))) return true;
+  }
+  return false;
 }
 
 function renderRun() {
   const pristine = atSample();
+  const blank = !$("goal").value.trim();
+  $("goal").setAttribute("aria-invalid", String(blank));
   $("run").disabled = !!running || !pristine;
   $("run").hidden = !pristine || !!running;
-  $("runlive").disabled = !!running || !getKey() || !$("goal").value.trim();
+  $("runlive").disabled = !!running || !getKey() || blank;
   $("hero-run").disabled = false;
   $("hero-run").textContent = $("run").disabled ? "Go to the demo" : "▶ Run the demo";
   $("restore").hidden = pristine || !!running;
@@ -1342,23 +1365,31 @@ function renderRun() {
     $(prefix + "change").disabled = !!running;
     if (running) closePicker(prefix);
   }
-  $("runhint").textContent = running ? (running === "real" ? "Live request · NanoGPT" : "Playing the sample · no model calls")
+  const hint = running ? (running === "real" ? "Live request · NanoGPT" : "Playing the sample · no model calls")
+    : blank ? "Describe the change you want, or choose Restore sample."
     : pristine ? "Run sample uses a recorded reply. No key or model calls."
     : "Choose Run live below for a custom edit. Restore sample brings back the original files and goal.";
+  if ($("runhint").textContent !== hint) $("runhint").textContent = hint;
 }
 
 /* ---------- scenarios + editors + preview ---------- */
 function renderScenarios() {
   const wrap = $("scenarios");
-  wrap.innerHTML = "";
-  for (const [key, s] of Object.entries(SCENARIOS)) {
-    if (s.sample) continue;
-    const b = document.createElement("button");
-    b.textContent = s.label;
-    b.classList.toggle("on", key === scenarioKey);
-    b.setAttribute("aria-pressed", String(key === scenarioKey));
-    b.addEventListener("click", () => selectScenario(key));
-    wrap.appendChild(b);
+  // Keep the actual buttons so switching examples retains keyboard focus.
+  if (!wrap.childElementCount) {
+    for (const [key, s] of Object.entries(SCENARIOS)) {
+      if (s.sample) continue;
+      const b = document.createElement("button");
+      b.textContent = s.label;
+      b.dataset.scenario = key;
+      b.addEventListener("click", () => selectScenario(key));
+      wrap.appendChild(b);
+    }
+  }
+  for (const b of wrap.children) {
+    const selected = b.dataset.scenario === scenarioKey;
+    b.classList.toggle("on", selected);
+    b.setAttribute("aria-pressed", String(selected));
   }
   $("scdesc").textContent = SCENARIOS[scenarioKey].desc;
 }
@@ -1453,6 +1484,7 @@ function restore(snapshot, previous) {
   renderEditors();
   renderPreview();
   renderRun();
+  $("goal").focus();
 }
 $("restore").addEventListener("click", () => restore(SCENARIOS[scenarioKey], { files, goal: $("goal").value }));
 $("undo").addEventListener("click", () => { if (undo) restore(undo, null); });
@@ -1929,12 +1961,15 @@ for (const btn of document.querySelectorAll("[data-sample]")) {
 $("run").addEventListener("click", () => run("demo"));
 $("runlive").addEventListener("click", () => run("real"));
 $("goal").addEventListener("input", () => {
+  // Undo the last file change without overwriting a newer instruction.
+  if (undo) undo = { ...undo, goal: $("goal").value };
   if (running) cancelRun("Stopped. Your new goal is ready.");
   else { clearOutputs(); renderRun(); }
 });
 $("goal").addEventListener("keydown", (e) => {
   if (e.key !== "Enter" || e.isComposing || running) return;
   e.preventDefault();
+  if (!$("goal").value.trim()) return;
   if (atSample()) run("demo");
   else {
     $("realdetails").open = true;

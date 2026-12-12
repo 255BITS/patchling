@@ -54,6 +54,95 @@ test('opening live settings never turns a sample click or Enter into a paid acti
   assert.equal(calls.length, 4);
 });
 
+function playground() {
+  const elements = ui(), { $ } = elements;
+  const registered = deferred();
+  const navigations = [], warnings = [];
+  const sample = { goal: 'recorded goal', files: { a: 'original' } };
+  const context = {
+    ...elements, running: false, undo: null, scenarioKey: 'first', files: { ...sample.files }, drafts: new Map(),
+    SCENARIOS: { first: sample, second: sample }, activeRun: 1, accountRevision: 0,
+    isCurrentRun: id => id === context.activeRun, getKey: () => '', clearOutputs() {},
+    renderEditors() {}, renderPreview() {}, confirm: message => { warnings.push(message); return false; },
+    location: { protocol: 'https:', assign: url => navigations.push(url) },
+    REDIRECT_URI: 'https://local.test', REFERRAL_CODE: 'test',
+    clientId: () => registered.promise, beginSignIn: async () => 'https://local.test/authorize?state=fixture',
+  };
+  $('goal').value = sample.goal;
+  const section = (from, to) => html.slice(html.indexOf(from), html.indexOf(to, html.indexOf(from)));
+  runInNewContext([
+    section('$("signin").addEventListener', '$("keysave").addEventListener'),
+    section('function atSample(', 'function renderScenarios('),
+    section('function restore(snapshot', 'function showStopped('),
+    section('$("goal").addEventListener("input"', '/* ---------- copy-to-clipboard'),
+  ].join('\n'), context);
+  return { context, $, registered, navigations, warnings };
+}
+
+test('empty goals do not prompt for credentials, and Undo keeps the newest typed goal', () => {
+  const { $, context } = playground();
+  const goal = $('goal');
+  goal.focus();
+  goal.value = ' ';
+  goal.oninput();
+  goal.onkeydown({ key: 'Enter', preventDefault() {} });
+  assert.equal(context.document.activeElement, goal);
+  assert.equal(goal['aria-invalid'], 'true');
+  assert.match($('runhint').textContent, /Describe the change/);
+  assert.ok(!$('realdetails').open);
+  $('restore').onclick();
+  assert.equal(goal.value, 'recorded goal');
+  $('undo').onclick();
+  assert.equal(goal.value, ' ');
+
+  context.undo = { goal: 'original request', files: { a: 'original' } };
+  context.files = { a: 'updated' };
+  goal.value = 'another idea';
+  goal.oninput();
+  $('undo').onclick();
+  assert.equal(goal.value, 'another idea');
+  assert.equal(goal['aria-invalid'], 'false');
+  assert.equal(context.files.a, 'original');
+  assert.equal(context.document.activeElement, goal);
+});
+
+test('sign-in distinguishes a visited sample from a draft or a restorable edit', async () => {
+  const { $, context, registered, navigations, warnings } = playground();
+  registered.resolve('client');
+  const sample = context.SCENARIOS.second;
+  context.drafts.set('second', { ...sample, goal: 'another idea' });
+  await $('signin').onclick();
+  context.drafts.set('second', { ...sample, undo: { goal: 'important', files: {} } });
+  await $('signin').onclick();
+  assert.equal(warnings.length, 2);
+  assert.equal(navigations.length, 0);
+  context.drafts.set('second', sample);
+  await $('signin').onclick();
+  assert.equal(warnings.length, 2);
+  assert.equal(navigations.length, 1);
+});
+
+test('registration cannot navigate away after a new edit or override a newer account', async () => {
+  for (const action of ['edit', 'switch', 'request', 'account']) {
+    const { $, context, registered, navigations } = playground();
+    const done = $('signin').onclick();
+    assert.equal($('signin').disabled, true);
+    if (action === 'edit') $('goal').value = 'updated';
+    if (action === 'switch') context.files = { ...context.files };
+    if (action === 'request') context.activeRun++;
+    if (action === 'account') {
+      context.accountRevision++;
+      $('authstatus').textContent = 'New account';
+      registered.resolve(Promise.reject(new Error('Old registration failed')));
+    } else registered.resolve('client');
+    await done;
+    assert.equal($('signin').disabled, false);
+    assert.deepEqual(navigations, []);
+    if (action === 'account') assert.equal($('authstatus').textContent, 'New account');
+    else assert.match($('authstatus').textContent, /Sign-in stopped/);
+  }
+});
+
 function runHarness(mode) {
   const elements = ui(), filtering = deferred(), generation = deferred(), genEntered = deferred();
   const requests = [];
