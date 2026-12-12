@@ -213,6 +213,7 @@ export class RelevanceCache {
     }): Promise<string>;
     /**
      * @param {string} [path] JSON file. Omit for memory only.
+     *   Relative paths use the working directory at construction.
      *   Loaded on the first read. Corrupt files are ignored.
      */
     constructor(path?: string);

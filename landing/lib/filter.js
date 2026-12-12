@@ -306,10 +306,18 @@ async function cacheEntriesOnDisk(fs, path) {
 export class RelevanceCache {
   /**
    * @param {string} [path] JSON file. Omit for memory only.
+   *   Relative paths use the working directory at construction.
    *   Loaded on the first read. Corrupt files are ignored.
    */
   constructor(path) {
     this.path = path ? String(path) : null;
+    if (this.path && typeof process !== 'undefined' && process.getBuiltinModule) {
+      const paths = process.getBuiltinModule('node:path');
+      // Capture the base before any async work. On POSIX a link followed by
+      // '..' must be traversed by the filesystem, not collapsed lexically.
+      if (paths.sep === '\\') this.path = paths.resolve(this.path);
+      else if (!paths.isAbsolute(this.path)) this.path = process.cwd() + '/' + this.path;
+    }
     /** @type {Record<string, RelevanceCacheRecord>} */
     this._entries = Object.create(null);
     /** @type {Promise<void> | null} */
@@ -407,9 +415,10 @@ export class RelevanceCache {
     const dirty = new Map(this._dirty);
     const fs = process.getBuiltinModule('node:fs/promises');
     const pathMod = process.getBuiltinModule('node:path');
-    const target = pathMod.resolve(this.path);
-    const dir = pathMod.dirname(target);
-    await fs.mkdir(dir, { recursive: true });
+    const parent = pathMod.dirname(this.path);
+    await fs.mkdir(parent, { recursive: true });
+    const dir = await fs.realpath(parent);
+    const target = pathMod.join(dir, pathMod.basename(this.path));
     await withCacheWriteLock(fs, pathMod, target, async () => {
       const entries = await cacheEntriesOnDisk(fs, target);
       for (const [key, record] of dirty) entries[key] = record;

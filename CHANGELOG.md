@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A disk cache opened with a relative path stays in the original working directory. Saving after switching projects no longer redirects the write.
 - The built-in client stops before sending an unauthenticated prompt. Passing an empty `apiKey` disables the configured key for that call. Local matches need no key.
 - Generation and repair reject incomplete replies, canceled requests, tool calls and missing assistant text. Review examples reject unknown arguments before making requests.
 - The Rust HTTP client also rejects tool calls and refusals paired with a `stop` reason. The example explains how to recover from an incomplete response or account error.
