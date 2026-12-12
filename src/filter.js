@@ -1667,15 +1667,12 @@ export async function filterRelevant(files, task, opts = {}) {
   throwIfAborted(signal);
   /** @type {RelevanceDecision[]} */
   const decisions = entries.map(([path]) => byPath.get(path));
-  /** @type {Record<string, string | Uint8Array>} */
-  const included = {};
+  // Build own properties for every path, even "__proto__".
+  /** @type {[string, string | Uint8Array][]} */
+  const included = [];
   for (const [path, content] of entries) {
     if (byPath.get(path).decision !== 'yes') continue;
-    if (content instanceof Uint8Array && isBinaryContent(content)) {
-      included[path] = content;
-    } else {
-      included[path] = coerceText(content);
-    }
+    included.push([path, content instanceof Uint8Array && isBinaryContent(content) ? content : coerceText(content)]);
   }
   const errors = decisions.filter((decision) => decision.error);
   const failedOpen = decisions.filter(isFailedOpen).length;
@@ -1689,7 +1686,7 @@ export async function filterRelevant(files, task, opts = {}) {
     billedCompletionTokens += decision.completionTokens;
   }
   return {
-    files: included,
+    files: Object.fromEntries(included),
     decisions,
     model,
     errors,

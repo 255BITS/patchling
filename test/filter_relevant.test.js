@@ -990,6 +990,17 @@ test('a 4xx that names reasoning_effort is retried once without it', async () =>
   assert.equal(result.failedOpen, 0);
 });
 
+test('every yes appears in the file map and prompt, even a name inherited from Object', async () => {
+  const files = { ['__proto__']: 'first line', constructor: 'second line' };
+  const result = await filterRelevant(files, 'edit', {
+    apiKey: 'test', callLlm: async () => response('yes'),
+  });
+  assert.deepEqual(result.decisions.map(d => d.decision), ['yes', 'yes']);
+  assert.deepEqual(result.files, files);
+  assert.equal(Object.getPrototypeOf(result.files), Object.prototype);
+  assert.match(buildEnvironment(result.files), /first line/);
+});
+
 for (const status of [401, 402, 403]) {
   test(`HTTP ${status} stops new filter requests, keeps unchecked files and permits retry`, async () => {
     const files = { a: 'alpha', b: 'bravo', c: 'charlie' };

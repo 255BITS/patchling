@@ -4,11 +4,13 @@
 
 - The built-in client stops before sending an unauthenticated prompt. Passing an empty `apiKey` disables the configured key for that call. Local matches need no key.
 - Generation and repair reject incomplete replies, canceled requests, tool calls and missing assistant text. Review examples reject unknown arguments before making requests.
+- The Rust HTTP client also rejects tool calls and refusals paired with a `stop` reason. The example explains how to recover from an incomplete response or account error.
 - Failed repairs stop late streaming tokens. `smartapplyDetailed` stops new requests after HTTP 401, 402 or 403 and still returns independent local edits.
 - Local matching preserves an explicit identifier replacement when nearby context suggests the reverse rename. A missing old-file marker can be recovered from paired paths and a hunk.
 - Run `node benchmark/rescued/run.js --reference` to replay the historical engine and its matching responses from local Git history.
 - Browser bundles load without Node shims for the optional disk cache. The React, element and core imports work with esbuild's browser platform.
 - Relevance checks stop sending files on HTTP 401, 402 or 403. The result records `rejectedStatus` and keeps unchecked files marked as uncertain. The playground stops before generation on rejection or entirely uncertain answers. A clear empty selection uses the goal alone.
+- The JavaScript filter keeps every included filename in its result, including a file named `__proto__`.
 - `transform` accepts an overall cancellation signal. The review adapters clear incomplete streams on failure and discard a pending preview when the key or endpoint changes.
 - The playground separates recorded samples from live requests, preserves drafts across samples and supports stopping a run. The local sandbox applies the diff you reviewed.
 - A canceled or incomplete OAuth callback can be retried. A key change or sign-out invalidates a pending exchange. The playground also honors changes made in another tab while the user is at NanoGPT.

@@ -20,7 +20,7 @@ const expected = { 'config.json': before.replace('MIKKEL GARCIA', 'NIGHT SHIFT')
 console.log(result.changed, isDeepStrictEqual(result.files, expected));
 ```
 
-`true true` means the applier made a change and the entire file map matches the expected single substitution. `true false` means it accepted a change you should inspect. This uses the deterministic applier, so you can replay the same output without paying for another generation. [Applier source](https://github.com/255BITS/patchling/blob/9e08992e1e3e24bfe1a141a7b9753a4ad1350d7b/src/applydiff.js#L357-L406)
+With the original seed file, `true true` means the entire file map matches the expected single substitution. `true false` means it accepted a different change. Check the subtitle and any extra files. `false false` means the title did not change. Check that the old lines in your patch match the seed. The replay leaves both files on disk untouched, so you can correct the diff and run it again without paying for another generation. [Applier source](https://github.com/255BITS/patchling/blob/9e08992e1e3e24bfe1a141a7b9753a4ad1350d7b/src/applydiff.js#L357-L406)
 
 If yours misses, which model and quantization did you use, and what did the hunk look like? I’m curious whether the model picked the wrong line or described the right change in a format the applier couldn’t read.
 
