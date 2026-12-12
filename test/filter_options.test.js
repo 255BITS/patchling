@@ -5,11 +5,11 @@ import * as landing from '../landing/lib/filter.js';
 
 const yes = async () => ({ choices: [{ message: { content: 'yes' } }], usage: {} });
 
-/** Every keyword of patchling-py filter_relevant() (patchling/relevance.py @ bf9c8f0). */
+/** Python filter_relevant() options that need JS spelling guidance. */
 const PY_KEYWORDS = [
   'files', 'task', 'model', 'concurrency', 'cache',
   'api_key', 'base_url', 'max_bytes', 'max_tokens', 'on_oversize', 'on_binary',
-  'max_output_tokens', 'skip_patterns', 'max_attempts', 'retry_backoff', 'sleep', 'call_llm',
+  'max_output_tokens', 'reasoning_effort', 'skip_patterns', 'max_attempts', 'retry_backoff', 'sleep', 'call_llm',
 ];
 const SHARED_NAMES = new Set(['files', 'task', 'model', 'concurrency', 'cache']);
 

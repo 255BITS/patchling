@@ -1,0 +1,190 @@
+{
+  "cases": [
+    {
+      "id": "prompt-example",
+      "original": {
+        "file.py": "def old():\n    return 42\n"
+      },
+      "diff": "diff --git a/file.py b/file.py\n--- a/file.py\n+++ b/file.py\n@@ -1,2 +1,2 @@\n-def old():\n+def new():\n     return 42\n",
+      "expected": {
+        "file.py": "def new():\n    return 42\n"
+      }
+    },
+    {
+      "id": "create-and-edit",
+      "original": {},
+      "diff": "--- /dev/null\n+++ b/a\n@@ -0,0 +1 @@\n+new\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-new\n+two\n",
+      "expected": {
+        "a": "two\n"
+      }
+    },
+    {
+      "id": "delete-and-recreate",
+      "original": {
+        "a": "old\n"
+      },
+      "diff": "--- a/a\n+++ /dev/null\n@@ -1 +0,0 @@\n-old\n--- /dev/null\n+++ b/a\n@@ -0,0 +1 @@\n+new\n",
+      "expected": {
+        "a": "new\n"
+      }
+    },
+    {
+      "id": "ready-to-apply-twice",
+      "original": {
+        "a": "new\n"
+      },
+      "diff": "--- /dev/null\n+++ b/a\n@@ -0,0 +1 @@\n+new\n",
+      "expected": {
+        "a": "new\n"
+      }
+    },
+    {
+      "id": "already-deleted",
+      "original": {},
+      "diff": "--- a/a\n+++ /dev/null\n@@ -1 +0,0 @@\n-old\n",
+      "expected": {}
+    },
+    {
+      "id": "create-conflict",
+      "original": {
+        "a": "different\n"
+      },
+      "diff": "--- /dev/null\n+++ b/a\n@@ -0,0 +1 @@\n+new\n",
+      "refused": true
+    },
+    {
+      "id": "delete-stale",
+      "original": {
+        "a": "changed\n"
+      },
+      "diff": "--- a/a\n+++ /dev/null\n@@ -1 +0,0 @@\n-old\n",
+      "refused": true
+    },
+    {
+      "id": "delete-partial",
+      "original": {
+        "a": "old\nlocal\n"
+      },
+      "diff": "--- a/a\n+++ /dev/null\n@@ -1 +0,0 @@\n-old\n",
+      "refused": true
+    },
+    {
+      "id": "conflict-undoes-previous-section",
+      "original": {
+        "a": "old\n"
+      },
+      "diff": "--- a/a\n+++ b/a\n@@ -1 +1 @@\n-old\n+edited\n--- a/a\n+++ /dev/null\n@@ -1 +0,0 @@\n-old\n",
+      "refused": true
+    },
+    {
+      "id": "quoted-utf8",
+      "original": {
+        "雪.txt": "old\n"
+      },
+      "diff": "diff --git \"a/\\351\\233\\252.txt\" \"b/\\351\\233\\252.txt\"\n--- \"a/\\351\\233\\252.txt\"\n+++ \"b/\\351\\233\\252.txt\"\n@@ -1 +1 @@\n-old\n+🌨\n",
+      "expected": {
+        "雪.txt": "🌨\n"
+      }
+    },
+    {
+      "id": "spaces",
+      "original": {
+        "long title.txt": "old\n"
+      },
+      "diff": "diff --git a/long title.txt b/long title.txt\n--- a/long title.txt\n+++ b/long title.txt\n@@ -1 +1 @@\n-old\n+new\n",
+      "expected": {
+        "long title.txt": "new\n"
+      }
+    },
+    {
+      "id": "index-to-working-tree",
+      "original": {
+        "f": "old\n"
+      },
+      "diff": "diff --git i/f w/f\n--- i/f\n+++ w/f\n@@ -1 +1 @@\n-old\n+new\n",
+      "expected": {
+        "f": "new\n"
+      }
+    },
+    {
+      "id": "mixed-envelope",
+      "original": {
+        "a": "old\n"
+      },
+      "diff": "*** Begin Patch\n*** Delete File: a\n*** Add File: a\n+first\n*** Update File: a\n@@\n-first\n+second\n*** End Patch\n",
+      "expected": {
+        "a": "second\n"
+      }
+    },
+    {
+      "id": "create-over-populated-envelope",
+      "original": {
+        "a": "existing\n"
+      },
+      "diff": "*** Begin Patch\n*** Add File: a\n+other\n*** End Patch\n",
+      "refused": true
+    },
+    {
+      "id": "ordered-edits",
+      "original": {
+        "a": "one\n",
+        "b": "手\r\n"
+      },
+      "diff": "--- a/a\n+++ b/a\n@@ -1 +1 @@\n-one\n+two\n--- a/b\n+++ b/b\n@@ -1 +1 @@\n-手\n+山\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-two\n+three\n",
+      "expected": {
+        "a": "three\n",
+        "b": "山\r\n"
+      }
+    },
+    {
+      "id": "explicit-crlf",
+      "original": {
+        "a": "one\ntwo\n"
+      },
+      "diff": "--- a/a\n+++ b/a\n@@ -1 +1 @@\n-one\n+one\r\n",
+      "expected": {
+        "a": "one\r\ntwo\n"
+      }
+    },
+    {
+      "id": "git-literal-leading-plus",
+      "original": {
+        "f": "hello\n"
+      },
+      "diff": "diff --git a/f b/f\nindex ce01362..84e7f1a 100644\n--- a/f\n+++ b/f\n@@ -1 +1 @@\n-hello\n++foo\n",
+      "expected": {
+        "f": "+foo\n"
+      }
+    },
+    {
+      "id": "git-insert-lf-into-crlf",
+      "original": {
+        "f": "A\r\nB\r\n"
+      },
+      "diff": "diff --git a/f b/f\nindex b249e9b..0d15b52 100644\n--- a/f\n+++ b/f\n@@ -1,0 +2 @@ A\n+C\n",
+      "expected": {
+        "f": "A\r\nC\nB\r\n"
+      }
+    },
+    {
+      "id": "git-delete-mismatched-eof",
+      "original": {
+        "f": "a"
+      },
+      "diff": "diff --git a/f b/f\ndeleted file mode 100644\nindex 7898192..0000000\n--- a/f\n+++ /dev/null\n@@ -1 +0,0 @@\n-a\n",
+      "refused": true
+    },
+    {
+      "id": "git-no-prefix-literal-directory",
+      "original": {
+        "a/file": "x\n",
+        "file": "x\n"
+      },
+      "diff": "diff --git a/file a/file\nindex 587be6b..975fbec 100644\n--- a/file\n+++ a/file\n@@ -1 +1 @@\n-x\n+y\n",
+      "expected": {
+        "a/file": "y\n",
+        "file": "x\n"
+      }
+    }
+  ]
+}

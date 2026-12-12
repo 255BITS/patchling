@@ -660,11 +660,12 @@ test('model defaults to PATCHLING_FILTER_MODEL, else xiaomi/mimo-v2.6-flash', as
     assert.equal(fromEnv.model, 'xiaomi/mimo-v2.6-flash');
     assert.equal(seen[0].baseUrl, 'https://example.test/v1/');
     assert.equal(seen[0].apiKey, 'from-arg');
-    assert.equal(seen[0].reasoningEffort, 'low');
+    assert.equal(seen[0].reasoningEffort, 'none');
     assert.ok(seen[0].messages[0].content.startsWith('You are a relevance filter'));
     assert.ok(seen[0].messages[1].content.startsWith('Task:\n'));
     assert.equal(named.model, 'env-filter-model');
     assert.equal(seen[1].model, 'env-filter-model');
+    assert.equal(seen[1].reasoningEffort, 'low');
     const gemini = llm(() => response('yes'));
     await filterRelevant({ 'a.py': 'x = 1\n' }, 'task', {
       model: 'gemini-2.0-flash',
@@ -685,7 +686,7 @@ test('model defaults to PATCHLING_FILTER_MODEL, else xiaomi/mimo-v2.6-flash', as
   assert.equal(DEFAULT_FILTER_MAX_BYTES, 200_000);
   assert.equal(DEFAULT_FILTER_MAX_TOKENS, 12_000);
   assert.equal(DEFAULT_FILTER_MAX_OUTPUT_TOKENS, 1024);
-  assert.equal(DEFAULT_FILTER_REASONING_EFFORT, 'low');
+  assert.equal(DEFAULT_FILTER_REASONING_EFFORT, 'none');
   assert.equal(FILTER_PROMPT_VERSION, 4);
   assert.equal(PROMPT_VERSION, 4);
   assert.equal(DEFAULT_FILTER_CONCURRENCY, 8);
@@ -1145,6 +1146,20 @@ test('a full file and a preview truncated to the same bytes do not share a cache
   assert.notEqual(full, truncated);
 });
 
+test('omitted, automatic and overridden efforts remain distinct across cache hits', async () => {
+  const mock = llm(['no', 'yes', 'yes']);
+  const opts = { model: DEFAULT_FILTER_MODEL, cache: new RelevanceCache(), apiKey: 'k', callLlm: mock.fn };
+  for (const cached of [false, true]) {
+    for (const reasoningEffort of [null, undefined, 'high']) {
+      const result = await filterRelevant({ a: 'body' }, 'task', { ...opts, reasoningEffort });
+      assert.equal(result.decisions[0].cached, cached);
+      assert.equal(result.decisions[0].decision, reasoningEffort === null ? 'no' : 'yes');
+    }
+  }
+  assert.deepEqual(mock.calls.map((req) => req.reasoningEffort), [null, 'none', 'high']);
+  await assert.rejects(filterRelevant({ a: 'body' }, 'task', { ...opts, reasoningEffort: false }), TypeError);
+});
+
 test('a rejected reasoning_effort is cached under the empty effort', async () => {
   const efforts = [];
   let n = 0;
@@ -1173,11 +1188,14 @@ test('a rejected reasoning_effort is cached under the empty effort', async () =>
     reasoningEffort: null, mode: 'full', note: '',
   });
   assert.equal(await cache.get(lowKey), undefined);
-  assert.ok(await cache.get(emptyKey));
+  assert.equal((await cache.get(emptyKey)).rejected_effort, 'low');
   const second = await filterRelevant({ 'a.py': 'v = 1\n' }, 'task', opts);
   assert.equal(second.decisions[0].cached, true);
   assert.equal(second.decisions[0].decision, 'no');
   assert.equal(n, 2);
+  const third = await filterRelevant({ 'a.py': 'v = 1\n' }, 'task', { ...opts, reasoningEffort: 'high' });
+  assert.equal(third.decisions[0].cached, false);
+  assert.deepEqual(efforts, ['low', null, 'high']);
 });
 
 test('a TypeError is not retried and does not strip reasoning_effort', async () => {

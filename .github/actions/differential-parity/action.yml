@@ -17,5 +17,10 @@ runs:
     - name: Run the prompt and relevance contracts in JS and Python
       shell: bash
       run: |
-        node --test js/test/parity_fixtures.test.js js/test/relevance_parity.test.js js/test/prompt_contract.test.js
+        cmp js/src/parity/prompts.json python/patchling/parity/prompts.json
+        diff -r js/test/fixtures/parity python/tests/fixtures/parity
+        node --test js/test/portable-patches.test.js js/test/parity_fixtures.test.js js/test/relevance_parity.test.js js/test/prompt_contract.test.js
         python -m pytest -q python/tests/test_relevance.py python/tests/test_prompt_contract.py -k 'parity or vendored_relevance_fixture or prompt_contract'
+    - name: Check cross-runtime cache reuse and concurrent writers
+      shell: bash
+      run: PATCHLING_PY_SOURCE="$PWD/python" PATCHLING_PYTHON="$(command -v python)" node --test js/test/cache-concurrency.test.js

@@ -30,20 +30,26 @@ node benchmark/run.js --smart
 node benchmark/run.js --smart --reviewed
 ```
 
+## Reproduce the cross-language checks
+
+From the JS checkout, install the matching Python checkout in your virtual environment. Run `python benchmark/differential.py` to compare file maps, per-path outcomes and requests for model repair. The test intercepts the repair calls. The [portable fixtures](../test/fixtures/portable-patches.json) also check the expected output or refusal independently, so the same error in both engines still fails.
+
+Run `cargo test --manifest-path rust/Cargo.toml --locked --test conformance` to check Rust against those same portable cases, the file transitions, edit blocks, local line-ending fixtures and generation prompts. The Rust checks exclude the JS and Python model repair pipeline.
+
 ## Fast-path comparison
 
-Each row scores the same 135 file-patches from 128 generated examples, with
+Each row scores the same 135 file patches from 128 generated examples, with
 no model calls. A match uses the existing benchmark convention of ignoring
 trailing LF characters. The shared parity fixtures compare exact strings,
 including newlines, and distinguish an empty result from a model request.
 
-| Steps before the model | Expected output | Match | Mismatch | Fallback |
-| --- | --- | ---: | ---: | ---: |
-| Strict baseline | Original | 112 | 0 | 23 |
-| Strict → original JS rename-aware | Original | 112 | 0 | 23 |
-| Strict → original Python changes-only | Original | 124 | 4 | 7 |
-| Strict → rename-aware → changes-only, both runtimes | Original | 122 | 5 | 8 |
-| Same combined path | Reviewed | 127 | 0 | 8 |
+| Local strategy | Expected output | Match | Mismatch | Refused | Model fallback |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Strict baseline | Original | 111 | 0 | 1 | 23 |
+| Strict → rename-aware → changes-only | Original | 121 | 5 | 1 | 8 |
+| Same combined path | Reviewed | 126 | 0 | 1 | 8 |
+
+The `file-deletion-context-mismatch-fallback` hunk contains logging calls that differ from the current file. Earlier scoring treated every deletion as a success. The scorer now checks the actual operation and reports this refusal separately. The stale patch makes no model request and the original file stays intact.
 
 The original comparison applied each secondary algorithm to the same 23
 strict misses from JS commit `9e08992`. The Python baseline is `8bc3d1a`.

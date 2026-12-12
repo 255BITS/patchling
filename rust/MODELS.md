@@ -1,0 +1,50 @@
+# Generate and review a diff in Rust
+
+Run these commands in the `rust` directory. The [example](examples/generate.rs) sends a one-file greeting through the generation and application APIs. By default it supplies a recorded answer, even when you have a key.
+
+```sh
+cargo run --locked --example generate
+```
+
+You should see a unified diff and a French greeting in the preview. The original map and the working directory stay unchanged.
+
+## Use your own client
+
+`model::build_environment(&files)` serializes the full text in path order. Include only files that the provider should receive. `model::generate_diff` passes a `DiffRequest` to your callback once. It returns a proposal for review. The caller chooses whether to apply it.
+
+```rust
+use patchling::{apply_diff, Files};
+use patchling::model::{build_environment, generate_diff};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let files = Files::from([("a.txt".into(), "red\n".into())]);
+    let diff = generate_diff(&build_environment(&files), "Change red to blue", None, |request| {
+        assert!(request.user.contains("File: a.txt"));
+        Ok("--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-red\n+blue\n".into())
+    })?;
+    let preview = apply_diff(&diff, &files)?;
+    assert_eq!(preview["a.txt"], "blue\n");
+    Ok(())
+}
+```
+
+Pass a model ID as `Some("provider/model")` or use `None` for `xiaomi/mimo-v2.6-flash`. See the [recorded model comparison](../README.md#model-benchmark) for the default choice. The library takes configuration directly. The example reads environment variables.
+
+Return the complete assistant text from the callback. Signal an interrupted response with `Err(ModelError::Incomplete)`. For an async transport, build `DiffRequest::new(environment, goal, model)`, await your own client and call `extract_diff` on the completed text. Rust accepts bare unified diffs and closed diff or patch fences. An unclosed fence rejects the reply.
+
+## Use the optional HTTP client
+
+Enable the `http` feature for a blocking OpenAI-compatible chat completions client. It sends the goal, instructions and selected file contents. This command needs a key and can incur charges.
+
+```sh
+# Set PATCHLING_LLM_API_KEY in your environment first.
+cargo run --locked --features http --example generate -- --live
+```
+
+| Example setting | Effect |
+| --- | --- |
+| `PATCHLING_MODEL` | Overrides the generation model |
+| `PATCHLING_LLM_API_KEY` | Provides the bearer token for the selected provider |
+| `PATCHLING_LLM_BASE_URL` | Sets the trusted API root, including the version path. Defaults to `https://nano-gpt.com/api/v1/` |
+
+`chat_completion` appends `chat/completions`, disables redirects, uses a 120-second timeout and requires `finish_reason` to be `stop`. It never retries a rejected or incomplete reply. Handle `ModelError` separately from `PatchError`. A local patch conflict makes no further requests.

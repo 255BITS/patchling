@@ -1,0 +1,18 @@
+[package]
+name = "patchling"
+version = "0.1.0"
+edition = "2021"
+description = "Apply text patches to an in-memory project, with optional model-assisted edits"
+license = "MIT"
+repository = "https://github.com/255BITS/patchling"
+publish = false
+
+[dev-dependencies]
+serde_json = "1"
+
+[features]
+http = ["dep:ureq", "dep:serde_json"]
+
+[dependencies]
+ureq = { version = "3.5", features = ["json"], optional = true }
+serde_json = { version = "1", optional = true }

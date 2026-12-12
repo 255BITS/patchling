@@ -10,7 +10,7 @@ import { mapLimit, throwIfAborted, withSignal } from './async.js';
 import {
   parsePatchGroups,
   applyPatchToFile,
-  isDeletionPatch,
+  fileOperation,
   applyAdaptedIdentifiers,
   applyChangesOnly,
   diffOutputViolatesIntent,
@@ -347,7 +347,7 @@ export async function callLlmForApplyWithThink(filePath, originalContent, fileDi
     ? { ...opts, onToken: tokensUntilAbort(opts.onToken, opts.signal) }
     : opts;
   const fullResponse = await withSignal(opts.signal, () => applyFn(filePath, originalContent, fileDiff, model, clientOpts));
-  return stripThinkTags(fullResponse, opts.windowed);
+  return stripThinkTags(fullResponse, opts.windowed || opts.preserveWhitespace);
 }
 
 /**
@@ -417,7 +417,13 @@ async function runSmartapply(diffText, files, opts, detailed) {
   if (!Number.isInteger(concurrency) || concurrency < 1) {
     throw new RangeError('concurrency must be a positive integer');
   }
-  const parsedDiffs = parsePatchGroups(diffText);
+  let parsedDiffs;
+  try {
+    parsedDiffs = parsePatchGroups(diffText);
+  } catch (error) {
+    if (error instanceof SyntaxError) throw new SmartApplyError('smartapply: ' + error.message);
+    throw error;
+  }
   if (!parsedDiffs.length && readEditBlocks(diffText) !== null) {
     throw new SmartApplyError('smartapply: incomplete or unlabelled edit block');
   }
@@ -433,11 +439,16 @@ async function runSmartapply(diffText, files, opts, detailed) {
 
   /** @returns {Promise<SmartApplySuccessStatus>} */
   async function applyFile(path, patch) {
-    const original = result.has(path) ? result.get(path) : '';
-    if (isDeletionPatch(patch)) {
+    const action = fileOperation(result.get(path), patch);
+    if (action === 'conflict') {
+      throw new SmartApplyError(`smartapply: creation or deletion conflicts with current contents of ${JSON.stringify(path)}`);
+    }
+    if (action === 'keep') return 'clean';
+    if (action === 'delete') {
       result.delete(path);
       return 'deleted';
     }
+    const original = result.get(path) ?? '';
     // Both runtimes try strict context, then renames, then anchored +/- edits.
     const block = isParsedEditBlock(patch);
     const clean = (!opts.forceLlm || block) ? applyPatchToFile(original, patch) : null;
@@ -461,8 +472,9 @@ async function runSmartapply(diffText, files, opts, detailed) {
     const fileOpts = opts.onToken
       ? { ...applyOpts, onToken: (text) => opts.onToken(text, path) }
       : applyOpts;
+    // File bytes matter for full-file repairs as well as windowed repairs.
     const repair = (source, diff, windowed) =>
-      callLlmForApplyWithThink(path, source, diff, model, { ...fileOpts, windowed });
+      callLlmForApplyWithThink(path, source, diff, model, { ...fileOpts, windowed, preserveWhitespace: true });
     const cleaned = opts.forceLlm
       ? stripBadOutput(await repair(original, patch, false), original)
       : await repairWithWindows(original, patch, repair);

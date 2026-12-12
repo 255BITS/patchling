@@ -310,7 +310,7 @@
   .survives div::before { content: "✓"; color: var(--add); font-weight: 800; }
 
   /* ---------- get it ---------- */
-  .ecosys { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-top: 1.5rem; }
+  .ecosys { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; margin-top: 1.5rem; }
   .eco { background: var(--panel); border: 1px solid var(--line); border-radius: .8rem; padding: 1.2rem 1.3rem; }
   .eco h3 { margin: 0 0 .3rem; }
   .eco p { font-size: .9rem; color: var(--muted); margin: 0 0 .8rem; }
@@ -375,7 +375,7 @@
       <button class="btn primary" id="hero-run">▶ Run the demo</button>
       <a class="btn" href="https://github.com/255BITS/patchling" target="_blank" rel="noopener">GitHub</a>
     </div>
-    <p class="heronote">Zero-dependency ESM · runs in the browser and Node 18+ · Python too.</p>
+    <p class="heronote">Browser and Node · Python library and CLI · <a href="#get">Rust from source</a></p>
   </div>
 
   <div class="window demo" id="playground">
@@ -496,7 +496,7 @@
     <div class="step">
       <span class="n">1</span>
       <h3><code>buildEnvironment(files)</code></h3>
-      <p>Hand it your files as a plain <code class="inline">{ path: content }</code> object — it becomes the project the model sees. No disk access; runs in the browser and Node 18+.</p>
+      <p>Hand it your files as a plain <code class="inline">{ path: content }</code> object — it becomes the project the model sees. The JavaScript API works in memory in browsers and Node.</p>
     </div>
     <div class="step">
       <span class="n">2</span>
@@ -709,7 +709,7 @@ updated = smartapply(diff, files)</pre>
 
 <section id="get">
   <p class="kicker">Get it</p>
-  <h2>One primitive, two runtimes.</h2>
+  <h2>Choose your runtime.</h2>
   <div class="ecosys">
     <div class="eco">
       <h3>JavaScript</h3>
@@ -728,7 +728,7 @@ import { generateDiff, smartapply }
     </div>
     <div class="eco">
       <h3>Python</h3>
-      <p>The same bounded primitive, ported to Python.</p>
+      <p>Use sync and async APIs, preview a diff with the CLI, or connect an MCP client.</p>
       <pre><code>pip install patchling
 
 from patchling import (
@@ -737,6 +737,17 @@ from patchling import (
         <a href="https://github.com/255BITS/patchling-py" target="_blank" rel="noopener">GitHub</a>
         <a href="https://pypi.org/project/patchling/" target="_blank" rel="noopener">PyPI</a>
         <a href="https://gptdiff.255labs.xyz/" target="_blank" rel="noopener">Docs</a>
+      </div>
+    </div>
+    <div class="eco">
+      <h3>Rust</h3>
+      <p>Apply patches to UTF-8 files in memory. Enable the optional HTTP client to generate diffs.</p>
+      <pre><code># From the source checkout
+cd rust
+cargo run --example apply</code></pre>
+      <div class="links">
+        <a href="https://github.com/255BITS/patchling/tree/main/rust" target="_blank" rel="noopener">Source and setup</a>
+        <a href="https://github.com/255BITS/patchling/blob/main/rust/MODELS.md" target="_blank" rel="noopener">Model example</a>
       </div>
     </div>
   </div>

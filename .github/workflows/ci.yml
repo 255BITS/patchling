@@ -39,6 +39,27 @@ jobs:
         with:
           node-version: "24.22.1"
       - run: node benchmark/run.js
+      - run: node benchmark/run.js --smart --reviewed
+      - run: node examples/review.mjs
+
+  rust:
+    name: Rust library and shared fixtures
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      - run: cargo +stable fmt --check
+      - run: cargo +stable clippy --locked --all-targets --all-features -- -D warnings
+      - run: cargo +stable test --locked
+      - run: cargo +stable test --locked --all-features
+      - run: cargo +stable run --locked --example apply
+      - run: cargo +stable run --locked --example generate
 
   release:
     name: Version and changelog

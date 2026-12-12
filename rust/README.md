@@ -1,0 +1,111 @@
+# Patchling for Rust
+
+Apply an edit to a snapshot of UTF-8 files. Inspect the new snapshot, run your
+checks and decide whether to keep it. The local applier has no runtime
+dependencies and makes no network requests or filesystem writes.
+
+This crate lives in the Patchling source tree. It was tested with Rust 1.96. Use a local path dependency
+pointing to this directory in your project's `Cargo.toml`.
+
+```toml
+[dependencies]
+patchling = { path = "../patchling/rust" }
+```
+
+## Try it without a key
+
+From this directory, run `cargo run --example apply`. The [example](examples/apply.rs)
+changes the page size in a book catalog and its README, checks that the config
+keeps its CRLF line endings and shows which stale edits can be recovered.
+
+```rust
+use patchling::{apply_diff, Files, PatchError};
+
+fn main() -> Result<(), PatchError> {
+    let files = Files::from([("catalog.toml".into(), "page_size = 10\n".into())]);
+    let patch = "--- a/catalog.toml\n+++ b/catalog.toml\n@@ -1 +1 @@\n-page_size = 10\n+page_size = 20\n";
+    let updated = apply_diff(patch, &files)?;
+    assert_eq!(updated["catalog.toml"], "page_size = 20\n");
+    assert_eq!(files["catalog.toml"], "page_size = 10\n");
+    Ok(())
+}
+```
+
+To propose an edit from a goal, see [model configuration and generation](MODELS.md).
+The caller supplies a completion function or enables the optional `http` feature.
+Generation and application are separate steps. Review model proposals before
+applying them, especially whole-file replacements and explicit deletions.
+
+## What the applier accepts
+
+`Files` is a `BTreeMap<String, String>`. `apply_diff(&str, &Files)` returns
+`Result<Files, PatchError>`. Repeated edits read earlier results. One error
+discards the full proposal. The original map stays unchanged.
+
+| Format | Behavior |
+| --- | --- |
+| Unified diff | Accepts Git and plain file headers. Counts must match the hunk. A stale line number is recoverable when the old lines match in exactly one remaining location. Insertions without context need a valid coordinate. |
+| File operations | An explicit create can fill an empty file. Recreating identical content or deleting an absent file is a no-op. Creating over different populated content fails. Deletion hunks must account for the entire original, including terminators for indexed Git patches. A standalone `+++ /dev/null` file header pair without hunks explicitly removes the target. |
+| Patch envelopes | `*** Begin Patch` accepts `Add File`, `Update File` and `Delete File` through `*** End Patch`. An add uses `+` rows. A delete has no body and removes the named file unconditionally. |
+| Aider edit blocks | A filename on its own line precedes one or more SEARCH/REPLACE blocks. Exact matches take priority over a uniform indentation shift. Ambiguous matches fail. Empty SEARCH requires an absent or empty file. A path-labelled whole-file fence replaces its entire target verbatim. |
+
+A one-word introduction such as “Patch” before a diff fence is not a filename.
+To write a diff as a literal file, put its filename in backticks on the line
+before the fence.
+
+Use project-relative slash-separated paths. Git paths can contain spaces and
+quoted UTF-8 octal escapes. The parser recognizes paired Git mnemonic prefixes
+and preserves literal directories under `git diff --no-prefix` when the Git
+preamble repeats the same path. For standalone file headers, use the standard
+`a/` and `b/` prefixes to avoid ambiguity with a directory of the same name.
+Paths containing backslashes or `..` components are rejected.
+
+Untouched lines keep their endings. LF-only model hunks inherit local line
+endings. Patches with a Git index line use literal LF framing, even when
+inserting a new LF-only line into a CRLF file. Explicit carriage returns in
+an LF-framed hunk are file data.
+Use Git's `\ No newline at end of file` marker to remove a final newline.
+
+## Recover a replacement with stale context
+
+`smartapply(diff, &files)` first tries the same matching rules as `apply_diff`.
+If surrounding lines are stale, it can retry one contiguous replacement in a
+single-hunk update. The removed lines must occur exactly once in the file.
+The replacement keeps local context and line endings. Review the result, since
+a unique match alone cannot establish that the change is appropriate.
+
+```rust
+use patchling::{apply_diff, smartapply, Files, PatchError};
+
+fn main() -> Result<(), PatchError> {
+    let files = Files::from([("f".into(), "current\ntarget\n".into())]);
+    let diff = "--- a/f\n+++ b/f\n@@\n stale\n-target\n+replacement\n";
+    assert!(apply_diff(diff, &files).is_err());
+    assert_eq!(smartapply(diff, &files)?["f"], "current\nreplacement\n");
+    Ok(())
+}
+```
+
+Recovery skips indexed Git patches, explicit carriage returns, EOF markers,
+insertions, deletions, blank-only changes and ambiguous matches. It also
+rejects a new identifier copied from stale context if it is absent from the
+file. Rust `smartapply` never calls a model or infers identifier renames.
+Python and JavaScript have additional repair strategies and model fallback.
+
+The Rust API handles text edits in memory. Binary patches, renames, mode
+changes and the relevance filter are outside this crate's scope. Handle
+`PatchError` before writing anything back to disk.
+
+## Verify
+
+Run these commands from this directory in the repository checkout. The
+conformance tests read [shared fixtures](../test/fixtures/) from the parent
+project. No model key is required.
+
+```sh
+cargo test --locked
+cargo test --locked --all-features
+cargo run --locked --example apply
+cargo fmt --check
+cargo clippy --locked --all-targets --all-features -- -D warnings
+```

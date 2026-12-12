@@ -67,6 +67,13 @@ export function readEditBlocks(text, singleFile = false) {
     while (end < lines.length && lines[end].trimEnd() !== close) end++;
     let body = i + 1;
     while (body < end && !lines[body].trim()) body++;
+    // A single word or filename above a fenced diff is often introductory
+    // text. Writing the entire patch into that file would discard its source.
+    // An explicitly backtick-quoted path still denotes a whole patch file.
+    if (close === '```' && info === 'diff' && !lines[i - 1]?.startsWith('`')
+        && /^(?:diff --git |a\/\S+\s+b\/|---?\s|@@|\*\*\* Begin Patch$)/.test(lines[body])) {
+      return edits.length ? [] : null;
+    }
     let path = label;
     // Some agents put the path after the language, or use a path as the info string.
     const infoPath = info.match(/^\S+\s+(.+)$/)?.[1] ?? (/[./]/.test(info) ? info : '');

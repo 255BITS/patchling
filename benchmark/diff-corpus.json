@@ -724,6 +724,7 @@
     },
     {
       "name": "file-deletion-context-mismatch-fallback",
+      "refused": true,
       "category": "file-deletion",
       "language": "python",
       "original": {
