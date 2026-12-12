@@ -126,32 +126,54 @@ The element works with native ES modules. React 18+ is an optional peer for the 
 component. Render from `files` and call `setFiles(nextFiles)` for manual edits.
 
 ```jsx
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { usePatchling } from 'patchling/react';
+
+const code = { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: '20rem', overflow: 'auto' };
+const messages = {
+  idle: 'Ready.', generating: 'Generating the diff…', preparing: 'Preparing the preview…',
+  review: 'Review the diff and proposed files.', applied: 'Changes applied.', undone: 'Changes undone.',
+};
 
 function Editor({ initialFiles, apiKey }) {
   const [goal, setGoal] = useState('');
+  const feedback = useRef(null);
   const edit = usePatchling(initialFiles, { apiKey });
   const busy = edit.status === 'generating' || edit.status === 'preparing';
+  async function generate() {
+    await edit.generate(goal);
+    // When Stop disappears, keep keyboard focus here unless the user moved on.
+    if (document.activeElement === document.body) feedback.current?.focus();
+  }
+  function finish(action) {
+    feedback.current.focus();
+    action();
+  }
   return <>
     <label>Describe a change <input value={goal} onChange={e => {
       setGoal(e.target.value);
       edit.discard();
     }} /></label>
-    <button disabled={busy || !goal.trim()} onClick={() => edit.generate(goal)}>
+    <button disabled={busy || !goal.trim()} onClick={generate}>
       {edit.proposedFiles ? 'Generate a new diff' : 'Generate diff'}
     </button>
-    {busy && <button onClick={edit.discard}>Stop</button>}
-    {edit.diff && <pre aria-label="Diff" tabIndex={0}>{edit.diff}</pre>}
+    {busy && <button autoFocus onClick={() => finish(edit.discard)}
+      onFocus={() => feedback.current?.scrollIntoView({ block: 'nearest' })}>Stop</button>}
+    <p ref={feedback} tabIndex={-1} role="status" style={{ overflowWrap: 'anywhere' }}>
+      {edit.error || messages[edit.status]}
+    </p>
+    {edit.diff && <pre style={code} aria-label="Diff" tabIndex={0}>{edit.diff}</pre>}
     {edit.proposedFiles && <section>
-      <details><summary>Proposed files</summary><pre>{JSON.stringify(edit.proposedFiles, null, 2)}</pre></details>
-      <button onClick={edit.apply}>Apply changes</button>
-      <button onClick={edit.discard}>Discard</button>
+      <details>
+        <summary>Proposed files</summary>
+        <pre style={code} tabIndex={0}>{JSON.stringify(edit.proposedFiles, null, 2)}</pre>
+      </details>
+      <button onClick={() => finish(edit.apply)}>Apply changes</button>
+      <button onClick={() => finish(edit.discard)}>Discard</button>
     </section>}
-    <button disabled={!edit.canUndo || busy || !!edit.proposedFiles} onClick={edit.undo}>Undo</button>
-    <p role="status">{edit.error || edit.status}</p>
+    <button disabled={!edit.canUndo || busy || !!edit.proposedFiles} onClick={() => finish(edit.undo)}>Undo</button>
     <h2>Current files</h2>
-    <pre>{JSON.stringify(edit.files, null, 2)}</pre>
+    <pre style={code} tabIndex={0}>{JSON.stringify(edit.files, null, 2)}</pre>
   </>;
 }
 ```
@@ -164,7 +186,9 @@ Approval installs that snapshot without another model call. Undo restores the pr
 Changing files invalidates a pending preview and undo. Starting another
 request, discarding, or removing the UI invalidates outstanding results.
 In this checkout, changing the API key or provider URL also discards a
-pending change. When you load a different project, pass its files explicitly.
+pending change. The element and the React example move keyboard focus to
+**Stop** while waiting, then to the result if you stayed on that control.
+When you load a different project, pass its files explicitly.
 
 Pass `generateDiff` options through `options`. The key, endpoint, model and token
 limit also apply to `smartapply`. Use `options.apply` for overrides such as a

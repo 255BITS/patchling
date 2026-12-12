@@ -52,6 +52,46 @@ test('describe-change streams inert text, reviews three file operations and emit
   editor.remove();
 });
 
+test('keyboard generation leads to Stop, review and the result without taking focus from another field', async () => {
+  const editor = document.createElement('describe-change');
+  editor.files = before;
+  editor.goal = 'edit';
+  let response = Promise.withResolvers();
+  editor.options = { callLlm: () => response.promise };
+  document.body.append(editor);
+  const ui = editor.shadowRoot;
+  const button = id => ui.getElementById(id);
+  const press = id => { button(id).focus(); button(id).click(); };
+  try {
+    press('generate');
+    assert.equal(ui.activeElement, button('discard'));
+    assert.equal(ui.activeElement.textContent, 'Stop');
+    press('discard');
+    assert.equal(ui.activeElement, button('generate'));
+    response.resolve(answer);
+    response = Promise.withResolvers();
+    press('generate');
+    response.resolve(answer);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(ui.activeElement, button('status'));
+    assert.match(ui.activeElement.textContent, /Review/);
+    press('apply');
+    assert.equal(ui.activeElement, button('status'));
+    assert.match(ui.activeElement.textContent, /applied/);
+    press('undo');
+    assert.equal(ui.activeElement, button('status'));
+    assert.match(ui.activeElement.textContent, /undone/);
+    response = Promise.withResolvers();
+    press('generate');
+    button('goal').focus();
+    response.resolve(answer);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(ui.activeElement, button('goal'));
+  } finally {
+    editor.remove();
+  }
+});
+
 test('removing the element discards an outstanding generation across reconnection', async () => {
   const editor = document.createElement('describe-change');
   const result = Promise.withResolvers();
