@@ -49,4 +49,6 @@ cargo run --locked --features http --example generate -- --live
 | `PATCHLING_LLM_API_KEY` | Provides the bearer token for the selected provider |
 | `PATCHLING_LLM_BASE_URL` | Sets the trusted API root, including the version path. Defaults to `https://nano-gpt.com/api/v1/` |
 
-`chat_completion` appends `chat/completions`, disables redirects, uses a 120-second timeout and requires `finish_reason` to be `stop`. It never retries a rejected or incomplete reply. Handle `ModelError` separately from `PatchError`. A local patch conflict makes no further requests.
+`chat_completion` appends `chat/completions`, disables redirects and uses a 120-second timeout. It requires `finish_reason` to be `stop` and rejects a refusal or a tool call even if the message also contains a complete diff. For a custom transport, check these conditions before returning the text.
+
+Handle `ModelError` separately from `PatchError`. An incomplete reply, a refusal or a tool call returns `ModelError::Incomplete` with no preview. Check your key and model access after HTTP 401 or 403, or your provider balance after HTTP 402. The client never retries automatically. A local patch conflict makes no further requests.

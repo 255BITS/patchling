@@ -114,10 +114,19 @@ pub fn generate_diff(
 #[cfg(feature = "http")]
 fn assistant_text(response: &serde_json::Value) -> Result<String, ModelError> {
     let choice = &response["choices"][0];
-    if choice["finish_reason"] != "stop" {
+    let message = &choice["message"];
+    let tools = &message["tool_calls"];
+    let refusal = &message["refusal"];
+    // A provider can report "stop" alongside a tool request or a refusal.
+    // Even a syntactically complete diff in that message is not a proposal.
+    if choice["finish_reason"] != "stop"
+        || !message["function_call"].is_null()
+        || (!tools.is_null() && !tools.as_array().is_some_and(Vec::is_empty))
+        || (!refusal.is_null() && refusal != "")
+    {
         return Err(ModelError::Incomplete);
     }
-    choice["message"]["content"]
+    message["content"]
         .as_str()
         .map(str::to_owned)
         .ok_or(ModelError::InvalidResponse)
@@ -201,6 +210,26 @@ mod tests {
             }),
             Err(ModelError::Transport)
         );
+    }
+
+    #[cfg(feature = "http")]
+    #[test]
+    fn a_stop_reason_does_not_override_a_tool_call_or_refusal() {
+        use serde_json::json;
+        let mut response = json!({"choices":[{"finish_reason":"stop","message":{
+            "content": DIFF, "refusal": null, "function_call": null, "tool_calls": []
+        }}]});
+        assert_eq!(assistant_text(&response).unwrap(), DIFF);
+        for (field, value) in [
+            ("refusal", json!("declined")),
+            ("function_call", json!({"name":"lookup"})),
+            ("tool_calls", json!([{"type":"function"}])),
+        ] {
+            response["choices"][0]["message"][field] = value;
+            assert_eq!(assistant_text(&response), Err(ModelError::Incomplete));
+            response["choices"][0]["message"][field] = json!(null);
+        }
+        assert_eq!(assistant_text(&response).unwrap(), DIFF);
     }
 
     #[cfg(feature = "http")]

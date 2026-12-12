@@ -71,11 +71,21 @@ fn main() -> std::process::ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("{error}");
-            if matches!(
-                error.downcast_ref::<ModelError>(),
-                Some(ModelError::MissingKey)
-            ) {
-                eprintln!("{HELP}");
+            match error.downcast_ref::<ModelError>() {
+                Some(ModelError::MissingKey) => eprintln!("{HELP}"),
+                Some(ModelError::Http(401 | 403)) => {
+                    eprintln!("Check your API key and access to the selected model.");
+                }
+                Some(ModelError::Http(402)) => {
+                    eprintln!("Check your provider balance before retrying.");
+                }
+                Some(ModelError::Incomplete) => {
+                    eprintln!("Expected a complete text diff. Check for truncation, refusal or tool calls.");
+                }
+                Some(ModelError::NoDiff | ModelError::InvalidResponse) => {
+                    eprintln!("Check the model and endpoint. Ask for a unified diff.");
+                }
+                _ => {}
             }
             ExitCode::FAILURE
         }
