@@ -128,7 +128,7 @@ jobs:
     needs: package
     if: needs.package.outputs.version != ''
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     concurrency:
       group: publish-npm-${{ needs.package.outputs.version }}
       cancel-in-progress: false
@@ -165,10 +165,11 @@ jobs:
           if (record.status === 404) {
             const tag = version.includes('-') ? 'next' : 'latest';
             execFileSync('npm', ['publish', archive, '--ignore-scripts', '--access', 'public', '--tag', tag], { stdio: 'inherit' });
-            for (const waitMs of [0, 2_000, 2_000, 2_000]) {
-              await delay(waitMs);
+            // Publication can finish before the version lookup is visible on all edges.
+            // Only retry the read. A different archive must fail verification immediately.
+            for (let attempt = 0; attempt < 30 && record.status === 404; attempt++) {
+              await delay(10_000);
               record = await lookup();
-              if (record.status !== 404) break;
             }
           }
           if (!record.ok) throw new Error(`npm registry returned HTTP ${record.status}`);
