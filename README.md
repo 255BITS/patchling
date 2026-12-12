@@ -12,7 +12,7 @@ Turn a goal into a unified diff, inspect the proposal, then apply it to a map of
 | Python 3.10+ | `python -m pip install patchling` | [Sync and async APIs](https://github.com/255BITS/patchling-py/blob/main/docs/api.md), filesystem tools, CLI and MCP server |
 | Rust | [Use a local Cargo path](rust/README.md) | Native in-memory patch application, injected model clients and optional HTTP generation. Available from source |
 
-This README describes the source checkout. Published versions may have different defaults and patch behavior. JavaScript uses zero runtime dependencies for the core. For Node, use the version in [`.nvmrc`](.nvmrc) or a supported range from [`package.json`](package.json).
+This guide covers Patchling 0.3.4. Run `npm ls patchling` to check the installed version. JavaScript uses zero runtime dependencies for the core. For Node, use the version in [`.nvmrc`](.nvmrc) or a supported range from [`package.json`](package.json).
 
 ## Try a local edit
 
@@ -52,7 +52,7 @@ Review the resulting text before accepting a model repair. Use `applyDiff` for a
 
 ### Browser and development setup
 
-A pinned CDN import works in a module script. The browser demos use this published build. If you bundle npm 0.3.3 for a browser, esbuild may try to resolve optional Node imports used for disk caching. Pass `--external:node:*` in that case. This checkout loads those built-ins only in Node.
+A pinned CDN import works in a module script. The example below uses the current demo version. For browser bundles, Patchling 0.3.4 loads the disk cache’s optional Node modules only in Node. With 0.3.3 you may need to pass `--external:node:*` to esbuild.
 
 ```js
 import { generateDiff, smartapply } from 'https://esm.sh/patchling@0.3.3';
@@ -106,7 +106,7 @@ their existing behavior.
 
 ## Review changes in an app
 
-The `element` and `react` subpaths are available in 0.3.3 and in this checkout.
+Import `patchling/element` for the custom element or `patchling/react` for the hook.
 The element works with native ES modules. React 18+ is an optional peer for the hook.
 
 ```html
@@ -187,7 +187,7 @@ repair. Generation and repair may incur charges before the review opens.
 Approval installs that snapshot without another model call. Undo restores the previous file map.
 Changing files invalidates a pending preview and undo. Starting another
 request, discarding, or removing the UI invalidates outstanding results.
-In this checkout, changing the API key or provider URL also discards a
+In 0.3.4, changing the API key or provider URL also discards a
 pending change. The element and the React example move keyboard focus to
 **Stop** while waiting, then to the result if you stayed on that control.
 When you load a different project, pass its files explicitly.
@@ -221,7 +221,7 @@ Patchling JS · NanoGPT transformations · 2026-12-03 UTC
 
 Configuration comes from environment variables (Node) or `setEnv(...)` overrides (browser). OAuth sign-in sets the API key override for you.
 
-In this checkout, the built-in client checks for a key before sending a request. Pass an empty `apiKey` to prevent reuse of a configured key for one call. Local matching still works. To guarantee a local-only operation, use `applyDiff`. In 0.3.3, a missing key can still send your prompt to the provider.
+In 0.3.4, the built-in client checks for a key before sending a request. Pass an empty `apiKey` to prevent reuse of a configured key for one call. Local matching still works. To guarantee a local-only operation, use `applyDiff`. In 0.3.3, a missing key can still send your prompt to the provider.
 
 | Variable | Purpose | Default |
 | --- | --- | --- |
@@ -272,7 +272,7 @@ setEnv('PATCHLING_LLM_API_KEY', 'sk-nano-…'); // browser, no process.env
 
 The redirect reloads the page, so save drafts first. `completeSignIn()` returns `null` on an ordinary visit. On success it sets the in-memory `PATCHLING_LLM_API_KEY` override for this module instance. Clear it with `setEnv('PATCHLING_LLM_API_KEY', undefined)` when signing out. For repeat sign-ins you can reuse the registered client ID for the same redirect URI. The package also exports `generatePkce`, `buildAuthorizeUrl`, `exchangeCodeForToken` and `generateCodeChallenge`.
 
-In this checkout, changing or clearing the key with `setEnv` while the token request is pending invalidates that reply. Applications that persist credentials across tabs need to check for changes during the redirect as well. The playground uses a random marker to identify a pending sign-in across tabs and keeps the OAuth state and verifier in the original tab.
+In 0.3.4, changing or clearing the key with `setEnv` while the token request is pending invalidates that reply. Applications that persist credentials across tabs need to check for changes during the redirect as well. The playground uses a random marker to identify a pending sign-in across tabs and keeps the OAuth state and verifier in the original tab.
 
 ## API
 
@@ -297,7 +297,7 @@ Builds the prompt, calls the provider and returns the text extracted from fenced
 
 - `opts.model`, `opts.temperature`, `opts.maxTokens`, `opts.apiKey`, `opts.baseUrl`, `opts.prepend`, `opts.images`
 - `opts.onToken` receives raw text chunks over an OpenAI-compatible stream. Use the final returned diff for review. A stream can end in an error after partial text arrives.
-- With the direct `https://api.anthropic.com` endpoint, generation and filtering use the non-streaming Messages API. That request omits `reasoning_effort`. Compatible proxy URLs stay on the configured chat endpoint in this checkout.
+- With the direct `https://api.anthropic.com` endpoint, generation and filtering use the non-streaming Messages API. That request omits `reasoning_effort`. Compatible proxy URLs stay on the configured chat endpoint in 0.3.4.
 - `opts.callLlm` — inject a custom/mock completion client (used heavily in tests).
 - `opts.onUsage` — optional callback invoked with `{ promptTokens, completionTokens, totalTokens }` after the LLM call completes, so callers can surface cost/usage without changing the `Promise<string>` return type.
 
@@ -331,9 +331,9 @@ const next = await smartapply(diff, files);
 - `opts.onOversize` and `opts.onBinary` — `include` (keep, no model call), `exclude` (drop, no model call), or `truncate` (ask about a preview). Defaults are `truncate` and `exclude`. A `yes` on a truncated preview still forwards the original text in `result.files`. An included binary file keeps the original bytes.
 - `opts.ignore` — lockfiles and generated paths are excluded with `skippedReason: "ignored"`. Matching is case-insensitive. `**` crosses directories and `*` does not. `false` classifies every path. An array replaces the default list. The canonical list is `DEFAULT_IGNORE_PATTERNS`: `**/package-lock.json`, `**/yarn.lock`, `**/pnpm-lock.yaml`, `**/bun.lock`, `**/bun.lockb`, `**/npm-shrinkwrap.json`, `**/Cargo.lock`, `**/Gemfile.lock`, `**/poetry.lock`, `**/Pipfile.lock`, `**/composer.lock`, `**/go.sum`, `**/uv.lock`, `**/pdm.lock`, `**/flake.lock`, `**/pubspec.lock`, `**/packages.lock.json`, `**/Package.resolved`, `**/*.min.js`, `**/*.min.mjs`, `**/*.min.css`, `**/*.map`, `**/dist/**`, `**/build/**`, `**/.next/**`, `**/coverage/**`, `**/__pycache__/**`, `**/*.pyc`, `**/*.pyo`, `**/*.generated.*`. The same list is in `test/fixtures/parity/relevance.json`.
 - `opts.maxOutputTokens` caps the completion at 1,024 tokens by default.
-- `opts.reasoningEffort` defaults to `"none"` for `xiaomi/mimo-v2.6-flash` and `xiaomi/mimo-v2.6-pro`, and `"low"` for other IDs. Pass `null` to omit it. If the provider returns a 4xx naming the parameter, the filter retries once without it. In this checkout a 401, 402 or 403 always stops retries.
-- `opts.retries` controls extra attempts with exponential backoff (default 2) after timeouts, HTTP 5xx and billing-reservation errors. This checkout also retries HTTP 429.
-- In this checkout, HTTP 401, 402 or 403 stops new checks and sets `result.rejectedStatus`. Unchecked files are marked `failedOpen` and left uncached. Requests already in flight can finish.
+- `opts.reasoningEffort` defaults to `"none"` for `xiaomi/mimo-v2.6-flash` and `xiaomi/mimo-v2.6-pro`, and `"low"` for other IDs. Pass `null` to omit it. If the provider returns a 4xx naming the parameter, the filter retries once without it. In 0.3.4 a 401, 402 or 403 always stops retries.
+- `opts.retries` controls extra attempts with exponential backoff (default 2) after timeouts, HTTP 5xx and billing-reservation errors. Patchling 0.3.4 also retries HTTP 429.
+- In 0.3.4, HTTP 401, 402 or 403 stops new checks and sets `result.rejectedStatus`. Unchecked files are marked `failedOpen` and left uncached. Requests already in flight can finish.
 - `opts.onDecision` — called as each file finishes, in completion order. `result.decisions` stays in input order.
 - `opts.callLlm` — inject a mock client.
 
@@ -355,7 +355,7 @@ Applies a diff to an in-memory file map with per-file, LLM-assisted conflict res
 
 JavaScript and Python both raise `SmartApplyError` when a model rewrite fails validation. For a parseable hunk, the rewrite must account for the requested removals and additions. A partial replacement can be refused even if every returned line looks plausible. Other lines must keep their text and order. For example, changing a setting and dropping an unrelated footer rejects the whole call, even if the setting could be recovered from the diff. The caller keeps the original file map.
 
-In this checkout, a failed `smartapply` stops queued repairs and suppresses late stream tokens from other files. Requests already sent can still incur charges. Use `concurrency: 1` to process one file at a time.
+In 0.3.4, a failed `smartapply` stops queued repairs and suppresses late stream tokens from other files. Requests already sent can still incur charges. Use `concurrency: 1` to process one file at a time.
 
 A model rewrite of a nonblank file also fails if it is blank or contains less than half the expected non-whitespace text after the diff. Explicit file deletions bypass the model.
 
@@ -369,7 +369,7 @@ The parser accepts Git-quoted UTF-8 paths, spaces, paired mnemonic prefixes, and
 - `opts.callLlmForApply` receives the hunk and its source excerpt when the fallback can locate the edit. Return the complete updated excerpt. The excerpt includes up to 60 lines on either side. If a location is ambiguous, the callback receives the original file and its full patch. `onToken` streams the model reply, and `smartapply` returns the assembled, checked file.
 - `opts.forceLlm` sends the whole file directly to the model.
 
-In this checkout, a missing `---` before `a/path` can be recovered when `+++ b/path` and a hunk follow. Explicitly replacing an identifier wins over a reverse rename inferred from stale context. References outside the changed lines stay untouched. Run project checks before saving the result.
+In 0.3.4, a missing `---` before `a/path` can be recovered when `+++ b/path` and a hunk follow. Explicitly replacing an identifier wins over a reverse rename inferred from stale context. References outside the changed lines stay untouched. Run project checks before saving the result.
 
 **Aider edit blocks.** Pass a relative path on its own line, followed by a fenced SEARCH/REPLACE block or the complete file in a code fence. Wrap paths containing spaces in backticks.
 
@@ -401,7 +401,7 @@ the model's rewrite was accepted. A `deleted` path is omitted from `updated`.
 A `failed` path keeps its original content or stays absent if it was new.
 The `error` field holds the failure message on failure and `null` on success.
 
-In this checkout, HTTP 401, 402 or 403 stops new model calls in that batch. Local edits still run, and already started requests can finish. A path needing a skipped repair gets status `failed` with the reason in `error`.
+In 0.3.4, HTTP 401, 402 or 403 stops new model calls in that batch. Local edits still run, and already started requests can finish. A path needing a skipped repair gets status `failed` with the reason in `error`.
 
 ### `transform(files, goal, { verify, maxRounds, signal })`
 
@@ -425,7 +425,7 @@ else console.error(result.log.at(-1).error);
 
 `maxRounds` is a positive integer and defaults to 3. The result contains `files`, `verified`, and a `log` of `{ round, diff, error }` entries, numbered from 1. A passing round has `error: null`. On exhaustion, `verified` is false and `files` holds the last applied candidate. Use the optional `generate` and `apply` options objects to configure `generateDiff` and `smartapply` separately.
 
-In this checkout, pass a top-level `signal` to stop the whole loop. Aborting rejects with `AbortError`, including while waiting for `verify`, and prevents another round. If your verifier starts its own work, pass it the same signal to cancel that work too.
+In 0.3.4, pass a top-level `signal` to stop the whole loop. Aborting rejects with `AbortError`, including while waiting for `verify`, and prevents another round. If your verifier starts its own work, pass it the same signal to cancel that work too.
 
 ### `applyDiff(files, diffText) → { changed, files }`
 Deterministic, no-LLM patch application (the strict "basic" applier). `changed` is `true` iff something was created, modified, or deleted; `files` is the updated map (equal to the input on failure — no partial writes).
