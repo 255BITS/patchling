@@ -108,7 +108,15 @@ export function createChangeSession(initialFiles) {
         if (!changedPaths(files, result).length) throw new Error('The diff produced no changes.');
         update({ status: 'review', proposedFiles: Object.freeze(result) });
       } catch (error) {
-        if (activeRun === run) update({ status: 'error', error: error instanceof Error ? error.message : String(error) });
+        if (activeRun === run) {
+          if (applySignal.aborted) discard();
+          else update({
+            status: 'error',
+            // Failed or truncated streams are not reviewable proposals.
+            diff: state.status === 'generating' ? '' : state.diff,
+            error: (error instanceof Error ? error.message : String(error)) || 'The request failed.',
+          });
+        }
       } finally {
         if (activeRun === run) activeRun = null;
       }

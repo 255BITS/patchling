@@ -93,7 +93,8 @@ export function beginSignIn({ clientId, redirectUri, scope, redirect, }?: {
 /**
  * Complete the sign-in after NanoGPT redirects back with `?code=...&state=...`.
  * Validates state, exchanges the code, registers the access token as the
- * PATCHLING_LLM_API_KEY override, and clears the URL query string.
+ * PATCHLING_LLM_API_KEY override, and removes callback parameters from the URL.
+ * Declined, expired or incomplete callbacks throw and preserve any existing key.
  *
  * @param {object} [opts]
  * @param {string} [opts.search] query string to parse (defaults to window.location.search)

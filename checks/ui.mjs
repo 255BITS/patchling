@@ -98,3 +98,35 @@ test('usePatchling renders the stream and preview, then applies, undoes and hand
   assert.deepEqual(editor.files, { 'manual.txt': 'keep' });
   await act(() => root.unmount());
 });
+
+test('account switches cancel work, clear a review and keep the committed files', async () => {
+  const editor = document.createElement('describe-change');
+  editor.files = before;
+  document.body.append(editor);
+  const ui = editor.shadowRoot;
+  const submit = ui.querySelector('button[type=submit]');
+  editor.goal = '   ';
+  assert.equal(submit.disabled, true);
+  editor.goal = 'edit';
+  let signal;
+  editor.options = { apiKey: 'fixture', callLlm: req => {
+    signal = req.signal;
+    req.onToken('start');
+    return new Promise(() => {});
+  } };
+  submit.click();
+  assert.equal(ui.querySelector('#discard').textContent, 'Stop');
+  editor.options = { apiKey: 'next', callLlm: async () => answer };
+  assert.equal(signal.aborted, true);
+  assert.equal(ui.querySelector('pre').textContent, '');
+  assert.equal(submit.disabled, false);
+  submit.click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(ui.querySelector('#apply').hidden, false);
+  editor.goal = editor.goal;
+  assert.equal(ui.querySelector('#apply').hidden, false);
+  editor.options = {};
+  assert.equal(ui.querySelector('#apply').hidden, true);
+  assert.deepEqual(editor.files, before);
+  editor.remove();
+});

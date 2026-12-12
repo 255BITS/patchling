@@ -12,7 +12,9 @@ import { createChangeSession } from './change-session.js';
 export function usePatchling(initialFiles, options = {}) {
   const [session] = useState(() => createChangeSession(initialFiles));
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot, session.getSnapshot);
-  useEffect(() => session.discard, [session]);
+  // An account or provider switch retires any in-flight work and review.
+  useEffect(() => session.discard, [session, options.apiKey, options.baseUrl,
+    options.apply?.apiKey, options.apply?.baseUrl]);
   return {
     ...state,
     /** @param {string} goal */

@@ -12,13 +12,15 @@
  * @param {object} options
  * @param {(files: Record<string, string>) => Verdict | Promise<Verdict>} options.verify
  * @param {number} [options.maxRounds=3]
+ * @param {AbortSignal} [options.signal] Stop generation, repair, or waiting on verification.
  * @param {Parameters<typeof generateDiff>[2]} [options.generate]
  * @param {Parameters<typeof smartapply>[2]} [options.apply]
  * @returns {Promise<{ files: Record<string, string>, verified: boolean, log: TransformRound[] }>}
  */
-export function transform(files: Record<string, string>, goal: string, { verify, maxRounds, generate, apply }: {
+export function transform(files: Record<string, string>, goal: string, { verify, maxRounds, generate, apply, signal }: {
     verify: (files: Record<string, string>) => Verdict | Promise<Verdict>;
     maxRounds?: number;
+    signal?: AbortSignal;
     generate?: Parameters<typeof generateDiff>[2];
     apply?: Parameters<typeof smartapply>[2];
 }): Promise<{
