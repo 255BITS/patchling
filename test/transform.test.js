@@ -81,3 +81,48 @@ test('provider failures propagate without retry', async () => {
   }), (err) => err === failure);
   assert.equal(calls, 1);
 });
+
+for (const stage of ['before generation', 'generation', 'repair', 'verification']) {
+  test('a single signal stops the transform during ' + stage, { timeout: 1500 }, async () => {
+    const ctrl = new AbortController(), started = Promise.withResolvers();
+    const prompts = [];
+    let pendingSignal, verifications = 0;
+    function hold(signal) {
+      pendingSignal = signal;
+      started.resolve();
+      return new Promise(() => {});
+    }
+    const generate = generator(prompts);
+    if (stage === 'before generation') ctrl.abort();
+    if (stage === 'generation') generate.callLlm = ({ signal }) => hold(signal);
+    generate.signal = new AbortController().signal;
+    const result = transform(files, goal, {
+      signal: ctrl.signal, generate,
+      apply: {
+        signal: new AbortController().signal, forceLlm: stage === 'repair',
+        callLlmForApply: (_path, _old, _diff, _model, options) => hold(options.signal),
+      },
+      verify() { verifications++; return hold(); },
+    });
+    if (!ctrl.signal.aborted) {
+      await started.promise;
+      ctrl.abort();
+    }
+    await assert.rejects(result, { name: 'AbortError' });
+    if (stage === 'generation' || stage === 'repair') assert.equal(pendingSignal.aborted, true);
+    assert.equal(prompts.length, stage === 'repair' || stage === 'verification' ? 1 : 0);
+    assert.equal(verifications, stage === 'verification' ? 1 : 0);
+    assert.equal(files['n.json'], '0\n');
+  });
+}
+
+test('verification cannot publish or retry a result after cancellation', async () => {
+  for (const verdict of [true, 'try again']) {
+    const ctrl = new AbortController(), prompts = [];
+    await assert.rejects(transform(files, goal, {
+      signal: ctrl.signal, generate: generator(prompts),
+      verify() { ctrl.abort(); return verdict; },
+    }), { name: 'AbortError' });
+    assert.equal(prompts.length, 1);
+  }
+});

@@ -75,6 +75,7 @@ test('invalid Git names and unsupported operations reject the whole patch before
     '--- "/dev/null"\n+++ b/f\n',
     '--- a/f\n+++ "/dev/null"\n',
     '--- a/f\n+++ b/g\n',
+    'a/f\n+++ b/g\n@@\n-old\n+new\n',
     'diff --git a/f b/f\n--- a/g\n+++ /dev/null\n',
     'diff --git a/f b/other\nsimilarity index 100%\nrename from f\nrename to other\n',
     'diff --git a/f b/f\nBinary files a/f and b/f differ\n',

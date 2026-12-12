@@ -179,7 +179,10 @@ for (const [cat, b] of rows) {
 if (reviewed && FILE.cleanWrong) process.exitCode = 1;
 
 if (wrongSamples.length) {
-  console.log('\nSample silent-wrong applies (review these — fast path corrupted output):');
+  console.log('\nSample results that differ from the selected expectations:');
+  if (!reviewed && smart && !args.some(arg => !arg.startsWith('--'))) {
+    console.log('Run node benchmark/run.js --smart --reviewed to check the reviewed labels for the bundled corpus.');
+  }
   for (const w of wrongSamples) {
     console.log(`  - ${w.name} :: ${w.path}  (author expectFallback=${w.expectFallback})`);
   }

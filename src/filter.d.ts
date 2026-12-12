@@ -62,9 +62,10 @@ export function isIgnoredPath(filePath: string, patterns?: string[]): boolean;
  * Ask a cheap model which files are relevant to `task`.
  *
  * `files` is a `{ path: content }` map (string or byte array). The returned
- * `files` map contains only the `yes` files, in input order, with their
- * original contents — a truncated preview is what the model saw, not what is
- * forwarded. `decisions` has one entry per input file.
+ * `files` map keeps positive answers, uncertain results and files included
+ * by policy, in input order. It forwards full contents even when the model
+ * saw a truncated preview. Check `failedOpen` and review `decisions`, which
+ * has one entry per input file.
  *
  * `cache` is a {@link RelevanceCache}, a filesystem path (memory plus that
  * JSON file), `true` or omitted (a fresh in-memory cache for this call), or
@@ -212,6 +213,7 @@ export class RelevanceCache {
     }): Promise<string>;
     /**
      * @param {string} [path] JSON file. Omit for memory only.
+     *   Relative paths use the working directory at construction.
      *   Loaded on the first read. Corrupt files are ignored.
      */
     constructor(path?: string);
@@ -342,6 +344,10 @@ export type FilterRelevantResult = {
      * was empty, or the answer was ambiguous
      */
     failedOpen: number;
+    /**
+     * HTTP 401, 402 or 403 stopped new requests in this batch
+     */
+    rejectedStatus?: number;
 };
 /**
  * Record stored in a cache. Snake_case so a JSON file matches the Python cache.

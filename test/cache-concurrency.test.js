@@ -65,6 +65,39 @@ async function claim(path, values = {}) {
   return file;
 }
 
+test('a relative cache stays in the original project across a working directory change', async (t) => {
+  const { dir, path } = await fixture(t);
+  await fs.mkdir(join(dir, 'other'));
+  const draft = join(dir, 'other', 'cache.json');
+  await fs.writeFile(draft, 'unrelated');
+  // Isolate the process-wide chdir from the rest of the suite.
+  await exec(process.execPath, ['--input-type=module', '-e', `
+    import { RelevanceCache } from ${JSON.stringify(moduleUrl)};
+    const cache = new RelevanceCache('cache.json');
+    process.chdir('other');
+    await cache.put('new', { decision: 'yes' });
+    await cache.flush();
+  `], { cwd: dir });
+  assert.equal(await fs.readFile(draft, 'utf8'), 'unrelated');
+  assert.equal((await new RelevanceCache(path).get('new')).decision, 'yes');
+});
+
+test('a linked directory followed by .. selects the same cache for load and flush',
+  { skip: process.platform === 'win32' }, async (t) => {
+    const { dir, path } = await fixture(t);
+    await fs.mkdir(join(dir, 'project', 'nested'), { recursive: true });
+    await fs.symlink('project/nested', join(dir, 'linked'));
+    await fs.writeFile(path, 'unrelated');
+    const requested = join(dir, 'project', 'cache.json');
+    await fs.writeFile(requested, JSON.stringify({ version: 1, entries: { old: record('first') } }));
+    const cache = new RelevanceCache(dir + '/linked/../cache.json');
+    assert.equal((await cache.get('old')).raw, 'first');
+    await cache.put('new', record('second'));
+    await cache.flush();
+    assert.equal(await fs.readFile(path, 'utf8'), 'unrelated');
+    assert.equal((await new RelevanceCache(requested).get('new')).raw, 'second');
+  });
+
 test('independent stale instances merge only dirty entries and retain the newer conflict', async (t) => {
   const { path } = await fixture(t);
   const a = new RelevanceCache(path), b = new RelevanceCache(path);

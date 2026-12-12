@@ -1,5 +1,16 @@
-/** @param {unknown} reason */
-export function rejectIncompleteReason(reason: unknown): void;
+/** Recognize the direct endpoint without rerouting proxy paths or other hosts.
+ * @param {string} baseUrl
+ */
+export function usesAnthropicMessages(baseUrl: string): boolean;
+/**
+ * @param {unknown} reason
+ * @param {{ tool_calls?: unknown[], function_call?: unknown, refusal?: unknown }} [part]
+ */
+export function rejectIncompleteReason(reason: unknown, part?: {
+    tool_calls?: unknown[];
+    function_call?: unknown;
+    refusal?: unknown;
+}): void;
 /**
  * Call a chat-completions endpoint.
  *

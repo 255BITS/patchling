@@ -4,24 +4,26 @@ const template = `
   <style>
     :host { display: block; }
     form { display: grid; gap: .5rem; }
-    textarea, button { font: inherit; color: inherit; }
+    textarea, button { font: inherit; }
     textarea { box-sizing: border-box; width: 100%; min-height: 3.5em; resize: vertical; }
     .actions { display: flex; flex-wrap: wrap; gap: .5rem; }
     pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 20rem; overflow: auto; }
     details { margin-block: .5em; }
+    summary, [role=status] { overflow-wrap: anywhere; }
+    summary, button:enabled { cursor: pointer; }
     :is(pre, [role=status]):empty { display: none; }
   </style>
   <form>
     <label for="goal">Describe a change</label>
     <textarea id="goal" rows="2" required></textarea>
     <div class="actions">
-      <button type="submit">Generate diff</button>
+      <button type="submit" id="generate">Generate diff</button>
       <button type="button" id="discard">Discard</button>
       <button type="button" id="undo">Undo</button>
     </div>
   </form>
-  <p role="status"></p>
-  <pre aria-label="Generated diff"></pre>
+  <p id="status" role="status" tabindex="-1"></p>
+  <pre role="group" tabindex="0" aria-label="Generated diff"></pre>
   <div id="preview"></div>
   <button type="button" id="apply" hidden>Apply changes</button>
 `;
@@ -43,7 +45,14 @@ export class DescribeChange extends ElementBase {
   /** @type {import('./change-session.js').ChangeOptions} */
   #options = {};
   get options() { return this.#options; }
-  set options(value) { this.#options = value; }
+  set options(value) {
+    const previous = this.#options;
+    this.#options = value ?? {};
+    if (previous.apiKey !== this.#options.apiKey || previous.baseUrl !== this.#options.baseUrl ||
+        previous.apply?.apiKey !== this.#options.apply?.apiKey || previous.apply?.baseUrl !== this.#options.apply?.baseUrl) {
+      this.#session.discard();
+    }
+  }
 
   constructor() {
     super();
@@ -62,6 +71,7 @@ export class DescribeChange extends ElementBase {
   set files(files) { this.#session.setFiles(files); }
   get goal() { return this.#root.querySelector('textarea').value; }
   set goal(value) {
+    if (this.goal === value) return;
     this.#root.querySelector('textarea').value = value;
     this.#session.discard();
   }
@@ -96,12 +106,34 @@ export class DescribeChange extends ElementBase {
   #render() {
     const { files, diff, status, error, canUndo, proposedFiles } = this.#session.getSnapshot();
     const root = this.#root;
-    root.querySelector('button[type=submit]').toggleAttribute('disabled', status === 'generating' || status === 'preparing');
-    root.getElementById('discard').toggleAttribute('disabled', !['generating', 'preparing', 'review'].includes(status));
-    root.getElementById('undo').toggleAttribute('disabled', !canUndo);
-    root.getElementById('apply').hidden = status !== 'review';
-    root.querySelector('[role=status]').textContent = error || messages[status];
+    // Hiding or disabling a focused button can synchronously blur it.
+    const focused = root.activeElement;
+    const busy = status === 'generating' || status === 'preparing';
+    const submit = root.getElementById('generate');
+    const discard = root.getElementById('discard');
+    const undo = root.getElementById('undo');
+    const apply = root.getElementById('apply');
+    const feedback = root.getElementById('status');
+    submit.toggleAttribute('disabled', busy || !this.goal.trim());
+    submit.textContent = status === 'review' ? 'Generate a new diff' : 'Generate diff';
+    discard.textContent = busy ? 'Stop' : 'Discard';
+    discard.toggleAttribute('disabled', !busy && status !== 'review' && status !== 'error');
+    undo.toggleAttribute('disabled', !canUndo || busy || status === 'review');
+    apply.hidden = status !== 'review';
+    const message = error || messages[status];
+    if (feedback.textContent !== message) feedback.textContent = message;
     root.querySelector('pre').textContent = diff;
+
+    // Only hand off focus when the user stayed on the action that just ended.
+    if (busy && focused === submit) {
+      discard.focus();
+      feedback.scrollIntoView({ block: 'nearest' });
+    }
+    if (!busy && (focused === discard || focused === apply || focused === undo)) {
+      if (message) feedback.focus();
+      else if (submit.hasAttribute('disabled')) root.querySelector('textarea').focus();
+      else submit.focus();
+    }
 
     if (proposedFiles === this.#lastPreview) return;
     this.#lastPreview = proposedFiles;
@@ -115,6 +147,9 @@ export class DescribeChange extends ElementBase {
       const summary = this.ownerDocument.createElement('summary');
       summary.textContent = `${action} ${path}`;
       const content = this.ownerDocument.createElement('pre');
+      content.tabIndex = 0;
+      content.setAttribute('role', 'group');
+      content.setAttribute('aria-label', exists ? 'Proposed contents' : 'Contents before deletion');
       content.textContent = exists ? proposedFiles[path] : files[path];
       details.append(summary, content);
       preview.append(details);

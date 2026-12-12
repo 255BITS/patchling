@@ -14,5 +14,6 @@ export function setEnv(name: string, value: string | undefined): void;
  * @returns {string | undefined}
  */
 export function getEnv(name: string, fallback?: string): string | undefined;
+export let keyRevision: number;
 export const DEFAULT_MODEL: "xiaomi/mimo-v2.6-flash";
 export const DEFAULT_BASE_URL: "https://nano-gpt.com/api/v1/";

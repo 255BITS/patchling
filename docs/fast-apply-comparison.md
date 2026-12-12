@@ -1,5 +1,7 @@
 # What does it cost to apply a patch?
 
+The tables below describe the [saved comparison](../benchmark/compare/g04-results.jsonl). The [offline command](#reproduce) scores the current checkout, which now recovers two missing header markers and preserves two explicit identifier replacements. On the same 200 patches it returns 163 exact results, refuses one and defers 36 for model review. The four additional matches concern file contents only. A matching patch can still leave code that fails its tests.
+
 On 200 verified G04 patches, smartapply returned **159 byte-exact projects** and the GLM-5.3 whole-file rewrite returned **103**. Both processed the same original files and incoming edits. Smartapply tried local application before invoking DeepSeek V4.1 Flash. One apply is one corpus case. [Corpus and grading](../benchmark/rescued/README.md)
 
 | Method | Byte-exact | Wrong | Refused or truncated | p50 ms | p95 ms | Billed USD | USD / 1k applies |

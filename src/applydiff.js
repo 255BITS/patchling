@@ -220,7 +220,10 @@ export function parsePatchGroups(diffText) {
   let gitPreamble = null;
   let inHunk = false;
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
+    // A model may drop only the old header marker. Require both path
+    // prefixes and a following hunk, then run the usual conflict checks.
+    const line = lines[i].startsWith('a/') && lines[i + 1]?.startsWith('+++ b/') && lines[i + 2]?.startsWith('@@')
+      ? '--- ' + lines[i] : lines[i];
     const git = gitHeader(line);
     if (git !== null) {
       finish();
@@ -738,12 +741,12 @@ function takeOne(budget, text) {
  * @param {string[]} originalLines
  * @param {string[]} updatedLines
  * @param {Map<string, number>} delCounts
- * @param {Map<string, number>} addCounts
+ * @param {string[]} additions
  * @returns {boolean}
  */
-function isPlusMinusEdit(originalLines, updatedLines, delCounts, addCounts) {
+function isPlusMinusEdit(originalLines, updatedLines, delCounts, additions) {
   const delLeft = new Map(delCounts);
-  const addLeft = new Map(addCounts);
+  const addLeft = lineCounts(additions.map(changeKey));
   let i = 0;
   let j = 0;
   while (i < originalLines.length && j < updatedLines.length) {
@@ -770,7 +773,17 @@ function isPlusMinusEdit(originalLines, updatedLines, delCounts, addCounts) {
     if (!takeOne(addLeft, changeKey(updatedLines[j]))) return false;
     j += 1;
   }
-  return true;
+  // A model may echo the input or return just the deletion half of an
+  // edit. Every requested change must be accounted for. A line removed
+  // and added back verbatim can already have matched as a surviving line.
+  if (!delLeft.size) return !addLeft.size;
+  const present = lineCounts(originalLines);
+  for (const text of additions) {
+    if (delLeft.has(text) && takeOne(present, text) && takeOne(addLeft, changeKey(text))) {
+      takeOne(delLeft, text);
+    }
+  }
+  return !delLeft.size && !addLeft.size;
 }
 
 /**
@@ -946,19 +959,19 @@ function identifiers(text) {
  * unrelated lines. Conflicting mappings are dropped.
  *
  * @param {string[]} lines
- * @param {string[]} contexts
+ * @param {Array<{ kind: string, text: string }>} ops
  * @param {number} [start]
  * @param {number} [end]
  * @param {Set<string>} [conflicts]
  * @returns {Map<string, string>}
  */
-function identMapForLines(lines, contexts, start = 0, end = lines.length, conflicts = new Set()) {
+function identMapForLines(lines, ops, start = 0, end = lines.length, conflicts = new Set()) {
   const from = Math.max(0, start);
   const to = Math.min(lines.length, end);
   /** @type {Map<string, string>} */
   const mapping = new Map();
-  for (const text of contexts) {
-    if (isEllipsis(text)) continue;
+  for (const { kind, text } of ops) {
+    if (kind !== 'context' || isEllipsis(text)) continue;
     let bestI = -1;
     let bestS = IDENT_PAIR_MIN;
     for (let i = from; i < to; i++) {
@@ -982,6 +995,14 @@ function identMapForLines(lines, contexts, start = 0, end = lines.length, confli
     }
   }
   for (const src of conflicts) mapping.delete(src);
+  // A context guess must not undo a rename the +/- rows explicitly request.
+  if (mapping.size) {
+    const names = kind => new Set(ops.filter(op => op.kind === kind).flatMap(op => identifiers(op.text)));
+    const removed = names('del'), added = names('add');
+    for (const [src, dst] of mapping) {
+      if (removed.has(dst) && !added.has(dst) && !removed.has(src)) mapping.delete(src);
+    }
+  }
   return mapping;
 }
 
@@ -1201,12 +1222,7 @@ function locateHunk(ops, fileLines, cursor, hint) {
  * @returns {{ start: number, end: number, replacement: LocatedLine[], matchedContext: number, delta: number, adapted: boolean }}
  */
 function adaptHunkAdditions(best, ops, fileLines) {
-  /** @type {string[]} */
-  const contexts = [];
-  for (const op of ops) {
-    if (op.kind === 'context' && !isEllipsis(op.text)) contexts.push(op.text);
-  }
-  const mapping = identMapForLines(fileLines, contexts, best.start - 40, best.end + 40);
+  const mapping = identMapForLines(fileLines, ops, best.start - 40, best.end + 40);
   if (mapping.size === 0) return { ...best, adapted: false };
   let adapted = false;
   const replacement = best.replacement.map(line => {
@@ -1358,8 +1374,7 @@ export function diffOutputViolatesIntent(originalContent, updatedContent, patch)
     return expected.length !== updatedLines.length || expected.some((line, i) => line !== updatedLines[i]);
   }
   const deletions = modelDeletions(hunks, originalLines);
-  return !isPlusMinusEdit(originalLines, updatedLines,
-    lineCounts(deletions), lineCounts(additions.map(changeKey)));
+  return !isPlusMinusEdit(originalLines, updatedLines, lineCounts(deletions), additions);
 }
 
 /**
@@ -1531,7 +1546,7 @@ function anchorReplacement(lines, ops, cursor) {
     return null;
   }
   const conflicts = new Set();
-  const mapping = identMapForLines(lines, [...before, ...after], start - 40, end + 40, conflicts);
+  const mapping = identMapForLines(lines, ops, start - 40, end + 40, conflicts);
   const replacement = [];
   for (const text of added) {
     if (identifiers(text).some(word => conflicts.has(word))) return null;

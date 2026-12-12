@@ -142,15 +142,27 @@ export function stripBadOutput(updated, original) {
   }
   if (closeIdx === null) return updated;
 
+  const source = splitLines(original);
+  if (openIdx > 0) {
+    // A Markdown document can contain its own example. Do not replace
+    // the whole document with that example when the model returned raw text.
+    const fence = (line) => line.trimStart().startsWith('```');
+    const existing = new Set(source);
+    if (source.filter(fence).length >= lines.filter(fence).length ||
+        lines.slice(0, openIdx).some(line => line.trim() && existing.has(line.replace(/[\r\n]+$/, '')))) {
+      return updated;
+    }
+  }
   let inner = lines.slice(openIdx + 1, closeIdx).join('');
 
-  // If the opener was a bare ``` and the model put the language on the next
-  // line instead (e.g. "```\npython\n..."), drop that stray language tag.
+  // Only discard a misplaced language label when the next line really
+  // starts the original file. A single word or an opening brace is data.
   if (lines[openIdx].trim() === '```') {
     const innerLines = splitLinesKeepEnds(inner);
     if (innerLines.length > 1) {
       const firstInner = innerLines[0].trim();
-      if (firstInner && !firstInner.includes(' ') && firstInner.toLowerCase() !== 'diff') {
+      if (/^(?:python|py|javascript|js|typescript|ts|jsx|tsx|html|css|json|yaml|rust|go|bash|sh|ruby|java|cpp|c|markdown|md)$/i.test(firstInner)
+          && firstInner !== source[0]?.trim() && source[0]?.trim() && innerLines[1].replace(/[\r\n]+$/, '') === source[0]) {
         inner = innerLines.slice(1).join('');
       }
     }

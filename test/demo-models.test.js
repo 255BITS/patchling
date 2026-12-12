@@ -32,7 +32,7 @@ test('previous factory picks migrate, custom saved choices survive', () => {
   const restore = landing.slice(landing.indexOf('const savedModel ='), landing.indexOf('/* ---------- model picker'));
   for (const saved of [null, 'zai-org/glm-5.2:thinking', 'xiaomi/mimo-v2.5-pro-ultraspeed', 'my/custom-model']) {
     const model = runInNewContext(`${declaration(landing, 'DEFAULT_MODEL')}\n${restore}\nMODEL`, {
-      localStorage: { getItem: () => saved },
+      pageSettings: { getItem: () => saved },
     });
     assert.equal(model, saved === 'my/custom-model' ? saved : defaults.DEFAULT_MODEL);
   }
@@ -41,8 +41,8 @@ test('previous factory picks migrate, custom saved choices survive', () => {
 test('landing picker retains creation dates and ranks the newer flagship first', async () => {
   const picker = landing.slice(landing.indexOf('let allModels ='), landing.indexOf('function modelButton'));
   const api = runInNewContext(`${picker}\n({ loadModels })`, {
-    DEFAULT_MODEL: defaults.DEFAULT_MODEL, MODEL: defaults.DEFAULT_MODEL,
-    localStorage: { setItem() {} }, $: () => ({}), getKey: () => null,
+    DEFAULT_MODEL: defaults.DEFAULT_MODEL, MODEL: defaults.DEFAULT_MODEL, APPLY_MODEL: defaults.APPLY_MODEL,
+    pageSettings: { setItem() {} }, $: () => ({}), getKey: () => null,
     renderFilterModelRow() {},
     fetch: async () => ({ ok: true, json: async () => ({ data: [
       { id: 'google/gemini-3-pro', created: 20 },
@@ -58,7 +58,7 @@ test('landing decision call disables MiMo thinking with a supported effort', asy
   const collect = landing.match(/async function collectDecisions\([^]*?\n\}/)[0];
   let request;
   const api = runInNewContext(`${declaration(landing, 'decisionEffort')}\n${collect}\ncollectDecisions`, {
-    mode: 'real', scenarioKey: 'sample', SCENARIOS: { sample: {} },
+    scenarioKey: 'sample', SCENARIOS: { sample: {} },
     DEFAULT_FILTER_MODEL, $: () => ({}), getKey: () => 'test-key',
     renderDecision() {}, isCurrentRun: () => true,
     filterRelevant: (files, goal, opts) => filterRelevant(files, goal, {
@@ -68,10 +68,25 @@ test('landing decision call disables MiMo thinking with a supported effort', asy
       },
     }),
   });
-  const decisions = await api({ 'a.js': 'const a = 1;' }, 'edit a', 1, DEFAULT_FILTER_MODEL);
+  const decisions = await api({ 'a.js': 'const a = 1;' }, 'edit a', 1, DEFAULT_FILTER_MODEL, 'real');
   assert.equal(decisions[0].decision, 'yes');
   assert.equal(request.reasoningEffort, 'none');
   assert.ok(catalog.text[request.model].reasoning_efforts.includes(request.reasoningEffort));
+});
+
+test('live playground stops before generation on rejection or all uncertain answers', async () => {
+  const collect = landing.match(/async function collectDecisions\([^]*?\n\}/)[0];
+  const cases = [
+    [{ files: { a: 'abc' }, rejectedStatus: 402 }, /balance/],
+    [{ files: { a: 'abc' }, decisions: [{ failedOpen: true }, { skippedReason: 'ignored' }] }, /uncertain/],
+  ];
+  for (const [result, error] of cases) {
+    const api = runInNewContext(collect + '\ncollectDecisions', {
+      scenarioKey: 'sample', SCENARIOS: { sample: {} }, $: () => ({}), getKey: () => 'test-key',
+      decisionEffort() {}, filterRelevant: async () => result,
+    });
+    await assert.rejects(api({ a: 'abc' }, 'edit', 1, 'model', 'real'), error);
+  }
 });
 
 test('selected demo models keep the existing chat-completions SSE contract', async () => {

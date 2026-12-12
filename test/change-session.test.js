@@ -102,3 +102,21 @@ test('aborting the overall change during preparation cannot publish a review', a
   assert.equal(session.apply(), false);
   assert.deepEqual(session.getSnapshot().files, before);
 });
+
+test('an interrupted stream cannot leave a partial proposal on the screen', async () => {
+  const session = createChangeSession(before);
+  await session.generate('edit', { callLlm: async ({ onToken }) => {
+    onToken('partial'); throw Error('connection lost');
+  } });
+  assert.equal(session.getSnapshot().status, 'error');
+  assert.equal(session.getSnapshot().diff, '');
+  assert.equal(session.apply(), false);
+  const controller = new AbortController();
+  await session.generate('edit', { signal: controller.signal, callLlm: async ({ onToken }) => {
+    onToken('another partial'); controller.abort(); return response;
+  } });
+  assert.equal(session.getSnapshot().status, 'idle');
+  assert.equal(session.getSnapshot().error, '');
+  assert.equal(session.getSnapshot().diff, '');
+  assert.equal(session.apply(), false);
+});

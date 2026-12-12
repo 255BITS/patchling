@@ -32,6 +32,7 @@ test('describe-change streams inert text, reviews three file operations and emit
   const ui = editor.shadowRoot;
   ui.querySelector('button[type=submit]').click();
   assert.equal(ui.querySelector('pre').textContent, '<b>partial</b>');
+  assert.equal(ui.querySelector('pre[role="group"]').getAttribute('aria-label'), 'Generated diff');
   assert.equal(ui.querySelector('b'), null);
   assert.equal(ui.querySelector('#apply').hidden, true);
   result.resolve(answer);
@@ -41,6 +42,7 @@ test('describe-change streams inert text, reviews three file operations and emit
     'Modify note.txt', 'Delete gone.txt', 'Create added.txt',
   ]);
   assert.equal(ui.querySelector('details pre').textContent, after['note.txt']);
+  assert.equal(ui.querySelector('details pre[role="group"]').getAttribute('aria-label'), 'Proposed contents');
   assert.equal(ui.querySelector('b'), null);
   assert.deepEqual(editor.files, before);
   assert.deepEqual(events, []);
@@ -50,6 +52,46 @@ test('describe-change streams inert text, reviews three file operations and emit
   assert.deepEqual(editor.files, before);
   assert.deepEqual(events, [{ action: 'apply', files: after }, { action: 'undo', files: before }]);
   editor.remove();
+});
+
+test('keyboard generation leads to Stop, review and the result without taking focus from another field', async () => {
+  const editor = document.createElement('describe-change');
+  editor.files = before;
+  editor.goal = 'edit';
+  let response = Promise.withResolvers();
+  editor.options = { callLlm: () => response.promise };
+  document.body.append(editor);
+  const ui = editor.shadowRoot;
+  const button = id => ui.getElementById(id);
+  const press = id => { button(id).focus(); button(id).click(); };
+  try {
+    press('generate');
+    assert.equal(ui.activeElement, button('discard'));
+    assert.equal(ui.activeElement.textContent, 'Stop');
+    press('discard');
+    assert.equal(ui.activeElement, button('generate'));
+    response.resolve(answer);
+    response = Promise.withResolvers();
+    press('generate');
+    response.resolve(answer);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(ui.activeElement, button('status'));
+    assert.match(ui.activeElement.textContent, /Review/);
+    press('apply');
+    assert.equal(ui.activeElement, button('status'));
+    assert.match(ui.activeElement.textContent, /applied/);
+    press('undo');
+    assert.equal(ui.activeElement, button('status'));
+    assert.match(ui.activeElement.textContent, /undone/);
+    response = Promise.withResolvers();
+    press('generate');
+    button('goal').focus();
+    response.resolve(answer);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(ui.activeElement, button('goal'));
+  } finally {
+    editor.remove();
+  }
 });
 
 test('removing the element discards an outstanding generation across reconnection', async () => {
@@ -97,4 +139,36 @@ test('usePatchling renders the stream and preview, then applies, undoes and hand
   assert.equal(editor.apply(), false);
   assert.deepEqual(editor.files, { 'manual.txt': 'keep' });
   await act(() => root.unmount());
+});
+
+test('account switches cancel work, clear a review and keep the committed files', async () => {
+  const editor = document.createElement('describe-change');
+  editor.files = before;
+  document.body.append(editor);
+  const ui = editor.shadowRoot;
+  const submit = ui.querySelector('button[type=submit]');
+  editor.goal = '   ';
+  assert.equal(submit.disabled, true);
+  editor.goal = 'edit';
+  let signal;
+  editor.options = { apiKey: 'fixture', callLlm: req => {
+    signal = req.signal;
+    req.onToken('start');
+    return new Promise(() => {});
+  } };
+  submit.click();
+  assert.equal(ui.querySelector('#discard').textContent, 'Stop');
+  editor.options = { apiKey: 'next', callLlm: async () => answer };
+  assert.equal(signal.aborted, true);
+  assert.equal(ui.querySelector('pre').textContent, '');
+  assert.equal(submit.disabled, false);
+  submit.click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(ui.querySelector('#apply').hidden, false);
+  editor.goal = editor.goal;
+  assert.equal(ui.querySelector('#apply').hidden, false);
+  editor.options = {};
+  assert.equal(ui.querySelector('#apply').hidden, true);
+  assert.deepEqual(editor.files, before);
+  editor.remove();
 });

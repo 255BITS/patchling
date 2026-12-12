@@ -87,6 +87,29 @@ for (const concurrency of [undefined, 3, 1]) {
   });
 }
 
+test('smartapply suppresses late tokens from a sibling after rejection', { timeout: 1500 }, async () => {
+  for (const signal of [undefined, new AbortController().signal]) {
+    const failure = new Error('provider refused');
+    const started = Promise.withResolvers();
+    const emitted = [];
+    let calls = 0;
+    let pending;
+    await assert.rejects(smartapply(diff, files, {
+      signal, concurrency: 2, forceLlm: true, onToken: text => emitted.push(text),
+      async callLlmForApply(path, file, patch, model, options) {
+        if (++calls === 1) { await started.promise; throw failure; }
+        pending = options;
+        started.resolve();
+        return new Promise(() => {});
+      },
+    }), error => error === failure);
+    assert.equal(calls, 2);
+    assert.equal(pending.signal.aborted, !signal);
+    pending.onToken('late');
+    assert.deepEqual(emitted, []);
+  }
+});
+
 test('smartapply rejects invalid limits and never dispatches queued files after abort', async () => {
   for (const concurrency of [0, -1, 1.5, Infinity]) {
     await assert.rejects(smartapply('', {}, { concurrency }), /positive integer/);

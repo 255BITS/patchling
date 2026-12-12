@@ -7,6 +7,25 @@ const cases = JSON.parse(readFileSync(new URL('./fixtures/smartapply-live-cases.
 const patch = (path, hunk) => `--- a/${path}\n+++ b/${path}\n${hunk}`;
 const fuzzy = '@@ -1,2 +1,2 @@\n def f():\n-    print("old")\n+    print("new")';
 
+test('a rejected repair stops new model calls but preserves local outcomes', async () => {
+  const files = { a: 'moved\n', b: 'moved\n', c: 'old\n' };
+  const diff = Object.keys(files).map(path => patch(path, '@@ -1 +1 @@\n-old\n+new')).join('\n');
+  for (const status of [401, 402, 403, 400]) {
+    const sent = [];
+    const result = await smartapplyDetailed(diff, files, {
+      concurrency: 1,
+      async callLlmForApply(path) {
+        sent.push(path);
+        throw Object.assign(new Error('provider refusal'), { status });
+      },
+    });
+    assert.deepEqual(sent, status === 400 ? ['a', 'b'] : ['a']);
+    assert.deepEqual(result.files, { ...files, c: 'new\n' });
+    assert.deepEqual(result.results.map(row => row.status), ['failed', 'failed', 'clean']);
+    if (status !== 400) assert.match(result.results[1].error, new RegExp('skipped.*' + status));
+  }
+});
+
 test('detailed apply keeps each success and reports failures in diff order', async () => {
   const renamed = cases.find(c => c.id === 'hard_renamed_fn');
   const files = Object.freeze({

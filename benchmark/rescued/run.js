@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
@@ -9,6 +9,9 @@ import { applyDiff, smartapply, callLlmForApply, SmartApplyError } from '../../s
 import { callLlm } from '../../src/llm.js';
 
 const directory = dirname(fileURLToPath(import.meta.url));
+// This commit includes the scorer and recordings as well as the exact
+// source tree measured at 1c6fe10927. No network or branch change is needed.
+const reference = 'f2585f3431380fcb585fe2857afbc4ea91521fda';
 const model = 'qwen-coder-1.5b';
 const json = name => JSON.parse(readFileSync(join(directory, name), 'utf8'));
 const tools = {
@@ -86,8 +89,11 @@ async function measure(example, replies, used, localUrl) {
     const key = createHash('sha256').update(JSON.stringify([model, messages, temperature, maxTokens])).digest('hex');
     used.add(key);
     if (!Object.hasOwn(replies, key)) {
-      if (!localUrl) throw new Error(`Missing recorded model request for ${example.id}: ${key}`);
-      const response = await callLlm({ ...request, baseUrl: localUrl, apiKey: 'local' });
+      if (!localUrl) throw new Error(`Missing recorded model request for ${example.id}: ${key}. ` +
+        'Run node benchmark/rescued/run.js --reference for the historical measurement. ' +
+        'Use node benchmark/compare/run.js benchmark/rescued/corpus.json for this checkout without a model.');
+      const response = await callLlm({ ...request, baseUrl: localUrl, apiKey: 'local',
+        fetchImpl: (url, init) => fetch(url, { ...init, redirect: 'error' }) });
       replies[key] = response.choices[0].message.content;
     }
     return { choices: [{ message: { content: replies[key] } }] };
@@ -121,10 +127,30 @@ function localEndpoint(value) {
   return url.href;
 }
 
+function replayReference(asJson) {
+  const root = join(directory, '../..');
+  const scratch = mkdtempSync(join(tmpdir(), 'patchling-reference-'));
+  try {
+    const archive = spawnSync('git', ['archive', '--format=tar', reference, 'package.json', 'src', 'benchmark/rescued'],
+      { cwd: root, maxBuffer: 16 * 1024 * 1024 });
+    if (archive.error) throw archive.error;
+    if (archive.status !== 0) throw new Error(`Cannot read reference commit ${reference}. Use a full Git checkout with that commit available.`);
+    execFileSync('tar', ['-xf', '-'], { cwd: scratch, input: archive.stdout });
+    console.error(`Replaying the recorded benchmark at ${reference} in a temporary directory.`);
+    execFileSync(process.execPath, ['benchmark/rescued/run.js', ...(asJson ? ['--json'] : [])],
+      { cwd: scratch, stdio: 'inherit' });
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
 async function main(args) {
+  if (args[0] === '--reference' && (args.length === 1 || (args.length === 2 && args[1] === '--json'))) {
+    return replayReference(args[1] === '--json');
+  }
   const record = args[0] === '--record-local' && args.length === 2;
   if (args.length && !record && !(args.length === 1 && args[0] === '--json')) {
-    throw new Error('Usage: node benchmark/rescued/run.js [--json | --record-local http://127.0.0.1:PORT/v1]');
+    throw new Error('Usage: node benchmark/rescued/run.js [--reference] [--json] or --record-local http://127.0.0.1:PORT/v1');
   }
   for (const cmd of ['git', 'patch']) {
     const version = spawnSync(cmd, ['--version'], { encoding: 'utf8' });
@@ -175,5 +201,8 @@ function printTable(results) {
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
-  await main(process.argv.slice(2));
+  main(process.argv.slice(2)).catch(error => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
 }

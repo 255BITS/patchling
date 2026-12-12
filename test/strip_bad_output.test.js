@@ -82,3 +82,18 @@ test('test_strip_bad_output_unclosed_fence_returns_input', () => {
   const result = stripBadOutput(updated, original);
   assert.equal(result, updated);
 });
+
+test('a bare fence preserves the first line, even when it is a single word or symbol', () => {
+  const fence = '\x60\x60\x60';
+  for (const first of ['{', '[main]', 'title', 'python', '#!/bin/sh', 'x=3']) {
+    const text = first + '\r\nnext line\r\n';
+    assert.equal(stripBadOutput(fence + '\r\n' + text + fence, text.replace('next', 'last')), text);
+  }
+});
+
+test('a raw Markdown response retains the text surrounding an example', () => {
+  const fence = '\x60\x60\x60';
+  const article = '# README\n' + fence + 'js\nconst answer = 1\n' + fence + '\nFooter\n';
+  assert.equal(stripBadOutput(article, article.replace('1', '2')), article);
+  assert.equal(stripBadOutput(article, '# README\nFooter\n'), article);
+});

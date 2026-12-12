@@ -838,7 +838,7 @@ test('a stored fallback is not reused', async () => {
   assert.equal(result.decisions[0].cached, false);
 });
 
-test('cache keys hash when global crypto is missing (Node 18)', async () => {
+test('cache keys hash when Node global crypto is missing', async () => {
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
   Object.defineProperty(globalThis, 'crypto', {
     configurable: true,
@@ -988,6 +988,57 @@ test('a 4xx that names reasoning_effort is retried once without it', async () =>
   assert.equal(result.decisions[0].decision, 'no');
   assert.equal(result.decisions[0].failedOpen, false);
   assert.equal(result.failedOpen, 0);
+});
+
+test('every yes appears in the file map and prompt, even a name inherited from Object', async () => {
+  const files = { ['__proto__']: 'first line', constructor: 'second line' };
+  const result = await filterRelevant(files, 'edit', {
+    apiKey: 'test', callLlm: async () => response('yes'),
+  });
+  assert.deepEqual(result.decisions.map(d => d.decision), ['yes', 'yes']);
+  assert.deepEqual(result.files, files);
+  assert.equal(Object.getPrototypeOf(result.files), Object.prototype);
+  assert.match(buildEnvironment(result.files), /first line/);
+});
+
+for (const status of [401, 402, 403]) {
+  test(`HTTP ${status} stops new filter requests, keeps unchecked files and permits retry`, async () => {
+    const files = { a: 'alpha', b: 'bravo', c: 'charlie' };
+    const cache = createMemoryCache();
+    let requests = 0;
+    const failed = await filterRelevant(files, 'edit', {
+      apiKey: 'test', cache, concurrency: 1,
+      callLlm: req => callLlm({ ...req, fetchImpl: async () => {
+        requests++;
+        return new Response('access denied', { status });
+      } }),
+    });
+    assert.equal(requests, 1);
+    assert.equal(failed.rejectedStatus, status);
+    assert.equal(failed.failedOpen, 3);
+    assert.deepEqual(failed.files, files);
+    assert.match(failed.decisions[1].error, /Not sent/);
+    const retried = await filterRelevant(files, 'edit', {
+      apiKey: 'replacement', cache, callLlm: async () => { requests++; return response('no'); },
+    });
+    assert.equal(requests, 4);
+    assert.equal(retried.rejectedStatus, undefined);
+    assert.deepEqual(retried.files, {});
+  });
+}
+
+test('the filter retries a rate limit within its own retry budget', async () => {
+  let calls = 0;
+  const result = await filterRelevant({ a: 'alpha' }, 'edit', {
+    apiKey: 'test', retries: 1, retryBaseMs: 0,
+    callLlm: async () => {
+      if (!calls++) throw Object.assign(new Error('slow down'), { status: 429 });
+      return response('no');
+    },
+  });
+  assert.equal(calls, 2);
+  assert.equal(result.failedOpen, 0);
+  assert.deepEqual(result.files, {});
 });
 
 test('billing reservation errors are retried then fail open', async () => {

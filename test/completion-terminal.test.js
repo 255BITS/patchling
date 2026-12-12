@@ -19,6 +19,26 @@ function response(chunks, failure, cancel) {
 }
 const options = { apiKey: 'test-key', model: 'test-model', messages: [{ role: 'user', content: 'edit' }] };
 
+test('a stream needs a text choice even if the provider sends DONE', async () => {
+  for (const chunks of [[], [frame({ choices: [{ delta: { role: 'assistant' }, finish_reason: 'stop' }] })]]) {
+    const stream = response([...chunks, 'data: [DONE]\n\n']);
+    await assert.rejects(callLlm({ ...options, onToken() {}, fetchImpl: async () => stream.value }), /no assistant text/);
+    assert.deepEqual(stream.state, { cancelled: 1, released: 1 });
+  }
+});
+
+test('a partial patch followed by a tool request or refusal cannot be treated as complete', async () => {
+  for (const part of [{ tool_calls: [{ index: 0 }] }, { function_call: { name: 'example' } }, { refusal: 'declined' }]) {
+    const stream = response([frame({ choices: [{ delta: { content: 'prefix' } }] }),
+      frame({ choices: [{ delta: part }] }), 'data: [DONE]\n\n']);
+    await assert.rejects(callLlm({ ...options, onToken() {}, fetchImpl: async () => stream.value }),
+      { name: 'IncompleteCompletionError' });
+    await assert.rejects(generateDiff('files', 'goal', { callLlm: async () => ({
+      choices: [{ message: { content: 'prefix', ...part } }],
+    }) }), { name: 'IncompleteCompletionError' });
+  }
+});
+
 test('EOF before a terminal event rejects a usable diff prefix without replaying the request', async () => {
   const partial = '```diff\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-old\n+new\n```';
   const stream = response([frame({ choices: [{ delta: { content: partial } }] })]);
@@ -50,7 +70,7 @@ test('[DONE] completes legacy compatible streams without reading another chunk',
   assert.deepEqual(stream.state, { cancelled: 1, released: 1 });
 });
 
-for (const reason of ['length', 'content_filter']) {
+for (const reason of ['length', 'content_filter', 'tool_calls', 'cancelled', 'error']) {
   test(`explicit ${reason} is incomplete even when followed by DONE`, async () => {
     const stream = response([frame({ choices: [{ delta: { content: 'prefix' }, finish_reason: reason }] }) + 'data: [DONE]\n\n']);
     await assert.rejects(callLlm({ ...options, onToken() {}, fetchImpl: async () => stream.value }), { name: 'IncompleteCompletionError' });
@@ -142,4 +162,20 @@ test('a final choice accepts its last token but rejects later content', async ()
   await assert.rejects(callLlm({ ...options, onToken: t => tokens.push(t), fetchImpl: async () => stream.value }),
     { name: 'IncompleteCompletionError' });
   assert.deepEqual(tokens, ['final']);
+});
+
+test('missing assistant text is a readable generation or repair error', async () => {
+  const { callLlmForApply } = await import('../src/gptdiff.js');
+  for (const value of [undefined, {}, { choices: [] }, { choices: [{ message: { content: null } }] }]) {
+    const callLlm = async () => value;
+    await assert.rejects(generateDiff('source', 'edit', { callLlm }), /no assistant text/);
+    await assert.rejects(callLlmForApply('f', 'before', 'diff', 'test', { callLlm }), /no assistant text/);
+  }
+});
+
+test('a non-text delta cannot be skipped in an otherwise valid stream', async () => {
+  const stream = response([frame({ choices: [{ delta: { content: ['missing fragment'] } }] }) + 'data: [DONE]\n\n']);
+  await assert.rejects(callLlm({ ...options, onToken() {}, fetchImpl: async () => stream.value }),
+    { name: 'IncompleteCompletionError' });
+  assert.equal(stream.state.released, 1);
 });
