@@ -2,21 +2,22 @@
  * Opt-in relevance filter for large file maps.
  *
  * For each candidate file, a cheap model sees the contents plus the task and
- * answers "is this file relevant to the task? yes/no". Only `yes` files are
- * returned for `generateDiff`. `smartapply` still wants the full map so files
+ * answers "is this file relevant to the task? yes/no". Keep positive answers
+ * and uncertain files for review. `smartapply` still wants the full map so files
  * the diff never mentions stay put.
  *
  * Mirrors `filter_relevant` in 255BITS/patchling-py (`cursor/relevance-filter-0192`).
  * Field names are camelCase. Ambiguous answers and per-file errors include the
  * file. An error is attached only when the call throws.
  *
- * The disk cache loads `node:fs` on demand so this module stays browser-safe.
+ * Lookup Node builtins only when needed. Browser bundlers also resolve literal
+ * dynamic imports, even in functions that only run on Node.
  */
 
 import { modelUserPrompt } from './prompts.js';
 import { mapLimit, throwIfAborted, waitForRetry, withSignal } from './async.js';
 import { swallowReasoning } from './text.js';
-import { callLlm as defaultCallLlm, rejectIncompleteReason, resolveApiKey, resolveBaseUrl } from './llm.js';
+import { callLlm as defaultCallLlm, rejectIncompleteReason, resolveApiKey, resolveBaseUrl, usesAnthropicMessages } from './llm.js';
 import { getEnv } from './env.js';
 
 /** Cheap default for yes/no classification. Override with PATCHLING_FILTER_MODEL. */
@@ -149,6 +150,7 @@ const SYSTEM_PROMPT = (
  * @property {number} billedCompletionTokens
  * @property {number} failedOpen files included because the call failed, the answer
  *   was empty, or the answer was ambiguous
+ * @property {number} [rejectedStatus] HTTP 401, 402 or 403 stopped new requests in this batch
  */
 
 /**
@@ -230,8 +232,8 @@ async function cacheClaims(fs, lockDir, owner) {
  * The directory stays in place; no writer ever deletes another live claim.
  */
 async function withCacheWriteLock(fs, pathMod, target, write) {
-  const os = await import('node:os');
-  const crypto = await import('node:crypto');
+  const os = process.getBuiltinModule('node:os');
+  const crypto = process.getBuiltinModule('node:crypto');
   const lockDir = `${target}.lock`;
   await fs.mkdir(lockDir, { recursive: true });
   /** @type {string | null} */
@@ -403,8 +405,8 @@ export class RelevanceCache {
     await this.load();
     if (!this._dirty.size) return;
     const dirty = new Map(this._dirty);
-    const fs = await import('node:fs/promises');
-    const pathMod = await import('node:path');
+    const fs = process.getBuiltinModule('node:fs/promises');
+    const pathMod = process.getBuiltinModule('node:path');
     const target = pathMod.resolve(this.path);
     const dir = pathMod.dirname(target);
     await fs.mkdir(dir, { recursive: true });
@@ -437,7 +439,7 @@ export class RelevanceCache {
   async _load() {
     let fs;
     try {
-      fs = await import('node:fs/promises');
+      fs = process.getBuiltinModule('node:fs/promises');
     } catch {
       throw new Error('A disk-backed relevance cache requires Node (node:fs).');
     }
@@ -470,16 +472,15 @@ export function createMemoryCache() {
 }
 
 /**
- * Browsers and Node 19+ expose Web Crypto as `globalThis.crypto`. Node 18
- * keeps the same API on `node:crypto` as `webcrypto`. That module is imported
- * only when the global is missing, so this file still loads in the browser.
+ * Prefer global Web Crypto, then try the Node implementation when the
+ * runtime disables the global.
  * @returns {Promise<{ subtle: { digest: Function } }>}
  */
 async function getWebCrypto() {
   const exposed = typeof globalThis !== 'undefined' ? globalThis.crypto : undefined;
   if (exposed && exposed.subtle) return exposed;
   try {
-    const mod = await import('node:crypto');
+    const mod = process.getBuiltinModule('node:crypto');
     if (mod.webcrypto && mod.webcrypto.subtle) return /** @type {{ subtle: { digest: Function } }} */ (mod.webcrypto);
   } catch {
     // A browser without `globalThis.crypto`, or a host that cannot load node:crypto.
@@ -1005,8 +1006,8 @@ function usageAndText(response) {
   if (!Array.isArray(body.choices) || body.choices.length === 0) {
     throw envelopeError('relevance response envelope was incomplete');
   }
-  rejectIncompleteReason(body.choices[0]?.finish_reason);
   const message = body.choices[0]?.message;
+  rejectIncompleteReason(body.choices[0]?.finish_reason, message);
   if (!message || typeof message.content !== 'string') {
     throw envelopeError('relevance response envelope was incomplete');
   }
@@ -1032,17 +1033,21 @@ function errorMessage(err) {
   return String(err);
 }
 
+/** @param {unknown} err */
+function httpStatus(err) {
+  if (!err || typeof err !== 'object') return undefined;
+  const error = /** @type {{ status?: number, statusCode?: number }} */ (err);
+  return error.status ?? error.statusCode;
+}
+
 /**
- * Timeouts and HTTP 5xx (including 503). Other failures fail open immediately.
+ * Timeouts, rate limits and HTTP 5xx. Other failures fail open immediately.
  * @param {unknown} err
  * @returns {boolean}
  */
 function isTransientFilterError(err) {
-  const status = err && typeof err === 'object'
-    ? (/** @type {{ status?: number, statusCode?: number }} */ (err).status
-      ?? /** @type {{ statusCode?: number }} */ (err).statusCode)
-    : undefined;
-  if (typeof status === 'number' && status >= 500 && status <= 599) return true;
+  const status = httpStatus(err);
+  if (status === 429 || (typeof status === 'number' && status >= 500 && status <= 599)) return true;
   const code = err && typeof err === 'object'
     ? (/** @type {{ code?: string, cause?: { code?: string } }} */ (err).code
       || /** @type {{ cause?: { code?: string } }} */ (err).cause?.code)
@@ -1068,10 +1073,7 @@ function isTransientFilterError(err) {
 function isReasoningEffortRejected(err) {
   const message = errorMessage(err);
   if (!/reasoning[_ ]effort/i.test(message)) return false;
-  const status = err && typeof err === 'object'
-    ? (/** @type {{ status?: number, statusCode?: number }} */ (err).status
-      ?? /** @type {{ statusCode?: number }} */ (err).statusCode)
-    : undefined;
+  const status = httpStatus(err);
   if (typeof status === 'number') return status >= 400 && status < 500;
   return /\b4\d\d\b/.test(message);
 }
@@ -1243,9 +1245,10 @@ function rejectSnakeCaseOptions(opts) {
  * Ask a cheap model which files are relevant to `task`.
  *
  * `files` is a `{ path: content }` map (string or byte array). The returned
- * `files` map contains only the `yes` files, in input order, with their
- * original contents — a truncated preview is what the model saw, not what is
- * forwarded. `decisions` has one entry per input file.
+ * `files` map keeps positive answers, uncertain results and files included
+ * by policy, in input order. It forwards full contents even when the model
+ * saw a truncated preview. Check `failedOpen` and review `decisions`, which
+ * has one entry per input file.
  *
  * `cache` is a {@link RelevanceCache}, a filesystem path (memory plus that
  * JSON file), `true` or omitted (a fresh in-memory cache for this call), or
@@ -1312,11 +1315,13 @@ export async function filterRelevant(files, task, opts = {}) {
   const ignorePatterns = resolveIgnore(opts.ignore);
 
   const model = resolveFilterModel(opts.model);
-  const configuredEffort = resolveReasoningEffort(model, opts.reasoningEffort);
+  const effort = resolveReasoningEffort(model, opts.reasoningEffort);
   const store = resolveCache(opts.cache);
   const callLlm = opts.callLlm || defaultCallLlm;
   const apiKey = opts.apiKey == null ? resolveApiKey(undefined) : opts.apiKey;
   const baseUrl = resolveBaseUrl(opts.baseUrl);
+  // The Messages API never receives the OpenAI reasoning_effort field.
+  const configuredEffort = callLlm === defaultCallLlm && usesAnthropicMessages(baseUrl) ? null : effort;
   const onDecision = opts.onDecision;
 
   /** @type {Map<string, RelevanceDecision>} */
@@ -1484,13 +1489,15 @@ export async function filterRelevant(files, task, opts = {}) {
     }
   }
   throwIfAborted(signal);
-  if (needsCall && !apiKey) {
+  if (needsCall && !apiKey?.trim()) {
     throw new Error(
       'PATCHLING_LLM_API_KEY is required for the relevance filter. '
       + 'Set it in the environment or pass apiKey.',
     );
   }
 
+  /** @type {number | undefined} */
+  let rejectedStatus;
   /**
    * @param {PendingFile} item
    * @returns {Promise<void>}
@@ -1517,6 +1524,10 @@ export async function filterRelevant(files, task, opts = {}) {
     const attempts = retries + 1;
     let strippedEffort = false;
     for (let attempt = 0; attempt < attempts; attempt++) {
+      if (rejectedStatus) {
+        lastError = new Error(`Not sent. The provider rejected this batch (HTTP ${rejectedStatus}).`);
+        break;
+      }
       try {
         const response = await withSignal(signal, () => callLlm({
           signal,
@@ -1539,6 +1550,11 @@ export async function filterRelevant(files, task, opts = {}) {
       } catch (err) {
         throwIfAborted(signal);
         lastError = err;
+        const status = httpStatus(err);
+        if (status === 401 || status === 402 || status === 403) {
+          rejectedStatus ??= status;
+          break;
+        }
         if (err && typeof err === 'object' && /** @type {{ envelope?: boolean }} */ (err).envelope) {
           break;
         }
@@ -1681,6 +1697,7 @@ export async function filterRelevant(files, task, opts = {}) {
     billedPromptTokens,
     billedCompletionTokens,
     failedOpen,
+    ...(rejectedStatus && { rejectedStatus }),
   };
 }
 
@@ -1725,8 +1742,11 @@ export function formatFilterSummary(result, verbose = false) {
  * @returns {Promise<void>}
  */
 export async function dumpDecisions(result, path) {
-  const fs = await import('node:fs/promises');
-  const pathMod = await import('node:path');
+  if (typeof process === 'undefined' || !process.getBuiltinModule) {
+    throw new Error('Writing decisions to a file requires Node. Use result.decisions in browsers.');
+  }
+  const fs = process.getBuiltinModule('node:fs/promises');
+  const pathMod = process.getBuiltinModule('node:path');
   const destination = String(path);
   const directory = pathMod.dirname(pathMod.resolve(destination));
   if (directory) await fs.mkdir(directory, { recursive: true });
@@ -1738,6 +1758,7 @@ export async function dumpDecisions(result, path) {
     billedPromptTokens: result.billedPromptTokens,
     billedCompletionTokens: result.billedCompletionTokens,
     failedOpen: result.failedOpen,
+    ...(result.rejectedStatus && { rejectedStatus: result.rejectedStatus }),
     errors: result.errors,
   };
   await fs.writeFile(destination, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');

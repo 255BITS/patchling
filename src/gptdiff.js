@@ -119,6 +119,15 @@ function resolveModel(model) {
   return model || getEnv('PATCHLING_MODEL', DEFAULT_MODEL) || DEFAULT_MODEL;
 }
 
+function assistantText(response) {
+  const choice = response?.choices?.[0];
+  rejectIncompleteReason(choice?.finish_reason, choice?.message);
+  if (typeof choice?.message?.content !== 'string') {
+    throw new Error('The model returned no assistant text. Check the model and chat endpoint.');
+  }
+  return choice.message.content;
+}
+
 function usageFrom(response) {
   const usage = response && response.usage;
   if (!usage) return { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
@@ -194,10 +203,8 @@ export async function callLlmForDiff(systemPrompt, userPrompt, filesContent, mod
     onToken: tokensUntilAbort(onToken, opts.signal),
   }));
 
-  rejectIncompleteReason(response.choices?.[0]?.finish_reason);
+  let fullResponse = assistantText(response).trim();
   const { promptTokens, completionTokens, totalTokens } = usageFrom(response);
-
-  let fullResponse = (response.choices[0].message.content || '').trim();
   const [stripped] = swallowReasoning(fullResponse);
   fullResponse = stripped;
 
@@ -326,8 +333,7 @@ ${fileDiff}
     temperature: 0.0,
     onToken: tokensUntilAbort(onToken, opts.signal),
   }));
-  rejectIncompleteReason(response.choices?.[0]?.finish_reason);
-  return response.choices[0].message.content;
+  return assistantText(response);
 }
 
 /**
@@ -429,8 +435,14 @@ async function runSmartapply(diffText, files, opts, detailed) {
   }
   const result = new Map(Object.entries(files ?? {}));
 
+  // Stop in-flight streams if a sibling fails the whole operation. Injected
+  // clients with a caller-supplied signal must still receive that same object.
+  const batch = new AbortController();
+  const signal = !opts.signal ? batch.signal : opts.callLlmForApply
+    ? opts.signal : AbortSignal.any([opts.signal, batch.signal]);
+  let rejectedStatus;
   const applyOpts = {
-    signal: opts.signal,
+    signal,
     apiKey: opts.apiKey,
     baseUrl: opts.baseUrl,
     maxTokens: opts.maxTokens,
@@ -470,11 +482,14 @@ async function runSmartapply(diffText, files, opts, detailed) {
     // Bind the file path into the stream callback so concurrent per-file
     // streams can be told apart by the caller: onToken(text, path).
     const fileOpts = opts.onToken
-      ? { ...applyOpts, onToken: (text) => opts.onToken(text, path) }
+      ? { ...applyOpts, onToken: tokensUntilAbort(text => opts.onToken(text, path), batch.signal) }
       : applyOpts;
     // File bytes matter for full-file repairs as well as windowed repairs.
-    const repair = (source, diff, windowed) =>
-      callLlmForApplyWithThink(path, source, diff, model, { ...fileOpts, windowed, preserveWhitespace: true });
+    const repair = (source, diff, windowed) => {
+      throwIfAborted(batch.signal);
+      if (rejectedStatus) throw new Error(`Repair skipped after a provider rejection (HTTP ${rejectedStatus}).`);
+      return callLlmForApplyWithThink(path, source, diff, model, { ...fileOpts, windowed, preserveWhitespace: true });
+    };
     const cleaned = opts.forceLlm
       ? stripBadOutput(await repair(original, patch, false), original)
       : await repairWithWindows(original, patch, repair);
@@ -491,7 +506,7 @@ async function runSmartapply(diffText, files, opts, detailed) {
     }
     if (diffOutputViolatesIntent(original, cleaned, patch)) {
       throw new SmartApplyError(
-        `smartapply: refusing to write ${JSON.stringify(path)}: the model changed lines the diff did not add or remove`,
+        `smartapply: refusing to write ${JSON.stringify(path)}: the model omitted requested edits or changed lines the diff did not add or remove`,
       );
     }
     result.set(path, cleaned);
@@ -516,11 +531,16 @@ async function runSmartapply(diffText, files, opts, detailed) {
     } catch (reason) {
       throwIfAborted(opts.signal);
       if (!detailed) throw reason;
+      const status = reason?.status ?? reason?.statusCode;
+      if ([401, 402, 403].includes(status)) rejectedStatus ??= status;
       if (original === undefined) result.delete(path);
       else result.set(path, original);
       const error = reason instanceof Error ? reason.message : String(reason);
       results[index] = { path, status: 'failed', error };
     }
+  }).catch(error => {
+    batch.abort();
+    throw error;
   });
   throwIfAborted(opts.signal);
   return { files: Object.fromEntries(result), results };

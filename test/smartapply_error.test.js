@@ -21,7 +21,7 @@ const UNANCHORED_DIFF = [
 ].join('\n');
 
 const REFUSAL_MESSAGE =
-  'smartapply: refusing to write "f.py": the model changed lines the diff did not add or remove';
+  'smartapply: refusing to write "f.py": the model omitted requested edits or changed lines the diff did not add or remove';
 
 test('SmartApplyError is exported from the package entry and is an Error subclass', () => {
   assert.equal(SmartApplyError, SmartApplyErrorFromModule);
