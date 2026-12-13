@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.3.5] — Unreleased
+## [0.3.5] — 2026-12-13
 
 - Switched the generation, repair and filter defaults to `tencent/hy4-flash`. Explicit model choices still take precedence. The playground includes Qwen4 35B A3B and Inkling 2 Mini presets. The Rust example follows the same default.
 - Relevance checks request `none` for Hy4 Flash and both MiMo 2.6 models. Cached decisions stay separate by model and reasoning effort.
