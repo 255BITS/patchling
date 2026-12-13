@@ -145,7 +145,7 @@ export function formatFilterSummary(result: FilterRelevantResult, verbose?: bool
  */
 export function dumpDecisions(result: FilterRelevantResult, path: string): Promise<void>;
 /** Cheap default for yes/no classification. Override with PATCHLING_FILTER_MODEL. */
-export const DEFAULT_FILTER_MODEL: "xiaomi/mimo-v2.6-flash";
+export const DEFAULT_FILTER_MODEL: "tencent/hy4-flash";
 /** In-flight classifications per call when `concurrency` is omitted. */
 export const DEFAULT_FILTER_CONCURRENCY: 8;
 /** UTF-8 size cap. `0` or `null` disables it. */
