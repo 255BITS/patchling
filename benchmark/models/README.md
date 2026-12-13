@@ -14,7 +14,11 @@ A trial passes when the resulting file names and contents match the answer. Code
 
 Latency runs from generation through the last repair, including failures. The table reports the median of the 30 elapsed times per model. Costs include generation and repair calls. Billed USD comes from NanoGPT's currency-tagged pricing metadata and can be zero for covered requests. The list-price comparison multiplies reported prompt and completion tokens by the public input and output rates captured at the start, before discounts. Missing data makes that model's corresponding cost total unknown.
 
-## Reproduce a run
+## Check the December 3 results
+
+The [recorded journal](results/2026-12-03.jsonl) predates the Hy4 Flash default. Render it offline with `node benchmark/models/run.js report benchmark/models/results/2026-12-03.jsonl`. The renderer validates both the current roster and the original December 3 roster.
+
+## Plan a new run
 
 Use the repository's Node version (`.nvmrc`). From its root, check the current eight model IDs and cost projection with an unauthenticated catalog request.
 

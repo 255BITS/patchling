@@ -72,5 +72,5 @@ export function getEnv(name, fallback = undefined) {
   return fallback;
 }
 
-export const DEFAULT_MODEL = 'xiaomi/mimo-v2.6-flash';
+export const DEFAULT_MODEL = 'tencent/hy4-flash';
 export const DEFAULT_BASE_URL = 'https://nano-gpt.com/api/v1/';

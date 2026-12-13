@@ -260,7 +260,7 @@ test('Python and Node reuse model defaults, overrides and rejected-effort retrie
   skip: !process.env.PATCHLING_PY_SOURCE,
 }, async (t) => {
   const { path } = await fixture(t);
-  const model = 'xiaomi/mimo-v2.6-flash';
+  const model = 'tencent/hy4-flash';
   const files = { 'café.py': 'body' };
   const opts = { model, cache: path, apiKey: 'test', callLlm: async () => ({
     choices: [{ message: { content: 'yes' } }],

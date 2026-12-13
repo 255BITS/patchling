@@ -1,12 +1,13 @@
 import { isDeepStrictEqual } from 'node:util';
+import { DEFAULT_MODEL } from '../../src/env.js';
 import { parseDiffPerFile } from '../../src/applydiff.js';
 import { callLlmForApply, smartapply, SmartApplyError } from '../../src/gptdiff.js';
 
 export const models = {
-  smartapply: 'deepseek/deepseek-v4.1-flash-1017',
+  smartapply: DEFAULT_MODEL,
   morph: 'morph/morph-v3-fast',
-  frontier: 'openai/gpt-6.2-astra',
-  glm: 'z-ai/glm-5.3',
+  frontier: 'openai/gpt-6.3-astra',
+  glm: 'z-ai/glm-5.4',
 };
 
 class NeedsFallback extends Error {}

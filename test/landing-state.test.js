@@ -52,8 +52,9 @@ test('opening live settings never turns a sample click or Enter into a paid acti
   const { $, document } = ui(), calls = [];
   let key = 'fixture';
   const actions = html.slice(html.indexOf('/* ---------- recorded and live actions'), html.indexOf('/* ---------- scenarios + editors'));
-  const handlers = html.slice(html.indexOf('$("run").addEventListener("click"'), html.indexOf('/* ---------- copy-to-clipboard'));
-  const render = runInNewContext(actions + handlers + '\nrenderRun', {
+  const handlers = html.slice(html.indexOf('$("run").addEventListener("click"'), html.indexOf('/* ---------- boot'));
+  const pickerNames = html.slice(html.indexOf('const pickers ='), html.indexOf('function closePicker('));
+  const render = runInNewContext(pickerNames + actions + handlers + '\nrenderRun', {
     $, document, running: false, undo: null, scenarioKey: 'sample', files: {},
     SCENARIOS: { sample: { files: {}, goal: 'recorded goal' } },
     getKey: () => key, run: mode => calls.push(mode), clearOutputs() {},
@@ -102,9 +103,10 @@ function playground() {
   const section = (from, to) => html.slice(html.indexOf(from), html.indexOf(to, html.indexOf(from)));
   runInNewContext([
     section('let signInAttempt = 0', 'function renderAuth()'),
+    section('const pickers =', 'function closePicker('),
     section('function atSample(', 'function renderScenarios('),
     section('function restore(snapshot', 'function showStopped('),
-    section('$("goal").addEventListener("input"', '/* ---------- copy-to-clipboard'),
+    section('$("goal").addEventListener("input"', '/* ---------- boot'),
   ].join('\n'), context);
   return { context, $, registered, navigations, warnings };
 }
@@ -244,7 +246,7 @@ for (const mode of ['real', 'demo']) {
 function picker(fetch) {
   const elements = ui(); let key = '';
   const block = html.slice(html.indexOf('let allModels ='), html.indexOf('function modelButton'));
-  const api = runInNewContext(`${block}\n({ loadModels, invalidateModels, setModel })`, {
+  const api = runInNewContext(`${block}\n({ loadModels, invalidateModels, setModel, setRepairModel })`, {
     ...elements, DEFAULT_MODEL: 'fallback', MODEL: 'fallback', APPLY_MODEL: 'fallback', FILTER_MODEL: 'filter/choice',
     pageSettings: { setItem() {} }, getKey: () => key, renderFilterModelRow() {}, fetch,
   });
@@ -286,10 +288,14 @@ for (const failure of ['offline', 'http', 'empty']) {
       return { ok: true, json: async () => ({ data: [] }) };
     });
     api.setModel('custom');
+    api.setRepairModel('repair/custom');
+    assert.equal(api.$('modelname').textContent, 'custom');
+    assert.equal(api.$('repairname').textContent, 'repair/custom');
     const choices = await api.loadModels();
     assert.equal(choices[0].id, 'fallback');
     assert.ok(choices.some(m => m.id === 'custom'));
     assert.ok(choices.some(m => m.id === 'filter/choice'));
+    assert.ok(choices.some(m => m.id === 'repair/custom'));
     assert.ok(choices.every(m => m.prompt == null));
     assert.equal((await api.loadModels())[0].id, 'recovered');
     await api.loadModels(); assert.equal(requests, 2);
@@ -301,13 +307,13 @@ test('concurrent opens share a request, and a late old-account result cannot rep
   const api = picker(async () => { requests += 1; return requests === 1 ? first.promise : catalog('new-account'); });
   const old = api.loadModels(), duplicate = api.loadModels();
   assert.equal(requests, 1);
-  for (const prefix of ['model', 'filtermodel']) {
+  for (const prefix of ['model', 'repair', 'filtermodel']) {
     api.$(prefix + 'picker').style.display = 'block';
     api.$(prefix + 'list').innerHTML = 'old-account buttons';
     api.$(prefix + 'count').textContent = 'old count';
   }
   api.setKey('new-key');
-  for (const prefix of ['model', 'filtermodel']) {
+  for (const prefix of ['model', 'repair', 'filtermodel']) {
     assert.equal(api.$(prefix + 'picker').style.display, 'none');
     assert.equal(api.$(prefix + 'change')['aria-expanded'], 'false');
     assert.equal(api.$(prefix + 'list').innerHTML, '');

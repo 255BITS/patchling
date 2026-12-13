@@ -2,7 +2,7 @@
 
 Turn a goal into a unified diff, inspect the proposal, then apply it to a map of text files. Patchling returns a new snapshot so you can test it before changing anything on disk.
 
-[Browser playground](https://patchling.app) · [Example gallery](https://255bits.github.io/patchling-examples/) · [Python library and CLI](https://github.com/255BITS/patchling-py) · [Rust crate](rust/README.md)
+[Browser playground](https://patchling.app) · [Example gallery](https://255bits.github.io/patchling-examples/gallery.html) · [Python library and CLI](https://github.com/255BITS/patchling-py) · [Rust crate](rust/README.md)
 
 ## Choose a runtime
 
@@ -12,7 +12,7 @@ Turn a goal into a unified diff, inspect the proposal, then apply it to a map of
 | Python 3.10+ | `python -m pip install patchling` | [Sync and async APIs](https://github.com/255BITS/patchling-py/blob/main/docs/api.md), filesystem tools, CLI and MCP server |
 | Rust | [Use a local Cargo path](rust/README.md) | Native in-memory patch application, injected model clients and optional HTTP generation. Available from source |
 
-This guide covers Patchling 0.3.4. Run `npm ls patchling` to check the installed version. JavaScript uses zero runtime dependencies for the core. For Node, use the version in [`.nvmrc`](.nvmrc) or a supported range from [`package.json`](package.json).
+This guide covers Patchling 0.3.5. Run `npm ls patchling` to check the installed version. JavaScript uses zero runtime dependencies for the core. For Node, use the version in [`.nvmrc`](.nvmrc) or a supported range from [`package.json`](package.json).
 
 ## Try a local edit
 
@@ -52,10 +52,10 @@ Review the resulting text before accepting a model repair. Use `applyDiff` for a
 
 ### Browser and development setup
 
-The browser demos use Patchling 0.3.4. Use the same import in a module script. Browser bundles work without Node shims for the optional disk cache.
+Use the package name with a bundler or an import map. For a direct CDN import, copy the pinned URL from [Docs & install](https://patchling.app/#get). Browser bundles work without Node shims for the optional disk cache.
 
 ```js
-import { generateDiff, smartapply } from 'https://esm.sh/patchling@0.3.4';
+import { generateDiff, smartapply } from 'patchling';
 ```
 
 From a checkout, import `./src/index.js` or run `python3 -m http.server 8000 --bind 127.0.0.1` in the repository root.
@@ -65,7 +65,7 @@ From a checkout, import `./src/index.js` or run `python3 -m http.server 8000 --b
 
 Live runs send your input to NanoGPT. Generation, filtering and repair can incur separate charges. In the playground, Enter on a custom goal moves to the live controls. Choose **Run live** to send it. Signing in reloads the page. To keep a draft, paste a key instead. The playground saves its key in browser storage until you sign out. The sandbox keeps its key in memory until sign-out or reload.
 
-The playground shares its saved key across tabs on the same origin. Saving a key or signing out in one tab cancels an earlier sign-in, even if the other tab is still at NanoGPT. When you return, check the account panel under **Run live with your own NanoGPT key**. You can sign in again there.
+The playground shares its saved key across tabs on the same origin. Saving a key or signing out in one tab cancels an earlier sign-in, even if the other tab is still at NanoGPT. When you return, check the account panel under **Run live with NanoGPT**. You can sign in again there.
 
 Run the offline suites with the following commands.
 
@@ -79,11 +79,13 @@ cargo test --locked --all-features --manifest-path rust/Cargo.toml
 
 ### Model selection
 
-The source defaults to `xiaomi/mimo-v2.6-flash` for generation and repair. In the [December 3 benchmark](#model-benchmark), MiMo completed all 30 tasks without a repair and had the lowest estimated list cost among the four perfect scores. This small recorded sample predates the current prompt. Your workload and prices can differ.
+**[Hy4 Flash](https://nano-gpt.com/models/text/tencent/hy4-flash)** (`tencent/hy4-flash`) is the default for generation, repair and relevance checks. It accepts text and images. Filtering asks for short answers with reasoning turned off. The playground also offers Qwen4 35B A3B and Inkling 2 Mini. Compare the input and output prices before making a paid request.
 
-To retain the previous generation model, set `PATCHLING_MODEL=deepseek/deepseek-v4.1-flash-1017`. An explicit `model` option overrides the environment. The playground also offers `xiaomi/mimo-v2.6-pro` and `z-ai/glm-5.3-flash`. Check [NanoGPT’s model list](https://nano-gpt.com/models/text) before choosing a provider ID. The [offline catalog fixture](test/fixtures/demo-models.json) captures October pricing and capabilities.
+To keep the previous model, set `PATCHLING_MODEL=xiaomi/mimo-v2.6-flash` and `PATCHLING_FILTER_MODEL=xiaomi/mimo-v2.6-flash`. An explicit `model` option wins. The [December 3 benchmark](#model-benchmark) predates this change and did not test Hy4 Flash.
 
-The homepage snapshots the mode and models at the start of each run. Changes apply to the next run. Model catalogs retry after temporary failures
+Check the [NanoGPT catalog](https://nano-gpt.com/models/text) for available IDs. Maintainers can refresh the [December 13 snapshot](test/fixtures/demo-models.json) using `node scripts/refresh-demo-models.mjs` followed by `npm test`. The script reads public metadata and sends no prompts.
+
+The playground stores your diff, repair and filter model choices separately. It snapshots the mode and models at the start of each run. Changes apply to the next run. Model catalogs retry after temporary failures
 and reload when the saved credential changes.
 
 OpenAI-compatible streaming completions must include `[DONE]` or a successful terminal finish
@@ -123,6 +125,8 @@ The element works with native ES modules. React 18+ is an optional peer for the 
   });
 </script>
 ```
+
+The element inherits the surrounding text style. Use the CSS properties `--patchling-accent` and `--patchling-on-accent` to set the primary button’s background and text colors. `--patchling-edge` controls input and button borders.
 
 `usePatchling(initialFiles, options)` owns the file map for the lifetime of the
 component. Render from `files` and call `setFiles(nextFiles)` for manual edits.
@@ -187,7 +191,7 @@ repair. Generation and repair may incur charges before the review opens.
 Approval installs that snapshot without another model call. Undo restores the previous file map.
 Changing files invalidates a pending preview and undo. Starting another
 request, discarding, or removing the UI invalidates outstanding results.
-In 0.3.4, changing the API key or provider URL also discards a
+Changing the API key or provider URL also discards a
 pending change. The element and the React example move keyboard focus to
 **Stop** while waiting, then to the result if you stayed on that control.
 When you load a different project, pass its files explicitly.
@@ -221,14 +225,14 @@ Patchling JS · NanoGPT transformations · 2026-12-03 UTC
 
 Configuration comes from environment variables (Node) or `setEnv(...)` overrides (browser). OAuth sign-in sets the API key override for you.
 
-In 0.3.4, the built-in client checks for a key before sending a request. Pass an empty `apiKey` to prevent reuse of a configured key for one call. Local matching still works. To guarantee a local-only operation, use `applyDiff`. In 0.3.3, a missing key can still send your prompt to the provider.
+The built-in client checks for a key before sending a request. Pass an empty `apiKey` to prevent reuse of a configured key for one call. Local matching still works. To guarantee a local-only operation, use `applyDiff`. In 0.3.3, a missing key can still send your prompt to the provider.
 
 | Variable | Purpose | Default |
 | --- | --- | --- |
 | `PATCHLING_LLM_API_KEY` | NanoGPT API key (`sk-nano-…`) | — (required for live calls) |
 | `PATCHLING_LLM_BASE_URL` | OpenAI-compatible base URL | `https://nano-gpt.com/api/v1/` |
-| `PATCHLING_MODEL` | Generation and repair | `xiaomi/mimo-v2.6-flash` |
-| `PATCHLING_FILTER_MODEL` | Cheap model for `filterRelevant` | `xiaomi/mimo-v2.6-flash` |
+| `PATCHLING_MODEL` | Generation and repair | `tencent/hy4-flash` |
+| `PATCHLING_FILTER_MODEL` | Cheap model for `filterRelevant` | `tencent/hy4-flash` |
 
 ```js
 import { setEnv } from 'patchling';
@@ -272,7 +276,7 @@ setEnv('PATCHLING_LLM_API_KEY', 'sk-nano-…'); // browser, no process.env
 
 The redirect reloads the page, so save drafts first. `completeSignIn()` returns `null` on an ordinary visit. On success it sets the in-memory `PATCHLING_LLM_API_KEY` override for this module instance. Clear it with `setEnv('PATCHLING_LLM_API_KEY', undefined)` when signing out. For repeat sign-ins you can reuse the registered client ID for the same redirect URI. The package also exports `generatePkce`, `buildAuthorizeUrl`, `exchangeCodeForToken` and `generateCodeChallenge`.
 
-In 0.3.4, changing or clearing the key with `setEnv` while the token request is pending invalidates that reply. Applications that persist credentials across tabs need to check for changes during the redirect as well. The playground uses a random marker to identify a pending sign-in across tabs and keeps the OAuth state and verifier in the original tab.
+Changing or clearing the key with `setEnv` while the token request is pending invalidates that reply. Applications that persist credentials across tabs need to check for changes during the redirect as well. The playground uses a random marker to identify a pending sign-in across tabs and keeps the OAuth state and verifier in the original tab.
 
 ## API
 
@@ -297,7 +301,8 @@ Builds the prompt, calls the provider and returns the text extracted from fenced
 
 - `opts.model`, `opts.temperature`, `opts.maxTokens`, `opts.apiKey`, `opts.baseUrl`, `opts.prepend`, `opts.images`
 - `opts.onToken` receives raw text chunks over an OpenAI-compatible stream. Use the final returned diff for review. A stream can end in an error after partial text arrives.
-- With the direct `https://api.anthropic.com` endpoint, generation and filtering use the non-streaming Messages API. That request omits `reasoning_effort`. Compatible proxy URLs stay on the configured chat endpoint in 0.3.4.
+- For GPT-6 models at `https://api.openai.com/v1`, Patchling omits temperature and sends `maxTokens` as `max_completion_tokens`. That limit includes reasoning tokens. Other providers keep their own request format.
+- With the direct `https://api.anthropic.com` endpoint, generation and filtering use the non-streaming Messages API. That request omits `reasoning_effort`. Compatible proxy URLs stay on the configured chat endpoint.
 - `opts.callLlm` — inject a custom/mock completion client (used heavily in tests).
 - `opts.onUsage` — optional callback invoked with `{ promptTokens, completionTokens, totalTokens }` after the LLM call completes, so callers can surface cost/usage without changing the `Promise<string>` return type.
 
@@ -310,7 +315,7 @@ import { filterRelevant, buildEnvironment, generateDiff, smartapply } from 'patc
 const files = { 'a.py': 'def hello(): pass\n', 'menu.md': 'Soup\n' };
 const task = 'Rename hello to greet';
 const result = await filterRelevant(files, task, {
-  // model: 'xiaomi/mimo-v2.6-flash',       // PATCHLING_FILTER_MODEL, else this default
+  // model: 'tencent/hy4-flash',            // PATCHLING_FILTER_MODEL, else this default
   concurrency: 8,                           // max in-flight calls
   // cache: null,                           // omit for a fresh in-memory cache; a path string persists it
   // maxBytes: 200000,                      // 0 or null disables
@@ -324,18 +329,18 @@ const diff = await generateDiff(buildEnvironment(result.files), task);
 const next = await smartapply(diff, files);
 ```
 
-- `opts.model`, `opts.apiKey`, `opts.baseUrl` — same key and base URL resolution as `generateDiff` (`PATCHLING_LLM_API_KEY`, `PATCHLING_LLM_BASE_URL`). The model falls back to `PATCHLING_FILTER_MODEL`, then `xiaomi/mimo-v2.6-flash`.
+- `opts.model`, `opts.apiKey`, `opts.baseUrl` — same key and base URL resolution as `generateDiff` (`PATCHLING_LLM_API_KEY`, `PATCHLING_LLM_BASE_URL`). The model falls back to `PATCHLING_FILTER_MODEL`, then `tencent/hy4-flash`.
 - `opts.concurrency` — at most this many classifications in flight (default 8).
 - `opts.cache` accepts a `RelevanceCache`, a `{ get, set }` object or a path for Node persistence. Omit it for a fresh in-memory cache. Set it to `null` or `false` to disable caching. Share a cache across calls with `createMemoryCache()`. Keys include prompt version 4, the model, effective reasoning effort, token budget, task, path and exact preview. Only definitive answers are cached. See the [shared cache protocol](CACHE_PROTOCOL.md) for cross-runtime behavior.
 - `opts.maxBytes` — UTF-8 size cap (default 200000). `opts.maxTokens` — input-token cap (default 12000; `ceil(code points / 4)`, so a surrogate pair is one code point). `0` or `null` disables either limit. Token truncation keeps the first `maxTokens * 4` code points. Byte truncation stays on a UTF-8 code-point boundary.
 - `opts.onOversize` and `opts.onBinary` — `include` (keep, no model call), `exclude` (drop, no model call), or `truncate` (ask about a preview). Defaults are `truncate` and `exclude`. A `yes` on a truncated preview still forwards the original text in `result.files`. An included binary file keeps the original bytes.
 - `opts.ignore` — lockfiles and generated paths are excluded with `skippedReason: "ignored"`. Matching is case-insensitive. `**` crosses directories and `*` does not. `false` classifies every path. An array replaces the default list. The canonical list is `DEFAULT_IGNORE_PATTERNS`: `**/package-lock.json`, `**/yarn.lock`, `**/pnpm-lock.yaml`, `**/bun.lock`, `**/bun.lockb`, `**/npm-shrinkwrap.json`, `**/Cargo.lock`, `**/Gemfile.lock`, `**/poetry.lock`, `**/Pipfile.lock`, `**/composer.lock`, `**/go.sum`, `**/uv.lock`, `**/pdm.lock`, `**/flake.lock`, `**/pubspec.lock`, `**/packages.lock.json`, `**/Package.resolved`, `**/*.min.js`, `**/*.min.mjs`, `**/*.min.css`, `**/*.map`, `**/dist/**`, `**/build/**`, `**/.next/**`, `**/coverage/**`, `**/__pycache__/**`, `**/*.pyc`, `**/*.pyo`, `**/*.generated.*`. The same list is in `test/fixtures/parity/relevance.json`.
 - `opts.maxOutputTokens` caps the completion at 1,024 tokens by default.
-- `opts.reasoningEffort` defaults to `"none"` for `xiaomi/mimo-v2.6-flash` and `xiaomi/mimo-v2.6-pro`, and `"low"` for other IDs. Pass `null` to omit it. If the provider returns a 4xx naming the parameter, the filter retries once without it. In 0.3.4 a 401, 402 or 403 always stops retries.
-- `opts.retries` controls extra attempts with exponential backoff (default 2) after timeouts, HTTP 5xx and billing-reservation errors. Patchling 0.3.4 also retries HTTP 429.
-- In 0.3.4, HTTP 401, 402 or 403 stops new checks and sets `result.rejectedStatus`. Unchecked files are marked `failedOpen` and left uncached. Requests already in flight can finish.
+- `opts.reasoningEffort` defaults to `"none"` for `tencent/hy4-flash`, `xiaomi/mimo-v2.6-flash` and `xiaomi/mimo-v2.6-pro`, and `"low"` for other IDs. Pass `null` to omit it. If the provider returns a 4xx naming the parameter, the filter retries once without it. A 401, 402 or 403 always stops retries.
+- `opts.retries` controls extra attempts with exponential backoff (default 2) after timeouts, HTTP 5xx and billing-reservation errors. Patchling also retries HTTP 429.
+- HTTP 401, 402 or 403 stops new checks and sets `result.rejectedStatus`. Unchecked files are marked `failedOpen` and left uncached. Requests already in flight can finish.
 - `opts.onDecision` — called as each file finishes, in completion order. `result.decisions` stays in input order.
-- `opts.callLlm` — inject a mock client.
+- `opts.callLlm` — inject a mock client. When a file needs an uncached decision, the filter checks for a nonblank API key even with a mock. Pass a dummy `apiKey` in an offline test.
 
 Each decision is `{ path, decision, reason, raw, tokens, promptTokens, completionTokens, cached, skippedReason, error, failedOpen }`.
 
@@ -355,7 +360,7 @@ Applies a diff to an in-memory file map with per-file, LLM-assisted conflict res
 
 JavaScript and Python both raise `SmartApplyError` when a model rewrite fails validation. For a parseable hunk, the rewrite must account for the requested removals and additions. A partial replacement can be refused even if every returned line looks plausible. Other lines must keep their text and order. For example, changing a setting and dropping an unrelated footer rejects the whole call, even if the setting could be recovered from the diff. The caller keeps the original file map.
 
-In 0.3.4, a failed `smartapply` stops queued repairs and suppresses late stream tokens from other files. Requests already sent can still incur charges. Use `concurrency: 1` to process one file at a time.
+A failed `smartapply` stops queued repairs and suppresses late stream tokens from other files. Requests already sent can still incur charges. Use `concurrency: 1` to process one file at a time.
 
 A model rewrite of a nonblank file also fails if it is blank or contains less than half the expected non-whitespace text after the diff. Explicit file deletions bypass the model.
 
@@ -369,7 +374,7 @@ The parser accepts Git-quoted UTF-8 paths, spaces, paired mnemonic prefixes, and
 - `opts.callLlmForApply` receives the hunk and its source excerpt when the fallback can locate the edit. Return the complete updated excerpt. The excerpt includes up to 60 lines on either side. If a location is ambiguous, the callback receives the original file and its full patch. `onToken` streams the model reply, and `smartapply` returns the assembled, checked file.
 - `opts.forceLlm` sends the whole file directly to the model.
 
-In 0.3.4, a missing `---` before `a/path` can be recovered when `+++ b/path` and a hunk follow. Explicitly replacing an identifier wins over a reverse rename inferred from stale context. References outside the changed lines stay untouched. Run project checks before saving the result.
+A missing `---` before `a/path` can be recovered when `+++ b/path` and a hunk follow. Explicitly replacing an identifier wins over a reverse rename inferred from stale context. References outside the changed lines stay untouched. Run project checks before saving the result.
 
 **Aider edit blocks.** Pass a relative path on its own line, followed by a fenced SEARCH/REPLACE block or the complete file in a code fence. Wrap paths containing spaces in backticks.
 
@@ -401,7 +406,7 @@ the model's rewrite was accepted. A `deleted` path is omitted from `updated`.
 A `failed` path keeps its original content or stays absent if it was new.
 The `error` field holds the failure message on failure and `null` on success.
 
-In 0.3.4, HTTP 401, 402 or 403 stops new model calls in that batch. Local edits still run, and already started requests can finish. A path needing a skipped repair gets status `failed` with the reason in `error`.
+HTTP 401, 402 or 403 stops new model calls in that batch. Local edits still run, and already started requests can finish. A path needing a skipped repair gets status `failed` with the reason in `error`.
 
 ### `transform(files, goal, { verify, maxRounds, signal })`
 
@@ -425,7 +430,7 @@ else console.error(result.log.at(-1).error);
 
 `maxRounds` is a positive integer and defaults to 3. The result contains `files`, `verified`, and a `log` of `{ round, diff, error }` entries, numbered from 1. A passing round has `error: null`. On exhaustion, `verified` is false and `files` holds the last applied candidate. Use the optional `generate` and `apply` options objects to configure `generateDiff` and `smartapply` separately.
 
-In 0.3.4, pass a top-level `signal` to stop the whole loop. Aborting rejects with `AbortError`, including while waiting for `verify`, and prevents another round. If your verifier starts its own work, pass it the same signal to cancel that work too.
+Pass a top-level `signal` to stop the whole loop. Aborting rejects with `AbortError`, including while waiting for `verify`, and prevents another round. If your verifier starts its own work, pass it the same signal to cancel that work too.
 
 ### `applyDiff(files, diffText) → { changed, files }`
 Deterministic, no-LLM patch application (the strict "basic" applier). `changed` is `true` iff something was created, modified, or deleted; `files` is the updated map (equal to the input on failure — no partial writes).

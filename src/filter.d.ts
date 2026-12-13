@@ -92,7 +92,7 @@ export function isIgnoredPath(filePath: string, patterns?: string[]): boolean;
  * @param {'include' | 'exclude' | 'truncate'} [opts.onOversize] default `truncate`
  * @param {'include' | 'exclude' | 'truncate'} [opts.onBinary] default `exclude`
  * @param {number} [opts.maxOutputTokens] completion cap (default {@link DEFAULT_FILTER_MAX_OUTPUT_TOKENS})
- * @param {string | null} [opts.reasoningEffort] defaults to `none` for MiMo 2.6 Flash and Pro, `low` otherwise. Pass `null` to omit it.
+ * @param {string | null} [opts.reasoningEffort] defaults to `none` for Hy4 Flash and MiMo 2.6 Flash and Pro, `low` otherwise. Pass `null` to omit it.
  * @param {number} [opts.retries] extra attempts after a timeout, HTTP 5xx, or a billing-reservation error (default 2). A 4xx that names `reasoning_effort` is retried once without that parameter and does not consume one of these attempts.
  * @param {number} [opts.retryBaseMs] backoff base in ms (default 200, doubles, capped at 30s)
  * @param {boolean | string[] | null} [opts.ignore] lockfile and generated-file patterns.
@@ -154,7 +154,7 @@ export const DEFAULT_FILTER_MAX_BYTES: 200000;
 export const DEFAULT_FILTER_MAX_TOKENS: 12000;
 /** Completion cap shared by all yes/no calls. */
 export const DEFAULT_FILTER_MAX_OUTPUT_TOKENS: 1024;
-/** Effort used with DEFAULT_FILTER_MODEL. MiMo 2.6 Flash and Pro support none or high. */
+/** Effort used with DEFAULT_FILTER_MODEL. Hy4 Flash and MiMo 2.6 Flash and Pro support none or high. */
 export const DEFAULT_FILTER_REASONING_EFFORT: "none";
 /**
  * Bumped when the prompt or the yes/no contract changes so an old judgment is

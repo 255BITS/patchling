@@ -82,8 +82,7 @@ for each check.
 
 - **Bump the demo pin after npm publication.** Confirm the target version with
   `npm view patchling@X.Y.Z version` and check that esm.sh serves the package
-  root, `/element` and `/oauth` at that version. Update the CDN URLs, README
-  and expected pin in `test/deploy_config.test.js`. In `255BITS/patchling-examples`,
+  root, `/element` and `/oauth` at that version. Update the CDN URLs and expected pin in `test/deploy_config.test.js`. The README links to the current browser import so an npm tarball never sends readers to the previous release. In `255BITS/patchling-examples`,
   update the demos, `test/demo-pin.test.mjs`, `test/browser/resume.mjs` and
   the two sample package manifests and lockfiles. Run `npm test` here and
   the [example checks](https://github.com/255BITS/patchling-examples#run-the-checks)

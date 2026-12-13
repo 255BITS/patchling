@@ -1,4 +1,6 @@
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
+import { DEFAULT_MODEL } from '../src/index.js';
 import assert from 'node:assert/strict';
 import { models, tasks, plan, trial, suiteSha256, maxOutputTokens } from '../benchmark/models/suite.js';
 import { measuredClient } from '../benchmark/models/run.js';
@@ -105,4 +107,17 @@ test('reports require one row per task/model; missing billing stays unknown and 
   assert.match(renderReport(manifest, rows, 'html'), /<caption>Patchling JS/);
   assert.throws(() => renderReport(manifest, rows.slice(1)), /Incomplete/);
   assert.throws(() => renderReport(manifest, [rows[0], ...rows]), /duplicate/);
+});
+
+test('the next plan exercises the current default, and the archived December report remains reproducible', () => {
+  assert.equal(models[0], DEFAULT_MODEL);
+  assert.equal(new Set(models).size, models.length);
+  const archive = new URL('../benchmark/models/results/2026-12-03.jsonl', import.meta.url);
+  const [manifest, ...trials] = readFileSync(archive, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  const report = renderReport(manifest, trials, 'html');
+  const landing = readFileSync(new URL('../landing/index.html', import.meta.url), 'utf8');
+  assert.ok(landing.includes(report.slice(0, report.indexOf('</table>') + 8).replaceAll('\n', '\n    ')));
+  assert.ok(!report.includes(DEFAULT_MODEL));
+  manifest.roster[0].id = '<p>unknown roster</p>';
+  assert.throws(() => renderReport(manifest, trials, 'html'), /matching benchmark/);
 });

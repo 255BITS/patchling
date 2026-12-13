@@ -2,15 +2,36 @@ import { changedPaths, createChangeSession } from './change-session.js';
 
 const template = `
   <style>
-    :host { display: block; }
-    form { display: grid; gap: .5rem; }
-    textarea, button { font: inherit; }
-    textarea { box-sizing: border-box; width: 100%; min-height: 3.5em; resize: vertical; }
-    .actions { display: flex; flex-wrap: wrap; gap: .5rem; }
-    pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 20rem; overflow: auto; }
-    details { margin-block: .5em; }
+    :host {
+      display: block;
+      --_edge: var(--patchling-edge, color-mix(in srgb, currentColor 36%, transparent));
+      --_accent: var(--patchling-accent, #006953);
+    }
+    form { display: grid; grid-template-columns: minmax(0,1fr); gap: .68em; }
+    label, summary { font-weight: 650; }
+    textarea, button { font: inherit; background: transparent; color: inherit; border: 1px solid var(--_edge); border-radius: .58em; }
+    textarea { box-sizing: border-box; width: 100%; min-height: 4.7em; padding: .62em .78em; resize: vertical; }
+    .actions { display: flex; flex-wrap: wrap; gap: .5em; }
+    button { padding: .56em .86em; font-size: .94em; font-weight: 630; overflow-wrap: anywhere; }
+    button:disabled { opacity: .58; }
+    button:enabled:hover { text-decoration: underline; text-underline-offset: .18em; }
+    :is(#generate,#apply) { background: var(--_accent); color: var(--patchling-on-accent, #fff); border-color: transparent; }
+    pre {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      max-height: 20rem;
+      overflow: auto;
+      color: inherit;
+      background: color-mix(in srgb, currentColor 6%, transparent);
+      padding: .9em;
+      border-radius: .65em;
+      line-height: 1.5;
+    }
+    details { margin-block: .63em; }
     summary, [role=status] { overflow-wrap: anywhere; }
     summary, button:enabled { cursor: pointer; }
+    :focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+    button:focus-visible { outline-color: var(--_accent); }
     :is(pre, [role=status]):empty { display: none; }
   </style>
   <form>

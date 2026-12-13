@@ -3,37 +3,92 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>patchling — browser sandbox</title>
+  <title>Browser sandbox · Patchling</title>
+  <link rel="icon" type="image/svg+xml" href="./landing/brand/mark.svg">
+  <link rel="stylesheet" href="./landing/brand/type.css">
   <style>
-    :root { color-scheme: light dark; background: Canvas; color: CanvasText; --edge: rgba(127,127,127,.42); }
-    input::placeholder { color: currentColor; opacity: .8; }
-    body { font: 1rem/1.5 system-ui, sans-serif; max-width: 900px; margin: 1.5rem auto; padding: 0 1rem; overflow-wrap: anywhere; }
-    h1, h2, p { margin: .4rem 0; }
-    h2 { font-size: 1rem; margin-top: 1rem; }
-    label { display: block; font-weight: 600; margin: .75rem 0 .25rem; }
-    textarea, input, pre { width: 100%; box-sizing: border-box; font: 14px/1.5 ui-monospace, monospace; padding: .5rem; }
-    textarea, input, button, .auth { border: 1px solid var(--edge); border-radius: .5rem; }
-    textarea { resize: vertical; }
-    button { padding: .55rem .8rem; font: 600 .9rem system-ui, sans-serif; cursor: pointer; }
-    button:disabled { cursor: default; }
-    .primary:enabled { background: #06664f; color: white; }
-    pre { background: rgba(127,127,127,.1); padding: .75rem; white-space: pre-wrap; border-radius: .5rem; margin-top: .5rem;
-      max-height: min(21rem, 45vh); overflow: auto; }
-    .row, .actions { display: flex; gap: .5rem; flex-wrap: wrap; align-items: baseline; }
+    :root {
+      color-scheme: light dark;
+      --bg: var(--patch-paper);
+      --ink: var(--patch-ink);
+      --muted: var(--patch-muted);
+      --surface: var(--patch-surface);
+      --line: var(--patch-line);
+      --tint: var(--patch-mint);
+      --accent: var(--patch-green);
+      --on-accent: white;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #101c1c;
+        --ink: #f6f3e6;
+        --muted: #b1c6c2;
+        --surface: #172828;
+        --line: #49655f;
+        --tint: #213f38;
+        --accent: #76e2be;
+        --on-accent: #0e2c26;
+      }
+    }
+    body {
+      font: 1rem/1.5 var(--patch-sans);
+      color: var(--ink);
+      background: var(--bg);
+      margin: auto;
+      width: min(1100px, 100% - 2rem);
+      padding-bottom: 3rem;
+      overflow-wrap: anywhere;
+    }
+    nav, .row, .actions { display: flex; align-items: baseline; flex-wrap: wrap; gap: .55rem; }
+    nav { justify-content: space-between; padding: 1.1rem 0; align-items: center; border-bottom: 1px solid var(--line); margin-bottom: 1.8rem; }
+    a { color: var(--accent); text-underline-offset: .2em; font-weight: 630; }
+    h1, h2 { font: 750 1.38rem/1.12 var(--patch-display); margin: 0; letter-spacing: -.03em; }
+    h1 { font-size: clamp(2.15rem, 4.6vw, 3.32rem); letter-spacing: -.044em; }
+    p { margin: .4rem 0; }
+    .auth, .edit, .review { background: var(--surface); padding: clamp(1rem, 2.2vw, 1.55rem); border-radius: 1.1rem; border: 1px solid var(--line); min-width: 0; }
+    .auth { margin: 1.33rem auto 1.15rem; }
+    .row { gap: 0 1.55rem; }
     .row > div { flex: 1 1 16rem; min-width: 0; }
-    .actions { margin: .5rem 0; }
-    .status { font-size: .9rem; }
-    .auth { margin-top: 1rem; padding: .75rem 1rem; }
+    .actions { margin: .77rem 0 .2rem; align-items: center; }
+    .status { font-size: .935rem; color: var(--muted); }
+    .workspace { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 1.15rem; }
+    label { display: block; font-size: .93rem; font-weight: 660; margin: .94rem 0 .38rem; }
+    textarea, input, pre { width: 100%; box-sizing: border-box; font: .9rem/1.56 var(--patch-mono); padding: .66rem .78rem; }
+    textarea, input, button { background: var(--bg); border: 1px solid var(--line); border-radius: .62rem; color: var(--ink); }
+    input::placeholder { color: var(--muted); opacity: 1; }
+    textarea { resize: vertical; display: block; }
+    #goal { font: 1rem/1.5 var(--patch-sans); }
+    button { padding: .68rem .87rem; font: 650 .92rem/1.25 var(--patch-sans); cursor: pointer; }
+    button:disabled { cursor: default; opacity: .58; }
+    button:enabled:hover { border-color: var(--accent); }
+    .primary { color: var(--on-accent); background: var(--accent); border-color: transparent; }
+    #status:not(:empty) { background: var(--tint); font-weight: 560; padding: .8rem 1rem; margin: 1rem 0 0; border-radius: .69rem; }
+    pre {
+      background: #132f2c; color: #f5f4df; white-space: pre-wrap;
+      border-radius: .78rem; padding: 1rem; margin: .82rem 0; max-height: min(22rem, 46vh); overflow: auto;
+    }
+    .review .actions { margin-bottom: 1.6rem; }
+    :focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
     [hidden] { display: none; }
+    @media (max-width: 790px) {
+      .workspace { grid-template-columns: minmax(0,1fr); }
+      textarea, input { font-size: 1rem; }
+      nav a:not(.patch-wordmark) { font-size: .89rem; }
+    }
   </style>
 </head>
 <body>
-  <h1>patchling</h1>
-  <p>Generate a diff with NanoGPT. Review it here and apply it to a copy of your files.</p>
-  <p class="status">Live requests send your goal and files to NanoGPT and can incur charges.
-    Try the <a href="./landing/">recorded samples</a> without a key.</p>
-  <div class="auth">
-    <strong>NanoGPT</strong>
+  <nav aria-label="Patchling">
+    <a class="patch-wordmark" href="./landing/"><img src="./landing/brand/mark.svg" width="34" height="34" alt="">patchling</a>
+    <a href="./landing/#get">Docs &amp; install</a>
+  </nav>
+  <main>
+  <h1>Browser sandbox</h1>
+  <p>Generate a diff, review it and apply it to a copy of your files.</p>
+  <p class="status">Live requests send your goal and files to NanoGPT and may incur charges.
+    Try the <a href="./landing/#playground">recorded samples</a> without a key.</p>
+  <section class="auth">
+    <h2>Connect to NanoGPT</h2>
     <div id="storage-alert" class="status" role="status"></div>
     <p class="status" id="authStatus" role="status" tabindex="-1">Loading Patchling…</p>
     <div class="row" id="signedOut">
@@ -52,10 +107,13 @@
       </div>
     </div>
     <button id="signOutBtn" hidden>Sign out</button>
-  </div>
+  </section>
+  <div class="workspace">
+  <section class="edit">
+  <h2>Describe an edit</h2>
   <label for="model">Model</label>
-  <input id="model" value="xiaomi/mimo-v2.6-flash" />
-  <label for="files">Files as JSON • each path maps to its text</label>
+  <input id="model" value="tencent/hy4-flash" />
+  <label for="files">Files as JSON <span class="status">· one path and text per entry</span></label>
   <textarea id="files" rows="4" spellcheck="false">{
   "greet.py": "def greet():\n    print(\"hello\")\n"
 }</textarea>
@@ -67,7 +125,9 @@
     <button id="cancelBtn" hidden>Stop</button>
   </div>
   <p role="status" id="status" tabindex="-1"></p>
-  <h2>Diff</h2>
+  </section>
+  <section class="review">
+  <h2>Review the diff</h2>
   <pre role="group" id="diffOut" tabindex="0" aria-label="Generated diff">—</pre>
   <div class="actions">
     <button class="primary" id="applyBtn" disabled>Apply displayed diff</button>
@@ -76,13 +136,17 @@
   <h2>Resulting files in memory</h2>
   <pre role="group" id="filesOut" tabindex="0" aria-label="Resulting files">—</pre>
 
+  </section>
+  </div>
+  </main>
+
   <script src="./landing/browser-settings.js"></script>
 <script type="module" onerror="document.getElementById('authStatus').textContent = 'Could not load Patchling. Serve the checkout over HTTP and reload.'">
-const pageSettings = window.PatchlingSettings || window.localStorage;
+    const pageSettings = window.PatchlingSettings || window.localStorage;
     import { generateDiff, smartapply, buildEnvironment, parseDiffPerFile, setEnv, getEnv } from './src/index.js';
     import { beginSignIn, completeSignIn, registerClient } from './src/oauth.js';
 
-    const DEFAULT_MODEL = 'xiaomi/mimo-v2.6-flash';
+    const DEFAULT_MODEL = 'tencent/hy4-flash';
     const $ = id => document.getElementById(id);
     const keyName = 'PATCHLING_LLM_API_KEY';
     let active, review, result;
