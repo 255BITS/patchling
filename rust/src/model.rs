@@ -4,7 +4,7 @@
 use crate::Files;
 use std::fmt;
 
-pub const DEFAULT_MODEL: &str = "xiaomi/mimo-v2.6-flash";
+pub const DEFAULT_MODEL: &str = "tencent/hy4-flash";
 pub const DEFAULT_BASE_URL: &str = "https://nano-gpt.com/api/v1/";
 
 const SYSTEM: &str = concat!(

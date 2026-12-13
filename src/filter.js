@@ -18,10 +18,10 @@ import { modelUserPrompt } from './prompts.js';
 import { mapLimit, throwIfAborted, waitForRetry, withSignal } from './async.js';
 import { swallowReasoning } from './text.js';
 import { callLlm as defaultCallLlm, rejectIncompleteReason, resolveApiKey, resolveBaseUrl, usesAnthropicMessages } from './llm.js';
-import { getEnv } from './env.js';
+import { DEFAULT_MODEL, getEnv } from './env.js';
 
 /** Cheap default for yes/no classification. Override with PATCHLING_FILTER_MODEL. */
-export const DEFAULT_FILTER_MODEL = 'xiaomi/mimo-v2.6-flash';
+export const DEFAULT_FILTER_MODEL = DEFAULT_MODEL;
 
 /** In-flight classifications per call when `concurrency` is omitted. */
 export const DEFAULT_FILTER_CONCURRENCY = 8;
@@ -35,7 +35,7 @@ export const DEFAULT_FILTER_MAX_TOKENS = 12_000;
 /** Completion cap shared by all yes/no calls. */
 export const DEFAULT_FILTER_MAX_OUTPUT_TOKENS = 1024;
 
-/** Effort used with DEFAULT_FILTER_MODEL. MiMo 2.6 Flash and Pro support none or high. */
+/** Effort used with DEFAULT_FILTER_MODEL. Hy4 Flash and MiMo 2.6 Flash and Pro support none or high. */
 export const DEFAULT_FILTER_REASONING_EFFORT = 'none';
 
 /**
@@ -46,7 +46,7 @@ export const DEFAULT_FILTER_REASONING_EFFORT = 'none';
  */
 function resolveReasoningEffort(model, effort) {
   if (effort === undefined) {
-    return model === 'xiaomi/mimo-v2.6-flash' || model === 'xiaomi/mimo-v2.6-pro'
+    return model === DEFAULT_FILTER_MODEL || model === 'xiaomi/mimo-v2.6-flash' || model === 'xiaomi/mimo-v2.6-pro'
       ? DEFAULT_FILTER_REASONING_EFFORT : 'low';
   }
   if (effort !== null && typeof effort !== 'string') {
@@ -1284,7 +1284,7 @@ function rejectSnakeCaseOptions(opts) {
  * @param {'include' | 'exclude' | 'truncate'} [opts.onOversize] default `truncate`
  * @param {'include' | 'exclude' | 'truncate'} [opts.onBinary] default `exclude`
  * @param {number} [opts.maxOutputTokens] completion cap (default {@link DEFAULT_FILTER_MAX_OUTPUT_TOKENS})
- * @param {string | null} [opts.reasoningEffort] defaults to `none` for MiMo 2.6 Flash and Pro, `low` otherwise. Pass `null` to omit it.
+ * @param {string | null} [opts.reasoningEffort] defaults to `none` for Hy4 Flash and MiMo 2.6 Flash and Pro, `low` otherwise. Pass `null` to omit it.
  * @param {number} [opts.retries] extra attempts after a timeout, HTTP 5xx, or a billing-reservation error (default 2). A 4xx that names `reasoning_effort` is retried once without that parameter and does not consume one of these attempts.
  * @param {number} [opts.retryBaseMs] backoff base in ms (default 200, doubles, capped at 30s)
  * @param {boolean | string[] | null} [opts.ignore] lockfile and generated-file patterns.

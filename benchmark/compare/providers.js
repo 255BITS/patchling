@@ -24,7 +24,7 @@ export async function discover(methods, fetchImpl = fetch) {
     if (method === 'smartapply' || method === 'glm') {
       // Pin the same weights and provider across runs; automatic cheapest routing
       // can change the backend on each request, even on a single case.
-      provider = method === 'glm' ? 'reka' : 'deepinfra';
+      provider = method === 'glm' ? 'zai' : 'tencent';
       const url = 'https://api.nano-gpt.com/api/models/' + encodeURIComponent(model) + '/providers';
       const response = await fetchImpl(url, { redirect: 'error', signal: AbortSignal.timeout(30_000) });
       if (!response.ok) throw new Error(`Provider discovery HTTP ${response.status}`);

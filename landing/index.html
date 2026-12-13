@@ -3,430 +3,104 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>patchling — give your app a “describe the change” box</title>
-<meta name="description" content="patchling is a small library for natural-language editing: hand it your files and a plain-English goal, get the changed files back. Browser, Node, and Python." />
-<meta property="og:title" content="patchling — give your app a “describe the change” box" />
-<meta property="og:description" content="Files in, plain English in, changed files out. A function call you embed — not an agent. Exact patching first, scoped LLM repair only where needed. Try it in your browser." />
+<title>Patchling · Turn a prompt into a patch</title>
+<meta name="description" content="Turn a request into a diff across multiple files. Review the result in your browser, with JavaScript, Python or Rust." />
+<meta property="og:title" content="Patchling · Turn a prompt into a patch" />
+<meta property="og:description" content="Describe an edit, review the diff and choose what to save. Try a recorded example in your browser without an API key." />
 <meta property="og:url" content="https://patchling.app/" />
 <meta property="og:type" content="website" />
 <meta property="og:image" content="https://patchling.app/og-card.png" />
 <meta property="og:image:width" content="1200" />
 <meta property="og:image:height" content="630" />
-<meta property="og:image:alt" content="A rocket-launch scene turning from day to night beside a healed diff, with the patchling logo" />
+<meta property="og:image:alt" content="A rocket launch changes from day to night above the two-line CSS diff in Patchling" />
 <meta name="twitter:card" content="summary_large_image" />
-<meta name="twitter:title" content="patchling — give your app a “describe the change” box" />
+<meta name="twitter:title" content="Patchling · Turn a prompt into a patch" />
 <meta name="twitter:image" content="https://patchling.app/og-card.png" />
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%A9%B9%3C/text%3E%3C/svg%3E" />
-<style>
-  :root {
-    color-scheme: light dark;
-    --bg: #f7f8f7;
-    --panel: #ffffff;
-    --panel2: #f0f2f1;
-    --ink: #1a2321;
-    --muted: #5b6a66;
-    --line: #d9e0dd;
-    --accent: #07684f;
-    --accent-soft: #0d937318;
-    --accent-ink: #ffffff;
-    --add: #146832;
-    --add-bg: #1a7f3714;
-    --del: #ae1c2a;
-    --del-bg: #cf222e12;
-    --hdr: #52625b;
-    --code-bg: #eef1f0;
-    --shadow: 0 1px 2px #0000000a, 0 8px 28px -12px #00000026;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #0c1210;
-      --panel: #131b18;
-      --panel2: #0f1614;
-      --ink: #e4ece9;
-      --muted: #93a39d;
-      --line: #26332e;
-      --accent: #2dd4a7;
-      --accent-soft: #2dd4a71f;
-      --accent-ink: #04211a;
-      --add: #3fb950;
-      --add-bg: #2ea04326;
-      --del: #f85149;
-      --del-bg: #f8514922;
-      --hdr: #9cafa7;
-      --code-bg: #0a100e;
-      --shadow: 0 1px 2px #00000055, 0 10px 32px -12px #000000aa;
-    }
-  }
-
-  * { box-sizing: border-box; }
-  /* Grid/flex children must be allowed to shrink below their content width,
-     or wide <pre> blocks force horizontal scroll on small screens. */
-  .hero > div, .editor, .eco, .step, .filecard, .gcard, .whygrid > div { min-width: 0; }
-  html, body { margin: 0; }
-  body {
-    background: var(--bg); color: var(--ink);
-    font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
-    overflow-x: clip;
-  }
-  code, pre, kbd, textarea, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-  a { color: var(--accent); text-decoration: none; }
-  p a, footer a, .upsell a, .model-results-note a { text-decoration: underline; text-underline-offset: .15em; }
-  a:hover { text-decoration: underline; }
-  .container { max-width: 1080px; margin: 0 auto; padding: 0 1.25rem; }
-  section { margin: 4.5rem auto; }
-  h1, h2, h3 { line-height: 1.2; letter-spacing: -0.015em; }
-  h2 { font-size: 1.7rem; margin: 0 0 .4rem; }
-  .kicker { font-size: .8rem; font-weight: 700; text-transform: uppercase; letter-spacing: .12em; color: var(--accent); margin: 0 0 .6rem; }
-  .lead { color: var(--muted); max-width: 62ch; margin: 0 0 1.4rem; }
-  code.inline { background: var(--code-bg); border: 1px solid var(--line); border-radius: .35rem; padding: .08rem .35rem; font-size: .88em; }
-
-  /* ---------- nav ---------- */
-  nav { display: flex; align-items: center; gap: 1.1rem; padding: 1rem 0; flex-wrap: wrap; }
-  nav .brand { font-weight: 800; font-size: 1.1rem; color: var(--ink); display: inline-flex; align-items: center; gap: .45rem; }
-  nav .brand:hover { text-decoration: none; }
-  nav .spacer { flex: 1; }
-  nav a.nl { color: var(--muted); font-size: .92rem; }
-  nav a.nl:hover { color: var(--ink); text-decoration: none; }
-  .logo { width: 1.35rem; height: 1.35rem; display: inline-block; }
-
-  /* ---------- hero ---------- */
-  .hero { display: grid; grid-template-columns: .94fr 1.06fr; gap: 2.6rem; align-items: start; margin-top: 2.5rem; }
-  .hero h1 { font-size: clamp(2rem, 4.6vw, 3rem); margin: .2rem 0 .9rem; font-weight: 800; }
-  .hero h1 .acc { color: var(--accent); }
-  .hero .sub { color: var(--muted); font-size: 1.06rem; max-width: 54ch; }
-  .hero .sub b { color: var(--ink); }
-  .heronote { font-size: .85rem; color: var(--muted); margin-top: 1rem; }
-
-  .installs { display: flex; flex-wrap: wrap; gap: .6rem; margin: 1.4rem 0 1.1rem; }
-  .pill {
-    display: inline-flex; align-items: center; gap: .6rem;
-    background: var(--code-bg); border: 1px solid var(--line); border-radius: .55rem;
-    padding: .45rem .7rem; font-size: .88rem;
-  }
-  .pill .lang { font-size: .7rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
-  .pill button {
-    font: inherit; font-size: .75rem; border: 1px solid var(--line); background: var(--panel);
-    color: var(--muted); border-radius: .4rem; padding: .1rem .5rem; cursor: pointer;
-  }
-  .pill button:hover { color: var(--ink); border-color: var(--accent); }
-
-  .ctas { display: flex; flex-wrap: wrap; gap: .7rem; margin-top: .4rem; }
-  .btn {
-    display: inline-flex; align-items: center; gap: .5rem; font: inherit; font-weight: 600; font-size: .95rem;
-    border-radius: .6rem; padding: .6rem 1.1rem; cursor: pointer; border: 1px solid var(--line);
-    background: var(--panel); color: var(--ink); text-decoration: none;
-  }
-  .btn:hover { text-decoration: none; border-color: var(--accent); }
-  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
-  .btn.primary:hover { filter: brightness(1.06); }
-  .btn:disabled { opacity: .5; cursor: default; }
-
-  /* window card used in hero + code samples */
-  .window { background: var(--panel); border: 1px solid var(--line); border-radius: .8rem; box-shadow: var(--shadow); overflow: hidden; }
-  .window .bar { display: flex; align-items: center; gap: .4rem; padding: .55rem .8rem; border-bottom: 1px solid var(--line); background: var(--panel2); }
-  .window .bar .dot { width: .6rem; height: .6rem; border-radius: 50%; background: var(--line); }
-  .window .bar .t { margin-left: .4rem; font-size: .74rem; color: var(--muted); }
-  .window pre { margin: 0; padding: .9rem 1rem; font-size: 12.5px; line-height: 1.55; overflow-x: auto; }
-  .window .add { color: var(--add); background: var(--add-bg); display: inline-block; width: 100%; }
-  .window .del { color: var(--del); background: var(--del-bg); display: inline-block; width: 100%; }
-  .window .hdr { color: var(--hdr); }
-  .window .ok { color: var(--add); font-weight: 700; }
-  .window .bad { color: var(--del); font-weight: 700; }
-  .window .cmt { color: var(--hdr); }
-  .window .kw { color: var(--accent); }
-
-  /* ---------- live demo (in the hero, where the code screenshot used to be) ---------- */
-  .demo .dbody { padding: .85rem .9rem 1rem; }
-  .scenarios { display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: .8rem; }
-  .scenarios button {
-    font: inherit; font-size: .78rem; padding: .26rem .7rem; border-radius: 2rem; cursor: pointer;
-    border: 1px solid var(--line); background: var(--panel2); color: var(--muted);
-  }
-  .scenarios button.on { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); font-weight: 600; }
-  #preview {
-    width: 100%; height: 240px; border: 1px solid var(--line); border-radius: .55rem;
-    background: var(--code-bg); display: block;
-  }
-  #scdesc { font-size: .8rem; color: var(--muted); margin: .5rem 0 .75rem; }
-  #scdesc code { font-size: .82em; }
-
-  .goalrow { display: flex; gap: .5rem; flex-wrap: wrap; }
-  .goalrow input {
-    flex: 1 1 12rem; font: inherit; font-size: .92rem; padding: .55rem .75rem; border-radius: .6rem;
-    border: 1px solid var(--line); background: var(--panel2); color: var(--ink); min-width: 0;
-  }
-  .goalrow input:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
-
-  #status { display: none; margin: .7rem 0 0; font-size: .84rem; color: var(--muted); }
-  #status b { color: var(--ink); }
-  .spin { display: inline-block; animation: spin 1s linear infinite; }
-  @keyframes spin { to { transform: rotate(360deg); } }
-  #runhint { margin: .5rem 0; font-size: .82rem; color: var(--muted); }
-  #playground [hidden] { display: none; }
-  #playground { overflow-wrap: anywhere; }
-  #playground button:focus-visible, #playground input:focus-visible, #playground textarea:focus-visible {
-    outline: 2px solid var(--accent); outline-offset: 2px;
-  }
-
-  #diffwrap { display: none; margin-top: .7rem; }
-  #diffwrap .dlabel { font-size: .72rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 700; display: block; margin-bottom: .3rem; }
-  #diffwrap .dlabel #diffsrc { text-transform: none; letter-spacing: 0; font-weight: 400; }
-  #diffpane {
-    margin: 0; background: var(--code-bg); border: 1px solid var(--line); border-radius: .55rem;
-    padding: .6rem .7rem; font-size: 12px; line-height: 1.5; overflow: auto;
-    max-height: 200px; white-space: pre;
-  }
-  #diffpane .add { color: var(--add); background: var(--add-bg); display: inline-block; min-width: 100%; }
-  #diffpane .del { color: var(--del); background: var(--del-bg); display: inline-block; min-width: 100%; }
-  #diffpane .hdr { color: var(--hdr); }
-
-  #results { margin-top: .55rem; }
-  #results .msg { font-size: .82rem; color: var(--muted); margin: .4rem 0 0; }
-  .filecard { margin-top: .45rem; }
-  .filecard .fhead { cursor: pointer; overflow-wrap: anywhere; }
-  .filecard .badge { margin-left: .5rem; }
-  .filecard .fhead:hover { color: var(--accent); }
-  .filecard .fpath { font-size: .8rem; font-weight: 700; }
-  .filecard pre {
-    margin: .35rem 0 0; background: var(--code-bg); border: 1px solid var(--line); border-radius: .55rem;
-    padding: .55rem .7rem; font-size: 11.5px; line-height: 1.5; overflow: auto;
-    max-height: 110px; white-space: pre;
-  }
-  .badge { font-size: .68rem; font-weight: 700; padding: .1rem .5rem; border-radius: 1rem; letter-spacing: .02em; }
-  .badge.det { background: var(--add-bg); color: var(--add); }
-  .badge.llm { background: var(--accent-soft); color: var(--accent); }
-  .badge.new { background: var(--accent-soft); color: var(--accent); }
-  .badge.gone { background: var(--del-bg); color: var(--del); }
-  .badge.wait { background: var(--code-bg); color: var(--muted); }
-  .badge.prod { background: var(--add-bg); color: var(--add); }
-  .upsell { margin-top: .8rem; font-size: .82rem; padding: .6rem .75rem; border-radius: .6rem; background: var(--accent-soft); display: none; }
-
-  /* the punchline, shown only after the run: what would have failed, and what healed */
-  #verdict { display: none; margin-top: .8rem; border: 1px solid var(--line); border-radius: .6rem; overflow: hidden; }
-  #verdict .vline { overflow-wrap: anywhere; margin: 0; padding: .45rem .75rem; font-size: .8rem; }
-  #verdict .vline.bad { color: var(--del); background: var(--del-bg); }
-  #verdict .vline.ok { color: var(--add); background: var(--add-bg); }
-  #verdict .vwhy { margin: 0; padding: .5rem .75rem; font-size: .8rem; color: var(--muted); background: var(--panel2); }
-
-  /* tucked-away controls: the point first, the knobs on request */
-  .advanced { margin-top: .9rem; border-top: 1px solid var(--line); padding-top: .55rem; }
-  .advanced details { font-size: .84rem; }
-  .advanced summary { cursor: pointer; color: var(--muted); padding: .22rem 0; }
-  .advanced summary:hover { color: var(--accent); }
-  .editors { display: grid; grid-template-columns: 1fr; gap: .7rem; margin: .6rem 0 .4rem; }
-  .editor label { display: block; font-size: .75rem; color: var(--muted); margin-bottom: .25rem; }
-  .editor label .path { font-weight: 700; color: var(--ink); }
-  .editor textarea {
-    width: 100%; resize: vertical; font-size: 12px; line-height: 1.5; color: var(--ink);
-    background: var(--code-bg); border: 1px solid var(--line); border-radius: .55rem; padding: .6rem .7rem;
-  }
-  .editor textarea:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
-  #realauth { margin: .6rem 0 .4rem; font-size: .86rem; }
-  #realauth .row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
-  #realauth input { font: inherit; font-size: .82rem; padding: .38rem .55rem; border-radius: .45rem; border: 1px solid var(--line); background: var(--panel2); color: var(--ink); min-width: 0; }
-  #keyinput { flex: 1 1 10rem; }
-  .authnote { color: var(--muted); font-size: .75rem; margin-top: .4rem; }
-
-  /* model picker — same pattern as the live examples */
-  .modelrow { display: flex; flex-wrap: wrap; gap: .5rem; align-items: baseline; margin-top: .6rem; font-size: .82rem; }
-  .modelrow .mid { font-weight: 700; font-size: .8rem; }
-  .modelrow .mprice { color: var(--muted); font-size: .75rem; }
-  .modelrow button, .pickerhead button { font: inherit; font-size: .72rem; border: 1px solid var(--line); background: var(--panel); color: var(--muted); border-radius: .4rem; padding: .1rem .5rem; cursor: pointer; }
-  .modelrow button:hover, .pickerhead button:hover { color: var(--ink); border-color: var(--accent); }
-  .pickerhead { display: flex; justify-content: space-between; align-items: center; margin-bottom: .4rem; font-size: .82rem; }
-  #modelpicker { display: none; margin-top: .5rem; border: 1px solid var(--line); border-radius: .55rem; padding: .6rem; background: var(--panel2); }
-  #modelsearch { width: 100%; font: inherit; font-size: .82rem; padding: .4rem .6rem; border-radius: .45rem; border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
-  #modelsearch:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
-  #modellist { max-height: 240px; overflow: auto; margin-top: .4rem; }
-  #modellist button {
-    display: flex; justify-content: space-between; gap: 1rem; width: 100%; text-align: left;
-    font: inherit; font-size: .78rem; padding: .3rem .5rem; border: 0; border-radius: .35rem;
-    background: none; color: var(--ink); cursor: pointer;
-  }
-  #modellist button:hover { background: var(--accent-soft); }
-  #modellist button.sel { background: var(--accent-soft); font-weight: 700; }
-  #modellist .price { color: var(--muted); white-space: nowrap; }
-  #modellist .divider { font-size: .68rem; color: var(--muted); text-align: center; margin: .35rem 0; }
-
-  .filterbar { display: flex; flex-wrap: wrap; gap: .45rem .8rem; align-items: center; margin-top: .65rem; font-size: .82rem; }
-  .filterbar label { display: inline-flex; gap: .4rem; align-items: center; font-weight: 600; cursor: pointer; }
-  .filterbar .hint { color: var(--muted); font-size: .75rem; }
-  #filtermodelrow { margin-top: .15rem; }
-  #filtermodelpicker { display: none; margin-top: .45rem; border: 1px solid var(--line); border-radius: .55rem; padding: .6rem; background: var(--panel2); }
-  #filtermodelsearch { width: 100%; font: inherit; font-size: .82rem; padding: .4rem .6rem; border-radius: .45rem; border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
-  #filtermodelsearch:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
-  #filtermodellist { max-height: 200px; overflow: auto; margin-top: .4rem; }
-  #filtermodellist button {
-    display: flex; justify-content: space-between; gap: 1rem; width: 100%; text-align: left;
-    font: inherit; font-size: .78rem; padding: .3rem .5rem; border: 0; border-radius: .35rem;
-    background: none; color: var(--ink); cursor: pointer;
-  }
-  #filtermodellist button:hover, #filtermodellist button.sel { background: var(--accent-soft); }
-  #filtermodellist button.sel { font-weight: 700; }
-  #filtermodellist .price { color: var(--muted); white-space: nowrap; }
-  #modellist button, #filtermodellist button { gap: .2rem 1rem; flex-wrap: wrap; }
-  #modellist .price, #filtermodellist .price { margin-left: auto; }
-  #decisionwrap { display: none; margin-top: .7rem; }
-  #decisionwrap .dlabel { font-size: .72rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 700; display: block; margin-bottom: .15rem; }
-  #decisionwrap .dlabel span { text-transform: none; letter-spacing: 0; font-weight: 400; }
-  .drow { display: flex; flex-wrap: wrap; gap: .28rem .55rem; align-items: baseline; padding: .32rem 0; border-bottom: 1px solid var(--line); font-size: .78rem; }
-  .drow .why { color: var(--muted); flex: 1 1 12rem; }
-  .badge.yes { background: var(--add-bg); color: var(--add); }
-  .badge.no { background: var(--del-bg); color: var(--del); }
-  .badge.skip { background: var(--code-bg); color: var(--muted); }
-  button[data-sample] { white-space: normal; text-align: left; line-height: 1.35; width: 100%; justify-content: flex-start; }
-  button[data-sample].on { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
-  #usage pre { white-space: pre-wrap; }
-
-  /* ---------- built with it ---------- */
-  .gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: .9rem; margin-top: 1.5rem; }
-  .gcard {
-    display: block; background: var(--panel); border: 1px solid var(--line); border-radius: .8rem;
-    padding: 1rem 1.1rem; color: var(--ink);
-  }
-  .gcard:hover { text-decoration: none; border-color: var(--accent); }
-  .gcard h3 { margin: 0 0 .3rem; font-size: .98rem; display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
-  .gcard p { margin: 0; font-size: .85rem; color: var(--muted); }
-  .gcard .files { display: block; margin-top: .55rem; font-size: .72rem; color: var(--hdr); }
-
-  /* ---------- how it works ---------- */
-  .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; margin-top: 1.5rem; }
-  .step { background: var(--panel); border: 1px solid var(--line); border-radius: .8rem; padding: 1.1rem 1.2rem; }
-  .step .n { display: inline-flex; align-items: center; justify-content: center; width: 1.7rem; height: 1.7rem; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-weight: 800; font-size: .85rem; margin-bottom: .6rem; }
-  .step h3 { margin: 0 0 .35rem; font-size: 1rem; }
-  .step h3 code { font-size: .92em; }
-  .step p { margin: 0; font-size: .9rem; color: var(--muted); }
-
-  .snippet { margin-top: 1.5rem; }
-  .snippet .bar button {
-    margin-left: auto; font: inherit; font-size: .72rem; border: 1px solid var(--line); background: var(--panel);
-    color: var(--muted); border-radius: .4rem; padding: .1rem .5rem; cursor: pointer;
-  }
-  .snippet .bar button:hover { color: var(--ink); border-color: var(--accent); }
-  .snippet pre { font-size: 13px; }
-  .snippet pre, #models pre, #why pre, .eco pre { white-space: pre-wrap; overflow-wrap: anywhere; }
-
-  .notagent { margin-top: 2rem; padding: 1.1rem 1.3rem; border-left: 3px solid var(--accent); background: var(--panel); border-radius: 0 .8rem .8rem 0; }
-  .notagent p { margin: 0; color: var(--muted); }
-  .notagent p b { color: var(--ink); }
-  .notagent p + p { margin-top: .7rem; }
-
-  /* ---------- why it doesn't flake ---------- */
-  .whygrid { display: grid; grid-template-columns: 1.05fr .95fr; gap: 2.2rem; align-items: center; margin-top: 1.5rem; }
-  .whygrid p { color: var(--muted); font-size: .96rem; margin: 0 0 1rem; }
-  .whygrid p b { color: var(--ink); }
-
-  .survives { margin-top: 2.2rem; display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: .6rem; }
-  .survives div { position: relative; overflow-wrap: anywhere; font-size: .92rem; color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-radius: .6rem; padding: .55rem .8rem .55rem 2.2rem; }
-  .survives div::before { content: "✓"; position: absolute; left: .8rem; color: var(--add); font-weight: 800; }
-
-  /* ---------- get it ---------- */
-  .ecosys { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; margin-top: 1.5rem; }
-  .eco { background: var(--panel); border: 1px solid var(--line); border-radius: .8rem; padding: 1.2rem 1.3rem; }
-  .eco h3 { margin: 0 0 .3rem; }
-  .eco p { font-size: .9rem; color: var(--muted); margin: 0 0 .8rem; }
-  .eco pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: .55rem; padding: .6rem .8rem; font-size: 12.5px; overflow-x: auto; margin: 0 0 .8rem; }
-  .eco .links { font-size: .88rem; display: flex; gap: 1rem; flex-wrap: wrap; }
-
-  .model-results { margin-top: 2rem; overflow-x: auto; }
-  .model-results table { width: 100%; border-collapse: collapse; font-size: .88rem; font-variant-numeric: tabular-nums; }
-  .model-results caption { padding-bottom: .6rem; font-size: 1.05rem; font-weight: 700; text-align: left; }
-  .model-results th, .model-results td { padding: .5rem .65rem; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
-  .model-results th:first-child, .model-results td:first-child { text-align: left; }
-  .model-results-note { margin-top: .7rem; color: var(--muted); font-size: .85rem; }
-
-  footer { border-top: 1px solid var(--line); margin-top: 4.5rem; padding: 1.8rem 0 2.4rem; font-size: .88rem; color: var(--muted); }
-  footer .frow { display: flex; flex-wrap: wrap; gap: 1.2rem; align-items: baseline; }
-
-  @media (max-width: 900px) {
-    .hero { grid-template-columns: 1fr; gap: 2rem; }
-    .steps { grid-template-columns: 1fr; }
-    .whygrid { grid-template-columns: 1fr; gap: 1.4rem; }
-  }
-  @media (max-width: 760px) {
-    .ecosys { grid-template-columns: 1fr; }
-    section { margin: 3rem auto; }
-    /* 16px inputs, or iOS zooms the whole page on focus */
-    .goalrow input, #realauth input, #filtermodelsearch, .editor textarea { font-size: 16px; }
-    /* full-width goal input + full-width Run: the example goal stays readable */
-    .goalrow input { flex-basis: 100%; }
-    .goalrow .btn { flex: 1; justify-content: center; }
-    .scenarios button { padding: .42rem .85rem; font-size: .84rem; }
-    nav a.nl { padding: .35rem 0; }
-  }
-</style>
+<link rel="icon" type="image/svg+xml" href="./brand/mark.svg">
+<link rel="preload" href="./brand/bricolage-grotesque.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="./brand/type.css">
+<link rel="stylesheet" href="./site.css">
+<link rel="stylesheet" href="./brand/gallery.css">
 </head>
 <body>
 
-<div class="container">
-<nav>
-  <a class="brand" href="#">
-    <svg class="logo" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="2.5" y="2.5" width="19" height="19" rx="5" stroke="var(--accent)" stroke-width="2"/><path d="M8 12h8M12 8v8" stroke="var(--accent)" stroke-width="2" stroke-linecap="round"/></svg>
-    patchling
-  </a>
-  <span class="spacer"></span>
-  <a class="nl" href="#playground">Demo</a>
-  <a class="nl" href="#samples">Samples</a>
-  <a class="nl" href="#built">Built with it</a>
-  <a class="nl" href="#how">How it works</a>
-  <a class="nl" href="#models">Any model</a>
-  <a class="nl" href="https://github.com/255BITS/patchling" target="_blank" rel="noopener">GitHub</a>
-</nav>
-
-<section class="hero">
-  <div>
-    <p class="kicker">files in · plain English · files out</p>
-    <h1>Give your app a <span class="acc">“describe the change”</span> box.</h1>
-    <p class="sub">patchling is a small library that turns a plain-English sentence into an applied, multi-file change. Hand it your files, get the changed files back — code, artwork, game state, whatever your app keeps in text. <b>Your app controls what to save.</b> Try a recorded sample here or connect a model for your own changes.</p>
-    <div class="installs">
-      <span class="pill"><span class="lang">js</span><code>npm install patchling</code><button data-copy="npm install patchling">copy</button></span>
-      <span class="pill"><span class="lang">py</span><code>pip install patchling</code><button data-copy="pip install patchling">copy</button></span>
+<a class="skip" href="#playground">Skip to the playground</a>
+<header class="site-head">
+  <nav class="container" aria-label="Main">
+    <a class="patch-wordmark" href="./" aria-label="Patchling home">
+      <img src="./brand/mark.svg" width="38" height="38" alt="">patchling
+    </a>
+    <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="site-links">Menu</button>
+    <div class="site-links" id="site-links">
+      <a href="#how">How it works</a>
+      <a href="#built">Examples</a>
+      <a href="#models">Models</a>
+      <a href="#get">Docs &amp; install</a>
+      <a class="source" href="https://github.com/255BITS/patchling">
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2" aria-hidden="true"><path d="M5 6v12m2-4c8 0 11-1 11-8"/><circle cx="5" cy="4" r="2.4"/><circle cx="18" cy="4" r="2.4"/><circle cx="5" cy="20" r="2.4"/></svg>
+        GitHub <span aria-hidden="true">↗</span>
+      </a>
     </div>
+  </nav>
+</header>
+<main class="container">
+<section class="hero" aria-labelledby="title">
+  <div class="pitch">
+    <p class="kicker"><span class="signs" aria-hidden="true"><i>−</i><i>+</i></span> Open-source editing library</p>
+    <h1 id="title">From a prompt <br>to a <span class="acc">patch.<svg aria-hidden="true" viewBox="0 0 240 19" preserveAspectRatio="none"><path d="M3 14Q103 -3 235 8Q144 5 15 18Z" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></span></h1>
+    <p class="sub">Patchling turns a plain-English request into a diff across your files. Preview the changes in memory and choose what to save.</p>
     <div class="ctas">
-      <button class="btn primary" id="hero-run" disabled>▶ Run the demo</button>
-      <a class="btn" href="https://github.com/255BITS/patchling" target="_blank" rel="noopener">GitHub</a>
+      <a class="btn primary" href="#get">Get started <span aria-hidden="true">→</span></a>
+      <button class="btn demo-link" id="hero-run" disabled>Run the demo</button>
     </div>
-    <p class="heronote">Browser and Node · Python library and CLI · <a href="#get">Rust from source</a></p>
+    <div class="installs" aria-label="Install commands">
+      <div class="pill"><span class="lang">JS</span><code>npm install patchling</code><button data-copy="npm install patchling" aria-label="Copy npm install command">Copy</button></div>
+      <div class="pill"><span class="lang">PY</span><code>pip install patchling</code><button data-copy="pip install patchling" aria-label="Copy pip install command">Copy</button></div>
+    </div>
+    <p id="copy-message" class="sr" role="status"></p>
+    <p class="heronote">Browser &amp; Node <span>·</span> Python &amp; CLI <span>·</span> <a href="https://github.com/255BITS/patchling/tree/main/rust">Rust source</a></p>
   </div>
 
-  <div class="window demo" id="playground">
-    <div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="t">Try Patchling in your browser</span></div>
+  <div class="window demo" id="playground" tabindex="-1" role="region" aria-label="Interactive playground">
     <div class="dbody">
-      <div class="scenarios" id="scenarios"></div>
-      <iframe id="preview" sandbox="" title="live preview of the file map"></iframe>
+      <div class="demo-head">
+        <span class="demo-title"><svg viewBox="0 0 22 22" width="19" height="19" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" aria-hidden="true"><rect x="1" y="3" width="20" height="16" rx="4"/><path d="m5 8 3 3-3 3m6 0h5"/></svg> Playground</span>
+        <div class="scenarios" id="scenarios" role="group" aria-label="Choose a sample"></div>
+      </div>
+      <iframe id="preview" sandbox="" title="Preview of the current files"></iframe>
       <p id="scdesc"></p>
       <div class="goalrow">
-        <input id="goal" aria-label="What should change? Plain English." aria-describedby="runhint" required />
-        <button class="btn primary" id="run" disabled>▶ Run sample</button>
+        <input id="goal" aria-label="Describe a change" aria-describedby="scdesc runhint" required />
+        <button class="btn primary" id="run" disabled>Run sample</button>
         <button class="btn" id="restore" hidden>Restore sample</button>
         <button class="btn" id="undo" hidden>Undo</button>
         <button class="btn" id="cancel" hidden>Stop</button>
       </div>
-      <p id="runhint" role="status">Loading Patchling…</p>
-      <div class="hint" id="storage-alert" role="status"></div>
-      <div class="filterbar">
-        <label for="filteron"><input type="checkbox" id="filteron" /> Relevance filter</label>
-        <span class="hint">Samples use recorded decisions. Live checks send each eligible file or excerpt separately. If none are selected, generation uses the goal alone.</span>
+      <div class="run-info">
+        <p id="runhint" role="status">Loading Patchling…</p>
+        <label for="filteron"><input type="checkbox" id="filteron" aria-describedby="filter-help"> Relevance filter</label>
+        <p class="hint" id="filter-help">The sample uses recorded decisions. A live filter sends each eligible file or excerpt separately. If it selects none, generation uses only the goal.</p>
       </div>
+      <div class="hint" id="storage-alert" role="status"></div>
       <div class="modelrow" id="filtermodelrow" style="display:none">
         <span style="color:var(--muted)">live filter</span>
         <span class="mid mono" id="filtermodelname"></span>
         <button type="button" id="filtermodelchange" aria-label="Change filter model" aria-controls="filtermodelpicker" aria-expanded="false">change</button>
         <span class="mprice" id="filtermodelprice"></span>
       </div>
-      <div id="filtermodelpicker">
+      <div class="modelpicker" id="filtermodelpicker">
         <div class="pickerhead"><b>Choose a filter model</b><button type="button" id="filtermodelcancel">Cancel</button></div>
         <input id="filtermodelsearch" class="mono" aria-label="Search filter models or enter a model ID" placeholder="Search or enter ID" autocomplete="off" />
-        <div id="filtermodellist"></div>
+        <div class="modellist" id="filtermodellist"></div>
         <p class="authnote" style="margin-top:.35rem"><span id="filtermodelcount" role="status"></span> · USD in / out per 1M tokens · Enter uses the exact ID · Esc cancels</p>
       </div>
       <p id="status" role="status" tabindex="-1"><span class="spin">◐</span> <b id="phase">working…</b></p>
       <div id="decisionwrap">
-        <span class="dlabel">which files are relevant <span id="filtersrc"></span></span>
+        <span class="dlabel">Relevant files <span id="filtersrc"></span></span>
         <div id="decisionlist"></div>
       </div>
       <div id="diffwrap">
-        <span class="dlabel">the diff the model wrote <span id="diffsrc"></span></span>
+        <span class="dlabel">Proposed diff <span id="diffsrc"></span></span>
         <pre role="group" id="diffpane" tabindex="0" aria-label="Generated diff"></pre>
       </div>
       <div id="results"></div>
@@ -436,11 +110,11 @@
       </div>
       <div class="advanced">
         <details id="filesdetails">
-          <summary>View &amp; edit the files behind this demo</summary>
+          <summary>View &amp; edit files</summary>
           <div class="editors" id="editors"></div>
         </details>
         <details id="realdetails">
-          <summary>Run live with your own NanoGPT key</summary>
+          <summary>Run live with NanoGPT</summary>
           <div id="realauth">
             <div class="row" id="signedout">
               <button class="btn" id="signin">Sign in with NanoGPT</button>
@@ -459,16 +133,23 @@
               <button type="button" id="modelchange" aria-label="Change diff model" aria-controls="modelpicker" aria-expanded="false">change</button>
               <span class="mprice" id="modelprice"></span>
             </div>
-            <div id="modelpicker">
+            <div class="modelpicker" id="modelpicker">
               <div class="pickerhead"><b>Choose a diff model</b><button type="button" id="modelcancel">Cancel</button></div>
               <input id="modelsearch" class="mono" aria-label="Search diff models or enter a model ID" placeholder="Search or enter ID" autocomplete="off" />
-              <div id="modellist"></div>
+              <div class="modellist" id="modellist"></div>
               <p class="authnote" style="margin-top:.35rem"><span id="modelcount" role="status"></span> · presets first · USD in / out per 1M tokens · Enter uses the exact ID · Esc cancels</p>
             </div>
             <div class="modelrow">
               <span style="color:var(--muted)">repair if needed</span>
               <span class="mid mono" id="repairname"></span>
+              <button type="button" id="repairchange" aria-label="Change repair model" aria-controls="repairpicker" aria-expanded="false">change</button>
               <span class="mprice" id="repairprice"></span>
+            </div>
+            <div class="modelpicker" id="repairpicker">
+              <div class="pickerhead"><b>Choose a repair model</b><button type="button" id="repaircancel">Cancel</button></div>
+              <input id="repairsearch" class="mono" aria-label="Search repair models or enter a model ID" placeholder="Search or enter ID" autocomplete="off" />
+              <div class="modellist" id="repairlist"></div>
+              <p class="authnote" style="margin-top:.35rem"><span id="repaircount" role="status"></span> · presets first · USD in / out per 1M tokens · Enter uses the exact ID · Esc cancels</p>
             </div>
             <p class="authnote">Run live sends your goal and files to NanoGPT and updates this preview. Filtering and patch repair can make extra calls. Charges may apply. Sign out to remove the key from this browser. <a href="https://nano-gpt.com/r/FXrrGWE4" target="_blank" rel="noopener">Get a key</a> in Settings → API. NanoGPT links include our referral code.</p>
             <button id="runlive" class="btn primary" disabled>Run live with NanoGPT</button>
@@ -480,36 +161,63 @@
 </section>
 
 <section id="built">
-  <p class="kicker">Built with it</p>
-  <h2>The files don't have to be code.</h2>
-  <p class="lead">Everything below is the same three calls pointed at different state. None of these are coding tools — they're products with a text box.</p>
-  <div class="gallery">
-    <a class="gcard" href="https://nanoodle.com" target="_blank" rel="noopener">
-      <h3>nanoodle <span class="badge prod">in production</span></h3>
-      <p>A visual AI workflow editor. Describe the change; the graph rewires.</p>
-      <span class="files mono">workflow state → English-editable</span>
+  <p class="kicker">Built with Patchling</p>
+  <div class="section-head">
+    <h2>What would you change?</h2>
+    <a class="btn" href="https://255bits.github.io/patchling-examples/gallery.html">All 12 examples <span aria-hidden="true">↗</span></a>
+  </div>
+  <p class="lead">A game level, a website and a character all start as text files. Open a project to see how a patch changes the result.</p>
+  <div class="projects">
+    <a class="project-link" href="https://255bits.github.io/patchling-examples/game.html">
+      <img loading="lazy" src="brand/covers/game.svg" alt="" width="360" height="144">
+      <div>
+        <h3>Beacon Run <span aria-hidden="true">↗</span></h3>
+        <p>Add a moving platform, double the enemies and play the new level.</p>
+        <small>Recorded patch</small>
+      </div>
     </a>
-    <a class="gcard" href="https://255bits.github.io/patchling-examples/overlay.html" target="_blank" rel="noopener">
-      <h3>Stream overlay studio</h3>
-      <p>SVG layers + a GSAP timeline. One sentence restyles the whole broadcast; exports for OBS.</p>
-      <span class="files mono">layers/*.svg · overlay.js · config.json</span>
+    <a class="project-link" href="https://255bits.github.io/patchling-examples/static-site.html">
+      <img loading="lazy" src="brand/covers/static-site.svg" alt="" width="360" height="144">
+      <div>
+        <h3>Static site editor <span aria-hidden="true">↗</span></h3>
+        <p>Add a pricing page to a print studio’s site and download the project.</p>
+        <small>Recorded patch</small>
+      </div>
     </a>
-    <a class="gcard" href="https://255bits.github.io/patchling-examples/object3d.html" target="_blank" rel="noopener">
-      <h3>3D object studio</h3>
-      <p>“Turn it into a glowing crystal” rewrites geometry, material and texture; exports .glb.</p>
-      <span class="files mono">object.js · material.js · texture.svg</span>
+    <a class="project-link" href="https://255bits.github.io/patchling-examples/object3d.html">
+      <img loading="lazy" src="brand/covers/object3d.svg" alt="" width="360" height="144">
+      <div>
+        <h3>3D object studio <span aria-hidden="true">↗</span></h3>
+        <p>Change the geometry and materials, orbit the object and export a GLB.</p>
+        <small>Local editor</small>
+      </div>
     </a>
-    <a class="gcard" href="https://255bits.github.io/patchling-examples/comic.html" target="_blank" rel="noopener">
-      <h3>One-render comic</h3>
-      <p>“Raise the stakes” rewrites the art direction and adds panels; the page redraws itself.</p>
-      <span class="files mono">config.json · panels/*.json</span>
+    <a class="project-link" href="https://255bits.github.io/patchling-examples/overlay.html">
+      <img loading="lazy" src="brand/covers/overlay.svg" alt="" width="360" height="144">
+      <div>
+        <h3>Stream overlay <span aria-hidden="true">↗</span></h3>
+        <p>Change a title or timeline, replay the animation and export it for OBS.</p>
+        <small>Local editor</small>
+      </div>
     </a>
-    <a class="gcard" href="https://255bits.github.io/patchling-examples/marvis.html" target="_blank" rel="noopener">
-      <h3>MARVIS</h3>
-      <p>A character you direct. Its soul, mood and memory are plain files you own — it can't be deprecated.</p>
-      <span class="files mono">soul.md · mood.md · memory.md</span>
+    <a class="project-link" href="https://255bits.github.io/patchling-examples/comic.html">
+      <img loading="lazy" src="brand/covers/comic.svg" alt="" width="360" height="144">
+      <div>
+        <h3>Comic studio <span aria-hidden="true">↗</span></h3>
+        <p>Write a page panel by panel. Check the image prompt before paying to render it.</p>
+        <small>Local editor</small>
+      </div>
+    </a>
+    <a class="project-link" href="https://255bits.github.io/patchling-examples/marvis.html">
+      <img loading="lazy" src="brand/covers/marvis.svg" alt="" width="360" height="144">
+      <div>
+        <h3>MARVIS <span aria-hidden="true">↗</span></h3>
+        <p>Shape a character’s mood and memory. Sign in to chat or create a portrait.</p>
+        <small>Local editor</small>
+      </div>
     </a>
   </div>
+  <p>In production, <a href="https://nanoodle.com">nanoodle</a> uses Patchling to edit visual workflows.</p>
 </section>
 
 <section id="how">
@@ -520,17 +228,17 @@
     <div class="step">
       <span class="n">1</span>
       <h3><code>buildEnvironment(files)</code></h3>
-      <p>Hand it your files as a plain <code class="inline">{ path: content }</code> object — it becomes the project the model sees. The JavaScript API works in memory in browsers and Node.</p>
+      <p>Combine the files you select into one prompt. Each key in the input map is a path. Its value is the file’s text.</p>
     </div>
     <div class="step">
       <span class="n">2</span>
       <h3><code>generateDiff(env, goal)</code></h3>
-      <p>Send the goal and selected files to a model. Review the unified diff it returns. Stream it with <code class="inline">onToken</code>, meter it with <code class="inline">onUsage</code>, or inject your own client with <code class="inline">callLlm</code>.</p>
+      <p>Send the goal and those files to a model. Inspect the unified diff it proposes. No files have changed yet.</p>
     </div>
     <div class="step">
       <span class="n">3</span>
       <h3><code>smartapply(diff, files)</code></h3>
-      <p>Try local matching first. A difficult edit can trigger additional model calls for repair. The result is a <b>new</b> map. The original files stay unchanged even on failure.</p>
+      <p>Apply matching edits locally. A difficult edit may require another model call. The result is a new map, so you keep the original.</p>
     </div>
   </div>
 
@@ -549,31 +257,31 @@ render(next); <span class="cmt">// preview before saving</span></pre>
   </div>
 
   <div class="notagent">
-    <p><b>You decide when to accept the change.</b> These functions work on an in-memory file map. Show the diff to your user, validate the result and save it in your own storage. You can supply a model client (<code class="inline">callLlm</code>), track usage (<code class="inline">onUsage</code>) or stream the response (<code class="inline">onToken</code>).</p>
+    <p><b>Before you save, check the result.</b> Try a test, inspect the preview or ask the user to approve the diff. Use <code class="inline">onUsage</code> to track tokens and <code class="inline">onToken</code> to show a reply as it arrives.</p>
     <p>The <a href="https://255bits.github.io/patchling-examples/count.html" target="_blank" rel="noopener">count-to-100 demo</a> checks that every edit increments a counter by exactly one before it starts the next step.</p>
   </div>
 </section>
 
 <section id="samples">
   <p class="kicker">Sample projects</p>
-  <h2>A bigger directory, a smaller prompt.</h2>
-  <p class="lead">These three projects are bundled in this page — nothing to fetch. Each one has a suggested task and a recorded relevance pass, so you can see yes, no, and skipped files before the diff runs. More projects are landing in <a href="https://github.com/255BITS/patchling-examples" target="_blank" rel="noopener">patchling-examples</a> (<a href="https://255bits.github.io/patchling-examples/" target="_blank" rel="noopener">live demos</a>).</p>
+  <h2>Find the files that matter.</h2>
+  <p class="lead">Load a project into the playground. Each comes with a goal and recorded decisions about which files to keep, drop or skip. You can <a href="https://255bits.github.io/patchling-examples/relevance.html">try the filter on a larger project</a> with a key.</p>
   <div class="gallery">
     <div class="gcard">
       <h3>Greeting app</h3>
-      <p>Six files. The task only changes the greeting. History is over the sample size cap; the logo is binary.</p>
+      <p>Six files. The task only changes the greeting. History exceeds the size limit. The logo is binary.</p>
       <span class="files mono">greet.py · main.py · math_utils.py · README.md · assets/logo.bin · vendor/HISTORY.txt</span>
       <p style="margin-top:.6rem"><button class="btn" type="button" data-sample="proj-greet">Load “Say goodbye instead of hello”</button></p>
     </div>
     <div class="gcard">
       <h3>Small website</h3>
-      <p>The colors live in one stylesheet. The script and the license are noise.</p>
+      <p>The colors live in one stylesheet. The script and license can stay out of the prompt.</p>
       <span class="files mono">index.html · styles.css · app.js · LICENSE</span>
       <p style="margin-top:.6rem"><button class="btn" type="button" data-sample="proj-page">Load “Navy background, larger title”</button></p>
     </div>
     <div class="gcard">
       <h3>Lab character</h3>
-      <p>Mood and memory are the scene. A menu and a grocery list are not.</p>
+      <p>Mood and memory are the scene. The menu and grocery list can stay as they are.</p>
       <span class="files mono">soul.md · mood.md · memory.md · menu.md · todo.txt</span>
       <p style="margin-top:.6rem"><button class="btn" type="button" data-sample="proj-lab">Load “The lab loses power”</button></p>
     </div>
@@ -582,9 +290,9 @@ render(next); <span class="cmt">// preview before saving</span></pre>
 
 <section id="usage">
   <p class="kicker">Usage</p>
-  <h2>The same filter in JavaScript and Python.</h2>
-  <p class="lead">A clear “no” drops a file. A “yes” or an unclear answer keeps it. These examples pause for review on uncertainty and use the selected files for generation. Pass the full original map to <code class="inline">smartapply</code> to preserve untouched files. If every file is dropped, the model sees only the task.</p>
-  <p>Supply a file map (<code class="inline">files</code>) and a goal (<code class="inline">task</code>). JavaScript uses the key and model above. Python reads <code class="inline">PATCHLING_LLM_API_KEY</code> and an optional <code class="inline">PATCHLING_MODEL</code> from the environment.</p>
+  <h2>Filter files in JavaScript or Python.</h2>
+  <p class="lead">A clear “no” drops a file. Uncertain answers keep the file and flag it for review. If every file is dropped, the model sees only the task.</p>
+  <p>Start with a file map (<code class="inline">files</code>) and a goal (<code class="inline">task</code>). Send the selected files to the model and apply the result to the full map to preserve untouched files. JavaScript uses the key and model above. Python reads the <a href="https://gptdiff.255labs.xyz/installation/#configuration">provider settings</a> from your environment.</p>
   <div class="ecosys">
     <div class="window snippet">
       <div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="t">filter.js</span><button data-copy>copy</button></div>
@@ -616,7 +324,18 @@ diff = generate_diff(env, task)
 updated = smartapply(diff, files)</pre>
     </div>
   </div>
-  <p class="lead" style="margin-top:1rem">Each decision is <code class="inline">{ path, decision, reason, raw, tokens, promptTokens, completionTokens, cached, skippedReason, error, failedOpen }</code>. <code class="inline">decision</code> is <code class="inline">yes</code> or <code class="inline">no</code>. A leading standalone yes or no is required; other wording fails open and is not cached. <code class="inline">skippedReason</code> is <code class="inline">binary</code>, <code class="inline">oversize</code>, <code class="inline">truncated</code>, <code class="inline">ignored</code>, or null. The default model is <code class="inline">xiaomi/mimo-v2.6-flash</code> (<code class="inline">PATCHLING_FILTER_MODEL</code>). The cache key hashes prompt version 4, the model, the output-token limit, the reasoning effort actually sent, the task, the file path, the mode (<code class="inline">full</code>, <code class="inline">truncated</code>, or <code class="inline">binary</code>), the preview note, and the body that was sent (<code class="inline">byteLength:utf8</code> for each field). Token estimates use <code class="inline">ceil(code points / 4)</code>. Python uses the same fields in snake_case (<code class="inline">skipped_reason</code>, <code class="inline">prompt_tokens</code>, <code class="inline">failed_open</code>, <code class="inline">max_bytes</code>, <code class="inline">max_tokens</code>, <code class="inline">on_oversize</code>, <code class="inline">on_binary</code>).</p>
+  <details class="reference">
+    <summary>Reading a filter decision</summary>
+    <dl>
+      <dt>Keep or drop</dt>
+      <dd>Look for <code>path</code>, <code>decision</code>, <code>reason</code> and the original <code>raw</code> answer. The first word must be a clear yes or no. Review <code>failedOpen</code> and <code>error</code> before generating. Unclear answers stay out of the cache.</dd>
+      <dt>Skipped files</dt>
+      <dd><code>skippedReason</code> records a binary file, an oversized file, a truncated preview or an ignored path. It is null for an ordinary full-file check.</dd>
+      <dt>Usage</dt>
+      <dd><code>tokens</code> estimates one token per four Unicode code points, rounded up. Check <code>promptTokens</code>, <code>completionTokens</code> and <code>cached</code> for each request. Python uses snake case, such as <code>failed_open</code>.</dd>
+    </dl>
+    <p>Both libraries use the same <a href="https://github.com/255BITS/patchling/blob/main/CACHE_PROTOCOL.md">cache format</a>. Set <code>PATCHLING_FILTER_MODEL</code> to change just the filter.</p>
+  </details>
 </section>
 
 <section id="why">
@@ -624,11 +343,13 @@ updated = smartapply(diff, files)</pre>
   <h2>What happens when a diff doesn’t match?</h2>
   <div class="whygrid">
     <div>
-      <p>A diff lets you review individual edits. The model can still get details wrong, from a stale line number to a capital letter in a string.</p>
-      <p><code class="inline">smartapply</code> tries local patching first. If a hunk needs help, it can ask a model to repair that part of the file. Repair can cost extra. If an edit still fails, the call throws and your original files stay intact.</p>
+      <p>In this example the file says <code class="inline">"World"</code> but the proposed diff tries to remove <code class="inline">"world"</code>. That one letter can make Git reject the patch.</p>
+      <p><code class="inline">smartapply</code> tries local matches first. For an unresolved edit it can send the patch and part or all of the file to a model. A repair can cost extra.</p>
+      <p>Use <code class="inline">smartapplyDetailed</code> to see which files needed a model. Check the resulting files before saving.</p>
+      <a class="btn" href="https://255bits.github.io/patchling-examples/patch-rescue.html">Try a broken patch ↗</a>
     </div>
     <div class="window">
-      <div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="t">greeting example · excerpt</span></div>
+      <div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="t">main.py · repair example</span></div>
       <pre tabindex="0"><span class="hdr">--- a/main.py</span>
 <span class="hdr">+++ b/main.py</span>
 <span class="hdr">@@ -1,4 +1,4 @@</span>
@@ -636,7 +357,7 @@ updated = smartapply(diff, files)</pre>
 <span class="add">+from greet import farewell</span>
 
  def main():
-<span class="del">-    greet("world")   <b>← file says "World". oops.</b></span>
+<span class="del">-    greet("world")</span>
 <span class="add">+    farewell("World")</span>
 
 <span class="cmt">$ git apply changes.patch</span>
@@ -644,11 +365,11 @@ updated = smartapply(diff, files)</pre>
 
 <span class="cmt">&gt; const { results } = await smartapplyDetailed(diff, files, { apiKey, model });
 &gt; results.map(r =&gt; [r.path, r.status])</span>
-<span class="ok">[["greet.py", "clean"], ["main.py", "llm"]]</span></pre>
+<span class="ok">[["main.py", "llm"]]</span></pre>
     </div>
   </div>
 
-  <h2 style="margin-top:3rem;font-size:1.25rem">What smartapply can recover</h2>
+  <h3>What the parser and matcher can handle</h3>
   <div class="survives">
     <div>drifted <code class="inline">@@</code> line numbers</div>
     <div>context that doesn't quite match</div>
@@ -662,13 +383,14 @@ updated = smartapply(diff, files)</pre>
 </section>
 
 <section id="models">
-  <p class="kicker">No lock-in</p>
-  <h2>Choose your provider</h2>
-  <p class="lead">NanoGPT is the default. You can use another OpenAI-compatible API or provide your own client. Choose one of the examples below. Each call to a hosted model can incur charges.</p>
+  <p class="kicker">Models</p>
+  <h2>Choose your provider.</h2>
+  <p class="lead">Patchling uses <a href="https://nano-gpt.com/models/text/tencent/hy4-flash">Hy4 Flash</a> on NanoGPT for generation, repair and filtering. You can choose a different model for each step. Hosted calls may incur charges.</p>
   <div class="whygrid">
     <div>
-      <p><b>NanoGPT in a browser.</b> Sign in with OAuth (PKCE) or paste a key. The playground stores the key in this browser when storage is available. Sign out to remove it. NanoGPT links here include our referral code.</p>
-      <p><b>Already have a provider?</b> <code class="inline">baseUrl</code> takes any OpenAI-compatible endpoint — OpenAI, OpenRouter, Groq, a vLLM box in your rack, Ollama on localhost. <code class="inline">api.anthropic.com</code> is spoken natively. In Node and Python, <code class="inline">PATCHLING_LLM_API_KEY</code> and <code class="inline">PATCHLING_LLM_BASE_URL</code> configure it without touching code.</p>
+      <p><b>Start with the playground.</b> The default ID is <code class="inline">tencent/hy4-flash</code>. Try Qwen4 35B A3B or Inkling 2 Mini from the model picker, or enter an exact ID.</p>
+      <p>Sign in with NanoGPT or paste a key. Your browser stores it when storage is available. Sign out to remove it. NanoGPT signup links include our referral code.</p>
+      <p><b>Use another endpoint.</b> Set <code class="inline">baseUrl</code> for an OpenAI-compatible service, including local Ollama. In Node and Python, set <code class="inline">PATCHLING_LLM_BASE_URL</code> and <code class="inline">PATCHLING_LLM_API_KEY</code> for that provider. Use a model ID it supports.</p>
       <p><b>Use a custom client.</b> Supply <code class="inline">callLlm</code> for generation and <code class="inline">callLlmForApply</code> for repair. Recorded samples use this approach to avoid model requests.</p>
     </div>
     <div class="window">
@@ -678,13 +400,13 @@ updated = smartapply(diff, files)</pre>
 
 <span class="cmt">// Use the key for the selected provider</span>
 <span class="kw">await</span> generateDiff(env, goal, {
-  apiKey: openaiKey, model: <span class="hdr">"gpt-5.5"</span>,
+  apiKey: openaiKey, model: <span class="hdr">"gpt-6.3-astra"</span>,
   baseUrl: <span class="hdr">"https://api.openai.com/v1"</span>,
 });
 
 <span class="cmt">// Local Ollama with a placeholder key</span>
 <span class="kw">await</span> generateDiff(env, goal, {
-  apiKey: <span class="hdr">"local"</span>, model: <span class="hdr">"qwen3:32b"</span>,
+  apiKey: <span class="hdr">"local"</span>, model: <span class="hdr">"qwen4:35b-a3b"</span>,
   baseUrl: <span class="hdr">"http://localhost:11434/v1"</span>,
 });
 
@@ -692,6 +414,8 @@ updated = smartapply(diff, files)</pre>
 <span class="kw">await</span> generateDiff(env, goal, { callLlm: myClient });</pre>
     </div>
   </div>
+  <details class="reference">
+    <summary>Earlier benchmark · 8 models tested on December 3, 2026</summary>
   <div class="model-results" role="region" aria-label="NanoGPT benchmark results" tabindex="0">
     <table>
     <caption>Patchling JS · NanoGPT transformations · 2026-12-03 UTC</caption>
@@ -708,34 +432,33 @@ updated = smartapply(diff, files)</pre>
     </tbody>
     </table>
   </div>
-  <p class="model-results-note">Each model received the same 30 small code, JSON, SVG and Markdown edits. A pass required the complete file map to match the expected result after generation and any repair. ¹ Costs cover all 30 tasks and repairs. Billed amounts reflect this account’s coverage. List price uses reported tokens at catalog rates. ² Median elapsed time includes failures. <a href="https://github.com/255BITS/patchling/tree/main/benchmark/models">Method and per-task measurements</a>.</p>
+  <p class="model-results-note">These measurements predate the switch to Hy4 Flash. It was outside this test. Each model received the same 30 small code, JSON, SVG and Markdown edits. A pass required the complete file map to match the expected result after generation and any repair. ¹ Costs cover all 30 tasks and repairs. Billed amounts reflect this account’s coverage. List price uses reported tokens at catalog rates. ² Median elapsed time includes failures. <a href="https://github.com/255BITS/patchling/tree/main/benchmark/models">Method and per-task measurements</a>.</p>
+  </details>
 </section>
 
 <section id="get">
-  <p class="kicker">Get it</p>
+  <p class="kicker">Docs &amp; install</p>
   <h2>Choose your runtime.</h2>
   <div class="ecosys">
     <div class="eco">
       <h3>JavaScript</h3>
-      <p>Zero-dependency ESM. Import from npm or straight off a CDN — this page does.</p>
+      <p>Install from npm for a Node or bundled app. In the browser, import the ES module directly.</p>
       <!--email_off-->
-      <pre tabindex="0"><code>npm install patchling
-<span style="color:var(--hdr)"># or, in the browser, no build step:</span>
-import { generateDiff, smartapply }
+      <pre tabindex="0"><code>npm install patchling</code></pre>
+      <pre tabindex="0"><code>import { generateDiff, smartapply }
   from "https://esm.sh/patchling@0.3.4";</code></pre>
       <!--/email_off-->
       <div class="links">
-        <a href="https://github.com/255BITS/patchling" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/255BITS/patchling" target="_blank" rel="noopener">API guide</a>
         <a href="https://www.npmjs.com/package/patchling" target="_blank" rel="noopener">npm</a>
-        <a href="https://255bits.github.io/patchling-examples/" target="_blank" rel="noopener">Live examples</a>
+        <a href="https://255bits.github.io/patchling-examples/gallery.html" target="_blank" rel="noopener">Examples</a>
       </div>
     </div>
     <div class="eco">
       <h3>Python</h3>
       <p>Use sync and async APIs, preview a diff with the CLI, or connect an MCP client.</p>
-      <pre tabindex="0"><code>pip install patchling
-
-from patchling import (
+      <pre tabindex="0"><code>pip install patchling</code></pre>
+      <pre tabindex="0"><code>from patchling import (
     generate_diff, smartapply)</code></pre>
       <div class="links">
         <a href="https://github.com/255BITS/patchling-py" target="_blank" rel="noopener">GitHub</a>
@@ -757,18 +480,47 @@ cargo run --example apply</code></pre>
   </div>
 </section>
 
+</main>
+
 <footer>
   <div class="container frow">
-    <span>Building something with Patchling? <a href="https://255labs.xyz/#contact">Talk to us</a>.</span>
-    <span><b>patchling</b> · MIT</span>
-    <span>built by <a href="https://255labs.xyz" target="_blank" rel="noopener">255labs</a></span>
-    <span>powers <a href="https://nanoodle.com" target="_blank" rel="noopener">nanoodle.com</a></span>
-    <span>formerly <a href="https://github.com/255BITS/patchling-py" target="_blank" rel="noopener">gptdiff</a></span>
-    <span><a href="https://255bits.github.io/patchling-examples/" target="_blank" rel="noopener">live demos</a></span>
+    <a class="patch-wordmark" href="./"><img src="./brand/mark.svg" alt="" width="34" height="34">patchling</a>
+    <span>MIT · Built by <a href="https://255labs.xyz">255labs</a></span>
+    <a href="https://github.com/255BITS/patchling">GitHub</a>
+    <a href="https://gptdiff.255labs.xyz/">Python docs</a>
+    <a href="https://255bits.github.io/patchling-examples/gallery.html">Examples</a>
+    <a href="https://255labs.xyz/#contact">Contact</a>
   </div>
 </footer>
-</div>
 
+<script>
+const menuToggle = document.querySelector(".menu-toggle");
+menuToggle.onclick = () => menuToggle.setAttribute("aria-expanded", menuToggle.getAttribute("aria-expanded") !== "true");
+document.querySelector(".site-links").onclick = () => menuToggle.setAttribute("aria-expanded", "false");
+document.querySelector(".site-head").addEventListener("keydown", event => {
+  if (event.key === "Escape" && menuToggle.getAttribute("aria-expanded") === "true") {
+    menuToggle.setAttribute("aria-expanded", "false");
+    menuToggle.focus();
+  }
+});
+/* ---------- copy-to-clipboard pills ---------- */
+for (const btn of document.querySelectorAll("[data-copy]")) {
+  btn.addEventListener("click", async () => {
+    btn.disabled = true;
+    const prev = btn.textContent;
+    try {
+      const text = btn.dataset.copy || btn.closest(".snippet").querySelector("pre").textContent;
+      await navigator.clipboard.writeText(text);
+      btn.textContent = "copied ✓";
+    } catch {
+      btn.textContent = "copy failed";
+    }
+    document.getElementById("copy-message").textContent = btn.textContent;
+    setTimeout(() => { btn.textContent = prev; document.getElementById("copy-message").textContent = ""; btn.disabled = false; }, 1400);
+  });
+}
+
+</script>
 <script src="./browser-settings.js"></script>
 <script type="module" onerror="document.getElementById('hero-run').textContent = 'Demo unavailable'; document.getElementById('runhint').textContent = 'Could not load Patchling. Check your connection to esm.sh and reload the page.'">
 const pageSettings = window.PatchlingSettings || window.localStorage;
@@ -780,9 +532,9 @@ import { callLlm } from "./lib/llm.js";
 import { setEnv } from "./lib/env.js";
 
 const $ = (id) => document.getElementById(id);
-const DEFAULT_MODEL = "xiaomi/mimo-v2.6-flash";
-// Repairs are small, scoped rewrites — a fast non-thinking model keeps them snappy.
-const APPLY_MODEL = DEFAULT_MODEL;
+const DEFAULT_MODEL = "tencent/hy4-flash";
+// The repair model stays independent of the generation picker.
+let APPLY_MODEL = pageSettings.getItem("pl_repair_model") || DEFAULT_MODEL;
 const decisionEffort = (model) => model === DEFAULT_FILTER_MODEL ? "none" : undefined;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -791,59 +543,121 @@ const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replac
    model reply streamed by the fake client; `applied` is what the fake apply
    model returns for files whose hunk fails deterministic patching; `preview`
    (optional) renders the current file map into the sandboxed preview iframe. */
-const NIGHT_SCENE = `<svg viewBox="0 0 320 200" xmlns="http://www.w3.org/2000/svg">
-  <rect class="sky" width="320" height="200"/>
-  <circle class="sun" cx="260" cy="48" r="26"/>
-  <rect class="ground" y="168" width="320" height="32"/>
-  <g class="rocket">
-    <rect x="146" y="84" width="28" height="64" rx="10" class="hull"/>
-    <circle cx="160" cy="104" r="7" class="porthole"/>
-    <polygon points="146,86 160,58 174,86" class="nose"/>
-    <polygon points="150,148 160,172 170,148" class="flame"/>
+const NIGHT_SCENE = `<svg viewBox="0 0 600 288" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="A little rocket lifts off above a mountain forest">
+  <rect class="sky" width="600" height="288"/>
+  <circle class="sun" cx="457" cy="85" r="44"/>
+  <g class="horizon">
+    <path d="M0 162 Q100 120 230 146 T600 145 V288 H0Z" opacity=".22"/>
+    <path d="M0 185 L47 167L115 184L260 129L388 183L500 137L600 166V288H0Z" opacity=".48"/>
+  </g>
+  <g class="cloud" stroke-linecap="round">
+    <path d="M-7 108h172c-12-9-29-10-38-8-8-20-22-26-37-24-12-21-56-20-65 12-20-4-26 4-32 11Z"/>
+    <path d="M397 119h226V92c-19-14-48-11-60 8-23-9-41-1-49 10-31-4-76-2-117 9Z"/>
+    <path d="M341 57h58c-7-4-17-6-20-5-10-14-22-10-26 0Z"/>
+    <path d="M72 118h22m8 0h23m45-21h17m323 31h24m-75 5h17M28 47h24" fill="none" stroke="currentColor" stroke-width="2"/>
+  </g>
+  <g class="peaks">
+    <path d="M0 195l117-72 70 48 38-23 75 61 105-61 29 16 97-47 75 53v124H0Z"/>
+    <path d="M0 195l117-72-29 43 13-4-47 56 171-70-31 61 211-61-40 50 166-81-58 75 40-21-64 74H0Z" fill="#123437" opacity=".24"/>
+    <path d="M76 149l41-26 38 26-25-10-4 8-12-10-15 12 2-8Zm424-17 31-15 32 22-29-11-4 9-7-9Z" class="snow"/>
+  </g>
+  <path class="hills" d="M0 150q68 88 191 56t155 7q59 11 133-25t121-23v136H0Z"/>
+  <defs>
+    <path id="fir" d="M0 0l-7 24 4-2-9 21 5-2-11 23h14v5h8v-5h14L7 41l5 2-9-21 4 2Z"/>
+    <g id="grove">
+      <use href="#fir" transform="translate(10 8) scale(1.2)"/>
+      <use href="#fir" x="31" y="14"/>
+      <use href="#fir" transform="translate(53 24) scale(.85)"/>
+      <use href="#fir" x="79" y="12"/>
+      <use href="#fir" transform="translate(99 26) scale(.75)"/>
+    </g>
+  </defs>
+  <g class="forest">
+    <path d="M0 202c93 6 175 63 320 48 72-5 211-62 280-48v87H0Z"/>
+    <use href="#grove" transform="translate(0 157)"/>
+    <use href="#grove" transform="translate(115 199) scale(.65)"/>
+    <use href="#grove" transform="translate(600 142) scale(-1.2 1.2)"/>
+    <use href="#grove" transform="translate(475 192) scale(-.75 .75)"/>
+  </g>
+  <path class="trail" d="M275 139q-14 84-79 126h130q-51-42-27-124Z"/>
+  <g transform="rotate(18 300 118)" stroke="#152f36" stroke-linejoin="round" stroke-width="3">
+    <path class="flame" d="M284 152q-7 21 16 66 24-44 16-66Z" stroke="none"/>
+    <path d="M291 153q-1 15 9 37 11-25 9-37Z" fill="#fff8b4" stroke="none"/>
+    <path d="M282 136l-3 19q21 6 42 0l-3-19Z" fill="#395d63"/>
+    <path class="nose" d="M279 100q-30 17-26 60 12-15 33-17Zm42 0q30 17 26 60-12-15-33-17Z"/>
+    <path fill="#fff8df" d="M300 25q-44 42-22 116 22 7 44 0 22-74-22-116Z"/>
+    <path d="M300 26q26 47 7 117l15-2q21-74-22-115Z" fill="#97c8c2" opacity=".7" stroke="none"/>
+    <path class="nose" d="M300 25q-14 12-22 34h44q-8-22-22-34Z"/>
+    <circle cx="300" cy="89" r="16" fill="#488085"/>
+    <circle class="porthole" cx="300" cy="89" r="11" stroke-width="2"/>
+    <path d="M294 87q0-4 5-5" fill="none" stroke="#fff" stroke-linecap="round"/>
+    <path class="nose" d="M300 115q-9 17 0 46 9-29 0-46Z"/>
+    <path d="M261 65v31m-9-4v22m91-59v40m10-10v19m-86 66v13m65-19v31" fill="none" stroke="#fff8db" stroke-width="2" stroke-linecap="round"/>
+  </g>
+  <path class="smoke" d="M65 295q-6-28 29-31 9-31 57-23 18-32 59-16 14-36 45-19 48-21 65 24 41-13 57 17 29-25 65 9 40-1 61 39Z"/>
+  <path class="trail" d="M145 294q5-26 45-25 11-18 31-17 8-27 40-21 28-2 42 22 41-10 57 26 23-6 41 15Z"/>
+  <g class="near">
+    <path d="M0 242q67 2 146 47H0Zm600-5q-85 11-155 52h155Z"/>
+    <use href="#grove" transform="translate(0 178) scale(1.55)"/>
+    <use href="#grove" transform="translate(583 166) scale(-1.65 1.65)"/>
   </g>
 </svg>
 `;
-const NIGHT_CSS = `.sky { fill: #8ecae6; }
-.sun { fill: #ffb703; }
-.ground { fill: #74a57f; }
-.hull { fill: #e0e1dd; }
-.porthole { fill: #219ebc; }
-.nose { fill: #d62828; }
-.flame { fill: #fb8500; }
+const NIGHT_CSS = `.sky { fill: #75ced3; }
+.sun { fill: #ffe379; }
+.horizon { fill: #fff5c6; }
+.cloud { color: #fff7d7; fill: currentColor; }
+.peaks { fill: #62abb0; }
+.snow { fill: #fffae2; }
+.hills { fill: #388e86; }
+.forest { fill: #166a63; }
+.near { fill: #0d4143; }
+.nose { fill: #f45837; }
+.porthole { fill: #85e5e5; }
+.flame { fill: #ff852c; }
+.smoke { fill: #ffd890; }
+.trail { fill: #fff6da; }
 `;
 
 const SCENARIOS = {
   night: {
-    label: "Restyle a scene",
-    desc: "Two files make this scene — one sentence turns it to night. Watch the diff stream in and apply.",
+    label: "Scene",
+    desc: "Two files control the shapes and colors.",
     reveal: "The diff used stale CSS. Patchling applied the SVG locally and used a recorded model reply to repair style.css.",
     goal: "Make it a night launch",
     files: {
       "scene.svg": NIGHT_SCENE,
       "style.css": NIGHT_CSS,
     },
-    response: 'Turning day into night: the sun becomes a moon, stars go in, and everything is re-lit.\n\n```diff\n--- a/scene.svg\n+++ b/scene.svg\n@@ -2,3 +2,9 @@\n   <rect class="sky" width="320" height="200"/>\n-  <circle class="sun" cx="260" cy="48" r="26"/>\n+  <circle class="moon" cx="260" cy="48" r="22"/>\n+  <g class="stars">\n+    <circle cx="40" cy="36" r="2"/>\n+    <circle cx="96" cy="70" r="1.5"/>\n+    <circle cx="210" cy="24" r="2"/>\n+    <circle cx="284" cy="98" r="1.5"/>\n+  </g>\n   <rect class="ground" y="168" width="320" height="32"/>\n--- a/style.css\n+++ b/style.css\n@@ -1,3 +1,4 @@\n-.sky { fill: #8ECAE6; }\n-.sun { fill: #ffb703; }\n-.ground { fill: #74a57f; }\n+.sky { fill: #0b1026; }\n+.moon { fill: #f4f1de; }\n+.stars circle { fill: #f4f1de; }\n+.ground { fill: #24313a; }\n@@ -5,3 +6,3 @@\n-.porthole { fill: #219ebc; }\n+.porthole { fill: #ffd166; }\n .nose { fill: #d62828; }\n-.flame { fill: #fb8500; }\n+.flame { fill: #ffd166; filter: drop-shadow(0 0 6px #ff9f1c); }\n```\n\nThe flame now glows against the dark sky.',
+    response: "I’ll replace the sun with a crescent, add stars and change the palette.\n\n```diff\n--- a/scene.svg\n+++ b/scene.svg\n@@ -2,3 +2,25 @@\n   <rect class=\"sky\" width=\"600\" height=\"288\"/>\n-  <circle class=\"sun\" cx=\"457\" cy=\"85\" r=\"44\"/>\n+  <path class=\"moon\" d=\"M469 43a38 38 0 1 0 28 51 34 34 0 0 1-28-51Z\"/>\n+  <g class=\"stars\">\n+    <circle cx=\"36\" cy=\"31\" r=\"1.5\"/>\n+    <circle cx=\"78\" cy=\"24\" r=\"2\"/>\n+    <circle cx=\"121\" cy=\"53\" r=\"1\"/>\n+    <circle cx=\"156\" cy=\"90\" r=\"1.5\"/>\n+    <circle cx=\"196\" cy=\"33\" r=\"2\"/>\n+    <circle cx=\"224\" cy=\"85\" r=\"1\"/>\n+    <circle cx=\"271\" cy=\"20\" r=\"1.5\"/>\n+    <circle cx=\"360\" cy=\"34\" r=\"2\"/>\n+    <circle cx=\"399\" cy=\"96\" r=\"1\"/>\n+    <circle cx=\"495\" cy=\"26\" r=\"1.5\"/>\n+    <circle cx=\"528\" cy=\"58\" r=\"2\"/>\n+    <circle cx=\"555\" cy=\"22\" r=\"1\"/>\n+    <circle cx=\"570\" cy=\"73\" r=\"1.5\"/>\n+    <circle cx=\"25\" cy=\"132\" r=\"2\"/>\n+    <circle cx=\"173\" cy=\"152\" r=\"1\"/>\n+    <circle cx=\"355\" cy=\"137\" r=\"1.5\"/>\n+    <circle cx=\"205\" cy=\"119\" r=\"2\"/>\n+    <circle cx=\"387\" cy=\"13\" r=\"1\"/>\n+    <circle cx=\"584\" cy=\"132\" r=\"1.5\"/>\n+    <path d=\"M127 16l2 9 9 2-9 2-2 9-2-9-9-2 9-2Zm292 16 2 7 7 2-7 2-2 7-2-7-7-2 7-2Z\"/>\n+  </g>\n   <g class=\"horizon\">\n--- a/style.css\n+++ b/style.css\n@@ -1,14 +1,14 @@\n-.sky { fill: #75CED3; }\n-.sun { fill: #ffe379; }\n-.horizon { fill: #fff5c6; }\n-.cloud { color: #fff7d7; fill: currentColor; }\n-.peaks { fill: #62abb0; }\n-.snow { fill: #fffae2; }\n-.hills { fill: #388e86; }\n-.forest { fill: #166a63; }\n-.near { fill: #0d4143; }\n-.nose { fill: #f45837; }\n-.porthole { fill: #85e5e5; }\n-.flame { fill: #ff852c; }\n-.smoke { fill: #ffd890; }\n-.trail { fill: #fff6da; }\n+.sky { fill: #0b1026; }\n+.moon, .stars { fill: #fff5c7; }\n+.horizon { fill: #696ccb; }\n+.cloud { color: #393879; fill: currentColor; }\n+.peaks { fill: #514da4; }\n+.snow { fill: #a2b9fa; }\n+.hills { fill: #34376e; }\n+.forest { fill: #222554; }\n+.near { fill: #0e1231; }\n+.nose { fill: #ff6544; }\n+.porthole { fill: #ffdf65; }\n+.flame { fill: #ff9c33; filter: drop-shadow(0 0 6px #ff9f1c); }\n+.smoke { fill: #9898cf; }\n+.trail { fill: #ffe1af; }\n```",
     applied: {
       "style.css": `.sky { fill: #0b1026; }
-.moon { fill: #f4f1de; }
-.stars circle { fill: #f4f1de; }
-.ground { fill: #24313a; }
-.hull { fill: #e0e1dd; }
-.porthole { fill: #ffd166; }
-.nose { fill: #d62828; }
-.flame { fill: #ffd166; filter: drop-shadow(0 0 6px #ff9f1c); }
+.moon, .stars { fill: #fff5c7; }
+.horizon { fill: #696ccb; }
+.cloud { color: #393879; fill: currentColor; }
+.peaks { fill: #514da4; }
+.snow { fill: #a2b9fa; }
+.hills { fill: #34376e; }
+.forest { fill: #222554; }
+.near { fill: #0e1231; }
+.nose { fill: #ff6544; }
+.porthole { fill: #ffdf65; }
+.flame { fill: #ff9c33; filter: drop-shadow(0 0 6px #ff9f1c); }
+.smoke { fill: #9898cf; }
+.trail { fill: #ffe1af; }
 `,
     },
     preview: (files) =>
-      `<style>html,body{margin:0;height:100%}body{display:grid;place-items:center;background:transparent;padding:8px;box-sizing:border-box}svg{max-width:100%;max-height:100%;display:block;border-radius:8px}${files["style.css"] || ""}</style>${files["scene.svg"] || ""}`,
+      `<style>html,body{margin:0;height:100%}body{background:transparent}svg{width:100%;height:100%;display:block}${files["style.css"] || ""}</style>${files["scene.svg"] || ""}`,
     decisions: {
       "scene.svg": { decision: "yes", reason: "the picture the sentence restyles", tokens: 44, raw: "yes — the picture the sentence restyles" },
       "style.css": { decision: "yes", reason: "the colors the sentence restyles", tokens: 39, raw: "yes — the colors the sentence restyles" },
     },
   },
   character: {
-    label: "Direct a character",
-    desc: "Nothing here is code — a character made of three markdown files. Direct the scene.",
+    label: "Character",
+    previewHeight: 292,
+    desc: "Character through mood, memory and dialogue.",
     reveal: "One diff rewrote mood.md and extended chat.md in a single move. No code anywhere — the “app” is just files, which is the point.",
     goal: "The lab loses power",
     files: {
@@ -864,9 +678,14 @@ const SCENARIOS = {
           return `<p class="${m[1] === "YOU" ? "you" : "bot"}"><b>${esc(m[1])}</b>&nbsp; ${esc(m[2])}</p>`;
         })
         .join("");
-      return `<style>html,body{margin:0}body{background:#0c1210;color:#e4ece9;font:13px/1.5 system-ui,sans-serif;padding:12px;box-sizing:border-box}
-        .mood{display:inline-block;background:#2dd4a71f;color:#2dd4a7;border:1px solid #2dd4a744;border-radius:1rem;padding:2px 10px;font-weight:700;font-size:11px;margin-bottom:10px}
-        p{margin:.4em 0}.dir{color:#93a39d;font-style:italic;text-align:center;font-size:12px}.you{text-align:right;color:#9ecbff}.bot{color:#e4ece9}</style>
+      return `<style>
+        body{margin:0;background:#143537;color:#fff8e5;font:14px/1.45 system-ui,sans-serif;padding:16px;overflow-wrap:anywhere}
+        .mood{display:inline-block;font:700 12px/1.4 monospace;color:#aef1cf;text-transform:uppercase;letter-spacing:.07em}
+        p{margin:10px 0}.dir{color:#bfd8d6;font-style:italic;text-align:center;font-size:13px}
+        .you,.bot{padding:9px 12px;max-width:78%;border-radius:14px 14px 14px 0;width:fit-content;background:#215152}
+        .you{margin-left:auto;color:#143537;background:#fff3d6;border-radius:14px 14px 0}
+        .bot b{color:#aef1cf}b{letter-spacing:.03em;font-size:12px}
+      </style>
         <span class="mood">mood: ${esc(mood)}</span>${rows}`;
     },
     decisions: {
@@ -876,9 +695,9 @@ const SCENARIOS = {
     },
   },
   comic: {
-    label: "Add a comic panel",
-    desc: "A comic page made of JSON panels. Ask for a story beat and watch the page redraw.",
-    reveal: "panels/3.json didn't exist before the run — the diff created it out of thin air, applied atomically alongside the panel-2 edit.",
+    label: "Comic",
+    desc: "Add a panel to a comic written in JSON.",
+    reveal: "Patchling changed the second panel and created panels/3.json in the same edit.",
     goal: "End the page on a cliffhanger",
     files: {
       "config.json": '{\n  "title": "LIFTOFF",\n  "style": "clean sci-fi ink, two-color",\n  "cast": ["NOVA", "HELIX"]\n}\n',
@@ -902,11 +721,14 @@ const SCENARIOS = {
           }
         })
         .join("");
-      return `<style>html,body{margin:0}body{background:#101418;color:#e8e6df;font:11px/1.35 system-ui,sans-serif;padding:8px;box-sizing:border-box}
-        h1{font-size:12px;letter-spacing:.2em;margin:0 0 6px;color:#ffd166}
-        .p{border:2px solid #e8e6df;border-radius:4px;padding:5px 8px;margin-bottom:5px;background:#171d23}
-        .shot{font-size:9px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:#8ecae6}
-        .sc{margin:2px 0;color:#b8c0c8;font-style:italic}.dl{margin:0;font-weight:700}</style>
+      return `<style>
+        body{margin:0;background:#ffe3a3;color:#172d30;font:14px/1.38 system-ui,sans-serif;padding:13px;overflow-wrap:anywhere}
+        h1{font:italic 950 21px/1 system-ui;letter-spacing:.04em;margin:0 0 11px}
+        .p{background:#fffef4;border:2px solid;border-radius:4px;box-shadow:3px 3px 0 #172d30;padding:9px 11px;margin-bottom:9px}
+        .shot{float:left;font-size:10px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;background:#acedd7;padding:2px 6px;margin-right:6px}
+        .p:nth-of-type(2) .shot{background:#ffb798}.p:nth-of-type(3) .shot{background:#fee07a}
+        .sc{margin:0;color:#3c5556;font-size:13px;font-style:italic}.dl{margin:4px 0 0;font-weight:700;clear:both}
+      </style>
         <h1>${esc(title)}</h1>${cards}`;
     },
     decisions: {
@@ -916,8 +738,8 @@ const SCENARIOS = {
     },
   },
   goodbye: {
-    label: "And yes — code",
-    desc: "A rename across two Python files. The diff has to update the definition and the call site together.",
+    label: "Code",
+    desc: "Rename a Python function and update its caller in a second file.",
     reveal: "One hunk's context didn't match main.py — git apply rejects that outright. smartapply repaired only that file; greet.py applied deterministically.",
     goal: "Say goodbye instead of hello",
     files: {
@@ -1054,18 +876,22 @@ let MODEL = savedModel && !["zai-org/glm-5.2:thinking", "xiaomi/mimo-v2.5-pro-ul
 /* ---------- model picker (same pattern as the live examples) ---------- */
 let allModels = null, topOrder = new Map();
 let modelsLoaded = false, modelsKey = null, modelsRequest = null;
+// The inexpensive presets stay first. Follow with each publisher's newest
+// full-size model in the current catalog. All other IDs remain searchable.
+const PINNED = [DEFAULT_MODEL, "qwen/qwen4-35b-a3b", "thinkingmachines/inkling-2-mini"];
 const LABS = [
-  ["OpenAI", /^openai\/(gpt-[0-9]|o[1-9])/i],
-  ["Anthropic", /claude-(opus|sonnet)/i],
-  ["Google", /gemini[0-9.\-]*-pro|gemini-pro/i],
-  ["xAI", /grok-[0-9]/i],
-  ["DeepSeek", /deepseek-(r1|v3|v4|chat)/i],
-  ["Qwen", /qwen[0-9.]*-max/i],
-  ["Mistral", /mistral-large/i],
+  ["OpenAI", /^openai\/(gpt-\d|o[1-9])/i],
+  ["Anthropic", /^anthropic\/claude-(opus|sonnet|fable)/i],
+  ["Google", /^google\/gemini-[\d.]+-(pro|neon)/i],
+  ["xAI", /^x-ai\/grok-\d/i],
+  ["DeepSeek", /^deepseek\/deepseek-(r1|v\d|chat)/i],
+  ["Qwen", /^qwen\/qwen[\d.]*-max/i],
+  ["Z.ai", /^z-ai\/glm-\d/i],
+  ["MiniMax", /^minimax\/minimax-m\d/i],
+  ["Mistral", /^mistralai\/mistral-large/i],
 ];
-const PINNED = [DEFAULT_MODEL, "xiaomi/mimo-v2.6-pro", "z-ai/glm-5.3-flash"];
-const SMALL = /flash|nano|\blite\b|\bmini\b|-mini|\bsmall\b|tiny|oss|guard|preview|search|codex|:(low|medium|high)\b|cheaper|multi-agent|-\d+b\b|a\d+b\b|^tee\//i;
-const px = (x) => x > 0 && x < .01 ? "$" + Number(x.toPrecision(3)) : "$" + x.toFixed(2);
+const SMALL = /flash|nano|\blite\b|\bmini\b|-mini|\bsmall\b|tiny|oss|guard|preview|search|codex|:|cheaper|multi-agent|-\d+b\b|a\d+b\b/i;
+const px = (x) => x < 1 && x !== Number(x.toFixed(2)) ? "$" + Number(x.toPrecision(3)) : "$" + x.toFixed(2);
 const priceOf = (id) => (allModels || []).find((m) => m.id === id);
 
 function computeTop() {
@@ -1085,6 +911,11 @@ const rank = (id) => (topOrder.has(id) ? topOrder.get(id) : 1e9);
 function setModel(id) {
   MODEL = id;
   pageSettings.setItem("pl_model", id);
+  renderModelRow();
+}
+function setRepairModel(id) {
+  APPLY_MODEL = id;
+  pageSettings.setItem("pl_repair_model", id);
   renderModelRow();
 }
 function selectedPrice(id) {
@@ -1134,7 +965,7 @@ async function loadModels() {
       loaded = true;
     } catch {
       // Keep exact choices without stale prices. The next open retries.
-      next = [...new Set([...PINNED, MODEL, FILTER_MODEL])].map(id => ({ id }));
+      next = [...new Set([...PINNED, MODEL, APPLY_MODEL, FILTER_MODEL])].map(id => ({ id }));
     }
     try {
       // A sign-in/out or newer request must not inherit an older account's catalog/prices.
@@ -1153,6 +984,7 @@ async function loadModels() {
   })();
   return request.promise;
 }
+const pickers = ["model", "repair", "filtermodel"];
 function closePicker(prefix, restoreFocus = false) {
   $(prefix + "picker").style.display = "none";
   const trigger = $(prefix + "change");
@@ -1165,7 +997,7 @@ function invalidateModels() {
   modelsKey = null;
   modelsRequest = null;
   topOrder = new Map();
-  for (const prefix of ["model", "filtermodel"]) {
+  for (const prefix of pickers) {
     closePicker(prefix);
     $(prefix + "list").innerHTML = "";
     $(prefix + "count").textContent = "";
@@ -1200,7 +1032,7 @@ function setupPicker(prefix, selected, set) {
     const q = search.value.trim().toLowerCase();
     const matches = (allModels || []).filter(m => m.id.toLowerCase().includes(q));
     list.replaceChildren();
-    let dividerPlaced = !!q || !topOrder.size || prefix !== "model";
+    let dividerPlaced = !!q || !topOrder.size;
     for (const m of matches) {
       if (!dividerPlaced && !topOrder.has(m.id)) {
         const d = document.createElement("div");
@@ -1215,7 +1047,7 @@ function setupPicker(prefix, selected, set) {
   }
   trigger.addEventListener("click", async () => {
     if (open()) { closePicker(prefix, true); return; }
-    closePicker(prefix === "model" ? "filtermodel" : "model");
+    for (const other of pickers) if (other !== prefix) closePicker(other);
     trigger.setAttribute("aria-expanded", "true");
     picker.style.display = "block";
     search.value = "";
@@ -1257,10 +1089,13 @@ $("filteron").addEventListener("change", () => {
   renderFilterChrome();
 });
 $("realdetails").addEventListener("toggle", () => {
-  if (!$("realdetails").open) closePicker("model");
-  else if (getKey()) loadModels();
+  if (!$("realdetails").open) {
+    closePicker("model");
+    closePicker("repair");
+  } else if (getKey()) loadModels();
 });
 setupPicker("model", () => MODEL, setModel);
+setupPicker("repair", () => APPLY_MODEL, setRepairModel);
 setupPicker("filtermodel", () => FILTER_MODEL, setFilterModel);
 renderModelRow();
 renderFilterModelRow();
@@ -1383,19 +1218,22 @@ function renderRun() {
   $("run").hidden = !pristine || !!running;
   $("runlive").disabled = !!running || !getKey() || blank;
   $("hero-run").disabled = false;
-  $("hero-run").textContent = $("run").disabled ? "Go to the demo" : "▶ Run the demo";
-  $("restore").hidden = pristine || !!running;
+  $("hero-run").textContent = $("run").disabled ? "Go to the demo" : "Run the demo";
+  // After a recorded run, Undo already restores the untouched sample.
+  const replayed = undo?.recorded && atSample(scenarioKey, undo.files, undo.goal);
+  $("restore").hidden = pristine || !!running || !!replayed;
   $("undo").hidden = !undo || !!running;
   $("cancel").hidden = !running;
   $("filteron").disabled = !!running;
-  for (const prefix of ["model", "filtermodel"]) {
+  for (const prefix of pickers) {
     $(prefix + "change").disabled = !!running;
     if (running) closePicker(prefix);
   }
   const hint = running ? (running === "real" ? "Live request · NanoGPT" : "Playing the sample · no model calls")
     : blank ? "Describe the change you want, or choose Restore sample."
-    : pristine ? "Run sample uses a recorded reply. No key or model calls."
-    : "Choose Run live below for a custom edit. Restore sample brings back the original files and goal.";
+    : pristine ? "Recorded reply · No key or model calls."
+    : replayed ? "Sample applied. Undo to play it again."
+    : "Use Run live for your edit, or restore the original sample.";
   if ($("runhint").textContent !== hint) $("runhint").textContent = hint;
 }
 
@@ -1423,8 +1261,7 @@ function renderScenarios() {
 
 function selectScenario(key) {
   if (key === scenarioKey) return;
-  closePicker("model");
-  closePicker("filtermodel");
+  for (const prefix of pickers) closePicker(prefix);
   const interrupted = running;
   invalidateRun();
   if (scenarioKey) drafts.set(scenarioKey, { files, goal: $("goal").value, undo, filter: $("filteron").checked });
@@ -1486,7 +1323,7 @@ function renderPreview() {
   $("preview").style.display = has ? "" : "none";
   // No visual payoff for this scenario, so the files ARE the payoff — open them.
   if (!has) { $("filesdetails").open = true; return; }
-  $("preview").style.height = (scn.previewHeight || 240) + "px";
+  $("preview").style.height = scenarioKey === "night" ? "" : (scn.previewHeight || 240) + "px";
   $("preview").srcdoc = scn.preview(files);
 }
 
@@ -1540,23 +1377,23 @@ function focusStop() {
 $("cancel").addEventListener("click", () => cancelRun("Stopped. Files are unchanged."));
 
 /* ---------- fake (demo-mode) LLM clients ---------- */
-// Streams `text` through onToken in small chunks so demo mode *feels* like a
-// live completion, then resolves. Purely local — no network.
-async function streamFake(text, onToken) {
-  let i = 0;
-  while (i < text.length) {
-    const n = 2 + Math.floor(Math.random() * 6);
-    if (onToken) onToken(text.slice(i, i + n));
-    i += n;
-    await sleep(4 + Math.random() * 14);
+// Keep even a large recorded diff under a second of streaming, and deliver
+// it in one update when the visitor has asked for reduced motion.
+async function streamFake(text, onToken, signal) {
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const step = reduced ? text.length || 1 : Math.max(5, Math.ceil(text.length / 48));
+  for (let i = 0; i < text.length; i += step) {
+    if (signal?.aborted) return;
+    onToken?.(text.slice(i, i + step));
+    if (i + step < text.length) await sleep(16);
   }
 }
 
 // Injected via generateDiff's opts.callLlm — same contract as the real client.
 function makeFakeCallLlm(scn) {
-  return async ({ onToken }) => {
-    await sleep(350); // a beat of "thinking"
-    await streamFake(scn.response, onToken);
+  return async ({ onToken, signal }) => {
+    await sleep(250);
+    await streamFake(scn.response, onToken, signal);
     return { choices: [{ message: { content: scn.response } }] };
   };
 }
@@ -1568,7 +1405,7 @@ function makeFakeApply(scn) {
     const out = scn.applied?.[filePath];
     if (out == null) throw new Error("demo scenario has no canned apply for " + filePath);
     await sleep(250);
-    await streamFake(out, opts.onToken);
+    await streamFake(out, opts.onToken, opts.signal);
     return out;
   };
 }
@@ -1753,7 +1590,7 @@ async function run(runMode) {
   $("status").style.display = "block";
   document.querySelector("#status .spin").style.display = "";
   const filtering = $("filteron").checked;
-  $("phase").textContent = filtering ? "checking which files are relevant…" : "generating diff…";
+  $("phase").textContent = filtering ? "Checking which files are relevant…" : "generating diff…";
   focusStop();
 
   const diffPane = $("diffpane");
@@ -1862,7 +1699,7 @@ async function run(runMode) {
     // Feed the results back into the editors so a second run iterates —
     // and re-render the preview so the change is *seen*, not just diffed.
     const changed = perFile.some(([path]) => inputFiles[path] !== updated[path]);
-    if (changed) undo = { files: inputFiles, goal };
+    if (changed) undo = { files: inputFiles, goal, recorded: runMode === "demo" };
     files = { ...updated };
     renderEditors();
     renderPreview();
@@ -1960,7 +1797,7 @@ async function collectDecisions(inputFiles, goal, runId, runModel, runMode, sign
     signal,
     apiKey: getKey(),
     model: runModel,
-    // MiMo supports none/high; avoid thinking overhead for the yes/no demo.
+    // Hy4 Flash supports none/high; avoid thinking overhead for the yes/no demo.
     reasoningEffort: decisionEffort(runModel),
     maxBytes: scn.maxBytes,
     maxTokens: scn.maxTokens,
@@ -1982,7 +1819,8 @@ async function collectDecisions(inputFiles, goal, runId, runModel, runMode, sign
 for (const btn of document.querySelectorAll("[data-sample]")) {
   btn.addEventListener("click", () => {
     selectScenario(btn.dataset.sample);
-    $("playground").scrollIntoView({ behavior: "smooth", block: "nearest" });
+    $("goal").focus({ preventScroll: true });
+    $("playground").scrollIntoView({ block: "start" });
   });
 }
 
@@ -2004,22 +1842,6 @@ $("goal").addEventListener("keydown", (e) => {
     $(getKey() ? "runlive" : "keyinput").focus();
   }
 });
-
-/* ---------- copy-to-clipboard pills ---------- */
-for (const btn of document.querySelectorAll("[data-copy]")) {
-  btn.addEventListener("click", async () => {
-    btn.disabled = true;
-    const prev = btn.textContent;
-    try {
-      const text = btn.dataset.copy || btn.closest(".snippet").querySelector("pre").textContent;
-      await navigator.clipboard.writeText(text);
-      btn.textContent = "copied ✓";
-    } catch {
-      btn.textContent = "copy failed";
-    }
-    setTimeout(() => { btn.textContent = prev; btn.disabled = false; }, 1400);
-  });
-}
 
 /* ---------- boot ---------- */
 (async () => {

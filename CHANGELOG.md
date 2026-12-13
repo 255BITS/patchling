@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.5] — Unreleased
+
+- Switched the generation, repair and filter defaults to `tencent/hy4-flash`. Explicit model choices still take precedence. The playground includes Qwen4 35B A3B and Inkling 2 Mini presets. The Rust example follows the same default.
+- Relevance checks request `none` for Hy4 Flash and both MiMo 2.6 models. Cached decisions stay separate by model and reasoning effort.
+- Direct OpenAI GPT-6 requests omit temperature and use `max_completion_tokens` for output limits.
+- The review element inherits the host typeface and supports CSS variables for its controls. The playground and standalone sandbox now share the same light and dark themes.
+
 ## [0.3.4] — 2026-12-12
 
 - A disk cache opened with a relative path stays in the original working directory. Saving after switching projects no longer redirects the write.

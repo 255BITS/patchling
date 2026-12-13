@@ -1,5 +1,5 @@
 /**
- * LLM completion client for gptdiff-js.
+ * LLM completion client for Patchling.
  *
  * Speaks the OpenAI-compatible chat-completions protocol (used by NanoGPT)
  * over `fetch`, so it runs unchanged in the browser and in Node 18+. An
@@ -21,8 +21,13 @@ function joinUrl(baseUrl, path) {
  * @param {string} baseUrl
  */
 export function usesAnthropicMessages(baseUrl) {
+  return hasOrigin(baseUrl, 'https://api.anthropic.com');
+}
+
+/** @param {string} baseUrl @param {string} origin */
+function hasOrigin(baseUrl, origin) {
   try {
-    return new URL(baseUrl).origin === 'https://api.anthropic.com';
+    return new URL(baseUrl).origin === origin;
   } catch {
     // Relative OpenAI-compatible URLs are resolved by the browser.
     return false;
@@ -336,12 +341,15 @@ export async function callLlm({
 
   // OpenAI-compatible (NanoGPT) path, with backoff on transient errors.
   const endpoint = joinUrl(url, '/chat/completions');
-  // Only send max_tokens when explicitly capped; otherwise let the model emit its full output.
+  // GPT-6 on OpenAI's own endpoint takes a completion budget including
+  // reasoning. Proxies keep their existing OpenAI-compatible parameters.
+  const gpt6 = /^gpt-6(?:[.-]|$)/.test(model) && hasOrigin(url, 'https://api.openai.com');
+  const cap = gpt6 ? 'max_completion_tokens' : 'max_tokens';
   const requestBody = JSON.stringify({
     model,
     messages,
-    temperature,
-    ...(maxTokens ? { max_tokens: maxTokens } : {}),
+    ...(!gpt6 ? { temperature } : {}),
+    ...(maxTokens ? { [cap]: maxTokens } : {}),
     ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
     // Streaming: ask for SSE deltas plus a final usage chunk.
     ...(onToken ? { stream: true, stream_options: { include_usage: true } } : {}),

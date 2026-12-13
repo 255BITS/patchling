@@ -1,9 +1,22 @@
 import { models, tasks, suiteSha256 } from './suite.js';
 
+// Only accept complete, known rosters. Model IDs also become HTML cells.
+const december3 = [
+  'deepseek/deepseek-v4.1-flash-1017',
+  'xiaomi/mimo-v2.6-flash',
+  'z-ai/glm-5.3-flash',
+  'qwen/qwen3-coder-next',
+  'openai/gpt-5.4-nano',
+  'google/gemini-3.1-flash-lite',
+  'minimax/minimax-m3.1-flash',
+  'meta-llama/llama-3.3-70b-instruct',
+];
+
 export function renderReport(manifest, trials, format = 'markdown') {
   const modelIds = manifest.roster.map(m => m.id);
-  if (manifest.schema !== 1 || manifest.suiteSha256 !== suiteSha256 ||
-      modelIds.length !== models.length || !models.every((id, i) => modelIds[i] === id)) {
+  const knownRoster = [models, december3].some(roster =>
+    modelIds.length === roster.length && roster.every((id, i) => modelIds[i] === id));
+  if (manifest.schema !== 1 || manifest.suiteSha256 !== suiteSha256 || !knownRoster) {
     throw new Error('Run the report from the matching benchmark revision.');
   }
   const taskIds = new Set(tasks.map(task => task.id));

@@ -1,14 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { DEFAULT_MODEL } from '../src/index.js';
+import { DEFAULT_FILTER_MODEL, DEFAULT_MODEL } from '../src/index.js';
 import { DEFAULT_MODEL as LANDING_DEFAULT_MODEL } from '../landing/lib/env.js';
 
 const RETIRED = 'xiaomi/mimo-v2.5-pro-ultraspeed'; // NanoGPT returns HTTP 410
 const catalog = JSON.parse(readFileSync(new URL('./fixtures/demo-models.json', import.meta.url), 'utf8'));
 
-test('DEFAULT_MODEL is xiaomi/mimo-v2.6-flash', () => {
-  assert.equal(DEFAULT_MODEL, 'xiaomi/mimo-v2.6-flash');
+test('DEFAULT_MODEL is tencent/hy4-flash', () => {
+  assert.equal(DEFAULT_MODEL, 'tencent/hy4-flash');
   assert.equal(LANDING_DEFAULT_MODEL, DEFAULT_MODEL);
 });
 
@@ -23,8 +23,13 @@ test('DEFAULT_MODEL is in the verified NanoGPT catalog fixture and cheap', () =>
   assert.ok(m.pricing.prompt <= 0.5 && m.pricing.completion <= 1, 'default should stay cheap');
 });
 
-test('src/env.d.ts declares the new default literal', () => {
-  const dts = readFileSync(new URL('../src/env.d.ts', import.meta.url), 'utf8');
-  assert.match(dts, /DEFAULT_MODEL: "xiaomi\/mimo-v2\.6-flash";/);
-  assert.ok(!dts.includes(RETIRED));
+test('TypeScript declares the runtime defaults for both generation and filtering', () => {
+  for (const [file, name, model] of [
+    ['env', 'DEFAULT_MODEL', DEFAULT_MODEL],
+    ['filter', 'DEFAULT_FILTER_MODEL', DEFAULT_FILTER_MODEL],
+  ]) {
+    const dts = readFileSync(new URL(`../src/${file}.d.ts`, import.meta.url), 'utf8');
+    assert.ok(dts.includes(`export const ${name}: "${model}";`), name);
+    assert.ok(!dts.includes(RETIRED));
+  }
 });

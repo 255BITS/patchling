@@ -21,7 +21,7 @@ const fixturePath = fileURLToPath(new URL('./fixtures/parity/relevance.json', im
 const fixtureBytes = readFileSync(fixturePath);
 const fixture = JSON.parse(fixtureBytes.toString('utf8'));
 
-const FIXTURE_SHA256 = '8dc03a2e48d702c3a86591bd743965db0c6ca30557af232ad2fa64ee246e8d37';
+const FIXTURE_SHA256 = 'a40df523ae20b1a6af9c7c2b935225ccc2ee34bead1911278ca8db2bdc666183';
 
 function lengthPrefixed(parts) {
   const chunks = [];

@@ -6,15 +6,16 @@ import { buildEnvironment, callLlmForApply, generateDiff, parseDiffPerFile, smar
 const fixtureBytes = readFileSync(new URL('./tasks.json', import.meta.url));
 export const tasks = JSON.parse(fixtureBytes);
 export const suiteSha256 = createHash('sha256').update(fixtureBytes).digest('hex');
+// Use this list for new plans only. Dated reports keep their original roster.
 export const models = [
-  'deepseek/deepseek-v4.1-flash-1017',
-  'xiaomi/mimo-v2.6-flash',
-  'z-ai/glm-5.3-flash',
-  'qwen/qwen3-coder-next',
-  'openai/gpt-5.4-nano',
-  'google/gemini-3.1-flash-lite',
-  'minimax/minimax-m3.1-flash',
-  'meta-llama/llama-3.3-70b-instruct',
+  'tencent/hy4-flash',
+  'qwen/qwen4-35b-a3b',
+  'thinkingmachines/inkling-2-mini',
+  'meta/muse-ember-1.1',
+  'thinkingmachines/inkling-2-small',
+  'alibaba/qwen-flash',
+  'inclusionai/ling-3.2-flash',
+  'upstage/solar-mini-4-5',
 ];
 export const maxOutputTokens = 1024;
 export const inputTokenAllowance = 6144;

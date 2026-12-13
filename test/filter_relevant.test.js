@@ -633,7 +633,7 @@ test('invalid arguments throw', async () => {
   );
 });
 
-test('model defaults to PATCHLING_FILTER_MODEL, else xiaomi/mimo-v2.6-flash', async () => withEnv(async () => {
+test('model defaults to PATCHLING_FILTER_MODEL, else tencent/hy4-flash', async () => withEnv(async () => {
   const prevFilter = process.env.PATCHLING_FILTER_MODEL;
   const prevBase = process.env.PATCHLING_LLM_BASE_URL;
   delete process.env.PATCHLING_FILTER_MODEL;
@@ -657,7 +657,7 @@ test('model defaults to PATCHLING_FILTER_MODEL, else xiaomi/mimo-v2.6-flash', as
       callLlm: mock.fn,
     });
     assert.equal(seen[0].model, DEFAULT_FILTER_MODEL);
-    assert.equal(fromEnv.model, 'xiaomi/mimo-v2.6-flash');
+    assert.equal(fromEnv.model, 'tencent/hy4-flash');
     assert.equal(seen[0].baseUrl, 'https://example.test/v1/');
     assert.equal(seen[0].apiKey, 'from-arg');
     assert.equal(seen[0].reasoningEffort, 'none');
@@ -682,7 +682,7 @@ test('model defaults to PATCHLING_FILTER_MODEL, else xiaomi/mimo-v2.6-flash', as
     if (prevBase === undefined) delete process.env.PATCHLING_LLM_BASE_URL;
     else process.env.PATCHLING_LLM_BASE_URL = prevBase;
   }
-  assert.equal(DEFAULT_FILTER_MODEL, 'xiaomi/mimo-v2.6-flash');
+  assert.equal(DEFAULT_FILTER_MODEL, 'tencent/hy4-flash');
   assert.equal(DEFAULT_FILTER_MAX_BYTES, 200_000);
   assert.equal(DEFAULT_FILTER_MAX_TOKENS, 12_000);
   assert.equal(DEFAULT_FILTER_MAX_OUTPUT_TOKENS, 1024);

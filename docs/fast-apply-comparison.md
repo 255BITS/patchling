@@ -50,6 +50,8 @@ Total confirmed charges were $0.466303357. Three earlier HTTP errors still had n
 
 ## Reproduce
 
+The saved tables retain the models and list prices from the original run. New live comparisons use Hy4 Flash on Tencent for `smartapply`, GLM 5.4 on Z.ai for `glm`, GPT-6.3 Astra for `frontier` and Morph V3 Fast for `morph`. The runner checks availability and rates before requesting an edit. The old tables do not measure this combination.
+
 Use the Node version in `.nvmrc` to run the local path, regenerate the tables from saved measurements, or exercise the mocked providers.
 
 ```sh

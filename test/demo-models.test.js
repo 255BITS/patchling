@@ -10,9 +10,9 @@ const landing = readFileSync(new URL('../landing/index.html', import.meta.url), 
 const root = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const declaration = (html, name) => html.match(new RegExp(`const ${name} = [^;]+;`))[0];
 const defaults = runInNewContext([
-  declaration(landing, 'DEFAULT_MODEL'), declaration(landing, 'APPLY_MODEL'),
+  declaration(landing, 'DEFAULT_MODEL'), landing.match(/let APPLY_MODEL = [^;]+;/)[0],
   declaration(landing, 'PINNED'), '({ DEFAULT_MODEL, APPLY_MODEL, PINNED })',
-].join('\n'));
+].join('\n'), { pageSettings: { getItem: () => null } });
 
 test('browser defaults and pinned choices are callable, inexpensive text models', () => {
   const rootDefault = runInNewContext(`${declaration(root, 'DEFAULT_MODEL')} DEFAULT_MODEL`);
@@ -45,16 +45,16 @@ test('landing picker retains creation dates and ranks the newer flagship first',
     pageSettings: { setItem() {} }, $: () => ({}), getKey: () => null,
     renderFilterModelRow() {},
     fetch: async () => ({ ok: true, json: async () => ({ data: [
-      { id: 'google/gemini-3-pro', created: 20 },
-      { id: 'google/gemini-2-pro', created: 10 },
+      { id: 'google/gemini-4-neon', created: 20 },
+      { id: 'google/gemini-3-pro', created: 10 },
     ] }) }),
   });
   const models = await api.loadModels();
-  assert.equal(models[0].id, 'google/gemini-3-pro');
+  assert.equal(models[0].id, 'google/gemini-4-neon');
   assert.equal(models[0].created, 20);
 });
 
-test('landing decision call disables MiMo thinking with a supported effort', async () => {
+test('landing decision call disables Hy4 thinking with a supported effort', async () => {
   const collect = landing.match(/async function collectDecisions\([^]*?\n\}/)[0];
   let request;
   const api = runInNewContext(`${declaration(landing, 'decisionEffort')}\n${collect}\ncollectDecisions`, {
