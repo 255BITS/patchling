@@ -383,7 +383,7 @@ Each decision is `{ path, decision, reason, raw, tokens, promptTokens, completio
 
 - `decision` is `"yes"` or `"no"`. After `<think>` / `<thinking>` blocks are stripped, the decision is a leading standalone `yes` or `no` (quotes, markdown bold, backticks, and an `Answer:` or `Decision:` prefix are wrappers, including when a reason follows, as in `**no** unrelated`). Any other wording, including a negated "no" later in the sentence, is malformed: the file is included, `failedOpen` is true, and the judgment is not cached. An empty answer, a non-string message content, and a thrown call do the same. `error` is set when the call throws or the answer is empty. `result.failedOpen` counts those files, and `formatFilterSummary` includes that count.
 - Options are camelCase. Every patchling-py keyword in snake_case (`on_binary`, `max_bytes`, `skip_patterns`, `max_attempts`, `retry_backoff`, `sleep`, ...) throws a `TypeError` before any model call, naming the JS option: `skip_patterns` is `ignore`, `max_attempts: n` is `retries: n - 1`, `retry_backoff: s` (seconds) is `retryBaseMs: s * 1000`, and `sleep` is not supported in JS (pass `retryBaseMs: 0` in tests).
-- `skippedReason` is `"binary"`, `"oversize"`, `"truncated"`, `"ignored"`, or `null`.
+- `skippedReason` is `"binary"`, `"oversize"`, `"truncated"`, `"ignored"`, `"kept"`, `"budget"`, or `null`.
 - `tokens`, `promptTokens`, and `completionTokens` are `0` when no model call was made. `reason` is a string. `failedOpen` is true only when the file was included without a definitive yes/no.
 - `result.billedTokens` sums token counts for decisions that were not cache hits. Identical contents at different paths are separate calls.
 - `buildEnvironment(files, { decisions })` keeps only `"yes"` paths. Passing the decisions array itself does the same. With no second argument, every file is included. `buildEnvironment(result.files)` is the same set.
@@ -391,6 +391,25 @@ Each decision is `{ path, decision, reason, raw, tokens, promptTokens, completio
 Python (`filter_relevant` in [patchling-py](https://github.com/255BITS/patchling-py)) returns the same result. Its fields are snake_case: `max_bytes`, `max_tokens`, `on_oversize`, `on_binary`, `skipped_reason`, `prompt_tokens`, `completion_tokens`, `failed_open`. Prompt version 4, the prompt text, the cache-key encoding, the ignore list, and the code-point token estimate are the shared contract in `test/fixtures/parity/relevance.json`. The whole byte payload is validated as UTF-8. A leading BOM (U+FEFF) is kept. A truncated trailing sequence keeps its valid prefix only when the bytes present are a legal partial character (`0x61 0xC3` and `0x61 0xE0 0xA0` are `"a"`). A lead that cannot start a character (C0, C1, F5-FF), a continuation outside 80-BF, or a second byte outside its range (E0 is A0-BF, ED is 80-9F, F0 is 90-BF, F4 is 80-8F) takes the binary path, and so does any other invalid byte. Ignored paths are excluded before those bytes are decoded. A response that is not a chat-completion envelope, including non-string message content, fails that file open and is not cached.
 
 On one Flask CLI task (2026-12-03, Flask `182ce3d`), `xiaomi/mimo-v2.6-flash` with Python prompt version 3 (patchling-py `7d8231a`) kept 19 of 224 files, including all 3 edit targets (100% recall and 15.8% precision). The filter used 341,519 tokens, 1.031× the 331,234-token full-tree prompt. [Labels, decisions, and method](https://github.com/255BITS/patchling-py/tree/main/bench/relevance#flask-routes-fixture).
+
+### Skip relevance requests with `planSourceFilter`
+
+When you know the source budget in advance, you can skip classification of required files and files too large to fit alongside them. The plan measures full UTF-8 text, even when you classify a short preview. Use the same eligible text snapshot, pins and budget for both steps.
+
+```js
+import { filterRelevant, planSourceFilter, selectSources } from 'patchling';
+
+const options = { keep: ['src/index.js'], budgetBytes: 200_000 };
+const { keepPaths, budgetExclusions } = planSourceFilter(files, options);
+const result = await filterRelevant(files, 'Update the route planner', {
+  api: 'decisions', keepPaths, budgetExclusions,
+});
+const selected = selectSources(files, result.decisions, options);
+```
+
+The plan is local. Only the filter can call the provider. You can also pass the two arrays of exact paths independently to either chat or Decisions. They must be disjoint. Local decisions have `skippedReason` set to `kept` or `budget`, cost zero tokens and leave cached votes untouched. Ignore, binary and oversize policies take precedence. A pin that conflicts with an exclusion fails before any request.
+
+The plan also reports `requiredBytes` for the pins. It checks each optional file individually. Their combined size or a later uncertain answer can exceed the remaining space, so always run `selectSources` before generation. Check for an empty selection when no context fits. Replan and reclassify if the budget or pins change. Use a full filter pass instead when you want to try many budgets offline.
 
 ### `selectSources(files, decisions, { budgetBytes, keep })`
 
@@ -498,7 +517,7 @@ A single blank line and a file with zero bytes remain distinct.
 
 
 ### Other exports
-`parseDiffPerFile`, `buildEnvironment`, `filterRelevant`, `selectSources`, `RelevanceCache`, `createMemoryCache`, `parseRelevanceAnswer`, `isBinaryContent`, `isIgnoredPath`, `countTokens`, `formatFilterSummary`, `dumpDecisions`, `PROMPT_VERSION`, `colorCodeDiff`, `swallowReasoning`, `stripBadOutput`, `extractDiffBlocks`, `callLlm`, `resolveApiKey`, `resolveBaseUrl`, `getEnv`, `setEnv`, and the `oauth` namespace.
+`parseDiffPerFile`, `buildEnvironment`, `filterRelevant`, `planSourceFilter`, `selectSources`, `RelevanceCache`, `createMemoryCache`, `parseRelevanceAnswer`, `isBinaryContent`, `isIgnoredPath`, `countTokens`, `formatFilterSummary`, `dumpDecisions`, `PROMPT_VERSION`, `colorCodeDiff`, `swallowReasoning`, `stripBadOutput`, `extractDiffBlocks`, `callLlm`, `resolveApiKey`, `resolveBaseUrl`, `getEnv`, `setEnv`, and the `oauth` namespace.
 
 ## Differences from the Python package
 

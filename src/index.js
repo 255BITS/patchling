@@ -9,6 +9,7 @@ export { generateDiff, smartapply, smartapplyDetailed, buildEnvironment, callLlm
 export { transform } from './transform.js';
 export {
   filterRelevant,
+  planSourceFilter,
   selectSources,
   RelevanceCache,
   createMemoryCache,

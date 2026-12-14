@@ -122,6 +122,35 @@ before proceeding. Rust leaves batching, caching and retries to the caller.
 
 ## Fit whole files into a source budget
 
+If you already know the pins and byte limit, `plan_source_filter` lists
+the paths worth scoring before you make a request. Only supply eligible
+UTF-8 text. The plan reserves space for required files and skips each
+optional file that cannot fit beside them. Append one decision per
+candidate to `plan.local`, then use the same files, pins and budget in
+`select_sources`. The candidates may still compete for space.
+
+```rust
+use patchling::{Files, sources::{plan_source_filter, select_sources, SourceDecision}};
+let files = Files::from([
+    ("a".into(), "A".into()), ("b".into(), "B".into()), ("c".into(), "CC".into())
+]);
+let pins = ["a"];
+let plan = plan_source_filter(&files, &pins, 38)?;
+assert_eq!(plan.required_bytes, 19);
+assert_eq!(plan.candidates, ["b"]);
+let mut answers = plan.local;
+for path in plan.candidates {
+    // Here a caller with HTTP enabled could score this path.
+    answers.push((path, SourceDecision::Yes(0.9)));
+}
+let selected = select_sources(&files, &answers, &pins, 38)?;
+assert_eq!(selected.source_bytes, 38);
+# Ok::<(), patchling::sources::SelectionError>(())
+```
+
+Check for an empty selection before generation. A new budget or changed
+pins require a new plan and may require additional scores.
+
 `select_sources` is local and works without `http`. Pass one decision for
 each eligible UTF-8 text file. Pins may skip classification if you already
 checked that the file may be included. When using OpenAI Decisions, call
