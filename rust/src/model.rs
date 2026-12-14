@@ -6,6 +6,8 @@ use std::fmt;
 
 pub const DEFAULT_MODEL: &str = "tencent/hy4-flash";
 pub const DEFAULT_BASE_URL: &str = "https://nano-gpt.com/api/v1/";
+/// The direct OpenAI example's opt-in model. The default provider is NanoGPT.
+pub const OPENAI_MODEL: &str = "gpt-6-luna";
 
 const SYSTEM: &str = concat!(
     "Output a full unified git diff into a \"```diff\" block.\n",
@@ -140,11 +142,89 @@ pub fn chat_completion(
     base_url: &str,
     key: &str,
 ) -> Result<String, ModelError> {
+    chat_completion_with_options(request, base_url, key, ChatOptions::default())
+}
+
+/// Optional chat completion controls. All defaults preserve the original request.
+#[cfg(feature = "http")]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ChatOptions<'a> {
+    /// Provider-specific effort, such as "xhigh" on GPT-6.3 Astra.
+    pub reasoning_effort: Option<&'a str>,
+    /// Includes reasoning tokens for GPT-6 on the direct OpenAI endpoint.
+    pub max_tokens: Option<u32>,
+    /// Wall time for the request. Defaults to 120 seconds.
+    pub timeout: Option<std::time::Duration>,
+}
+
+/// Use a fixed OpenAI origin. The caller supplies the OpenAI key and model.
+/// No environment variables or NanoGPT settings are consulted.
+#[cfg(feature = "http")]
+pub fn openai_completion(
+    request: &DiffRequest<'_>,
+    key: &str,
+    options: ChatOptions<'_>,
+) -> Result<String, ModelError> {
+    chat_completion_with_options(request, "https://api.openai.com/v1", key, options)
+}
+
+#[cfg(feature = "http")]
+fn chat_body(
+    request: &DiffRequest<'_>,
+    base_url: &str,
+    options: ChatOptions<'_>,
+) -> serde_json::Value {
+    use serde_json::json;
+    let mut body = json!({
+        "model": request.model,
+        "messages": [
+            {"role":"system","content":request.system},
+            {"role":"user","content":request.user}
+        ],
+        "stream":false,
+    });
+    if let Some(effort) = options.reasoning_effort.filter(|s| !s.is_empty()) {
+        body["reasoning_effort"] = json!(effort);
+    }
+    if let Some(cap) = options.max_tokens {
+        let direct = base_url.parse::<ureq::http::Uri>().is_ok_and(|uri| {
+            uri.scheme_str() == Some("https")
+                && uri
+                    .host()
+                    .is_some_and(|host| host.eq_ignore_ascii_case("api.openai.com"))
+                && matches!(uri.port_u16(), None | Some(443))
+        });
+        let gpt6 = request
+            .model
+            .strip_prefix("gpt-6")
+            .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with(['.', '-']));
+        let field = if direct && gpt6 {
+            "max_completion_tokens"
+        } else {
+            "max_tokens"
+        };
+        body[field] = json!(cap);
+    }
+    body
+}
+
+/// Like [`chat_completion`], with explicit control over reasoning, output budget and timeout.
+#[cfg(feature = "http")]
+pub fn chat_completion_with_options(
+    request: &DiffRequest<'_>,
+    base_url: &str,
+    key: &str,
+    options: ChatOptions<'_>,
+) -> Result<String, ModelError> {
     if key.trim().is_empty() {
         return Err(ModelError::MissingKey);
     }
     let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(std::time::Duration::from_secs(120)))
+        .timeout_global(Some(
+            options
+                .timeout
+                .unwrap_or(std::time::Duration::from_secs(120)),
+        ))
         .max_redirects(0)
         .http_status_as_error(false)
         .build()
@@ -155,14 +235,7 @@ pub fn chat_completion(
             base_url.trim_end_matches('/')
         ))
         .header("Authorization", format!("Bearer {key}"))
-        .send_json(serde_json::json!({
-            "model": request.model,
-            "messages": [
-                {"role":"system","content":request.system},
-                {"role":"user","content":request.user}
-            ],
-            "stream":false,
-        }))
+        .send_json(chat_body(request, base_url, options))
         .map_err(|_| ModelError::Transport)?;
     if !response.status().is_success() {
         return Err(ModelError::Http(response.status().as_u16()));
@@ -209,6 +282,51 @@ mod tests {
                 Err(ModelError::Transport)
             }),
             Err(ModelError::Transport)
+        );
+    }
+
+    #[cfg(feature = "http")]
+    #[test]
+    fn options_preserve_default_chat_and_only_switch_caps_for_direct_gpt6() {
+        use serde_json::json;
+        let req = DiffRequest::new("files", "edit", None);
+        assert_eq!(
+            chat_body(&req, DEFAULT_BASE_URL, ChatOptions::default()),
+            json!({
+                "model": DEFAULT_MODEL, "stream": false, "messages": [
+                    {"role":"system","content":SYSTEM}, {"role":"user","content":"edit\nfiles"}
+                ]
+            })
+        );
+        let opts = ChatOptions {
+            reasoning_effort: Some("xhigh"),
+            max_tokens: Some(4096),
+            ..Default::default()
+        };
+        let astra = DiffRequest::new("", "", Some("gpt-6.3-astra"));
+        assert_eq!(
+            openai_completion(&astra, " ", opts),
+            Err(ModelError::MissingKey)
+        );
+        let direct = chat_body(&astra, "https://API.OPENAI.COM:443/v1", opts);
+        assert_eq!(direct["reasoning_effort"], "xhigh");
+        assert_eq!(direct["max_completion_tokens"], 4096);
+        assert!(direct.get("max_tokens").is_none());
+        for url in [
+            DEFAULT_BASE_URL,
+            "https://api.openai.com.test/v1",
+            "https://api.openai.com:444/v1",
+            "http://api.openai.com/v1",
+            "https://proxy.test/api.openai.com/v1",
+        ] {
+            let body = chat_body(&astra, url, opts);
+            assert_eq!(body["max_tokens"], 4096);
+            assert!(body.get("max_completion_tokens").is_none());
+        }
+        let similar = DiffRequest::new("", "", Some("gpt-60-local"));
+        assert_eq!(
+            chat_body(&similar, "https://api.openai.com/v1", opts)["max_tokens"],
+            4096
         );
     }
 

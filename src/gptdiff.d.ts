@@ -42,6 +42,7 @@ export function buildEnvironment(filesDict: Record<string, string>, opts?: {
  * @param {string} model
  * @param {object} [opts]
  * @param {number} [opts.temperature]
+ * @param {string | null} [opts.reasoningEffort] Optional reasoning effort for generation
  * @param {number} [opts.maxTokens]
  * @param {string} [opts.apiKey]
  * @param {string} [opts.baseUrl]
@@ -55,6 +56,7 @@ export function buildEnvironment(filesDict: Record<string, string>, opts?: {
  */
 export function callLlmForDiff(systemPrompt: string, userPrompt: string, filesContent: string, model: string, opts?: {
     temperature?: number;
+    reasoningEffort?: string | null;
     maxTokens?: number;
     apiKey?: string;
     baseUrl?: string;
@@ -78,6 +80,7 @@ export function callLlmForDiff(systemPrompt: string, userPrompt: string, filesCo
  * @param {object} [opts]
  * @param {string} [opts.model]
  * @param {number} [opts.temperature]
+ * @param {string | null} [opts.reasoningEffort] Generation only, e.g. "xhigh" on GPT-6.3 Astra
  * @param {number} [opts.maxTokens]
  * @param {string} [opts.apiKey]
  * @param {string} [opts.baseUrl]
@@ -100,6 +103,7 @@ export function callLlmForDiff(systemPrompt: string, userPrompt: string, filesCo
 export function generateDiff(environment: string, goal: string, opts?: {
     model?: string;
     temperature?: number;
+    reasoningEffort?: string | null;
     maxTokens?: number;
     apiKey?: string;
     baseUrl?: string;
@@ -127,6 +131,7 @@ export function generateDiff(environment: string, goal: string, opts?: {
  * @param {string} [opts.apiKey]
  * @param {string} [opts.baseUrl]
  * @param {boolean} [opts.windowed] the supplied text is a hunk neighborhood
+ * @param {string | null} [opts.reasoningEffort] Optional reasoning effort for this repair
  * @param {string} [opts.extraPrompt] appended to the user prompt
  * @param {number} [opts.maxTokens]
  * @param {(text: string) => void} [opts.onToken] stream callback, called once
@@ -141,6 +146,7 @@ export function callLlmForApply(filePath: string, originalContent: string, fileD
     apiKey?: string;
     baseUrl?: string;
     windowed?: boolean;
+    reasoningEffort?: string | null;
     extraPrompt?: string;
     maxTokens?: number;
     onToken?: (text: string) => void;
@@ -182,6 +188,7 @@ export function callLlmForApplyWithThink(filePath: string, originalContent: stri
  * @param {string} [opts.apiKey]
  * @param {string} [opts.baseUrl]
  * @param {number} [opts.maxTokens]
+ * @param {string | null} [opts.reasoningEffort] Effort for model-assisted repairs only
  * @param {boolean} [opts.forceLlm] skip the deterministic fast path
  * @param {(text: string, path: string) => void} [opts.onToken] stream
  *   callback for LLM-resolved files. Files are processed concurrently, so
@@ -200,6 +207,7 @@ export function smartapply(diffText: string, files: Record<string, string>, opts
     apiKey?: string;
     baseUrl?: string;
     maxTokens?: number;
+    reasoningEffort?: string | null;
     forceLlm?: boolean;
     onToken?: (text: string, path: string) => void;
     concurrency?: number;

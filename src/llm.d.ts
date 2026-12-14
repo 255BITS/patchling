@@ -1,3 +1,20 @@
+/**
+ * Opt into direct OpenAI for one operation. Keep the returned secret on the server.
+ * @param {object} [opts]
+ * @param {string} [opts.apiKey] Defaults to OPENAI_API_KEY
+ * @param {string} [opts.model] Defaults to gpt-6-luna
+ * @param {string} [opts.reasoningEffort] Independent effort for this operation
+ */
+export function openAIOptions({ apiKey, model, reasoningEffort }?: {
+    apiKey?: string;
+    model?: string;
+    reasoningEffort?: string;
+}): {
+    reasoningEffort?: string;
+    apiKey: string;
+    baseUrl: string;
+    model: string;
+};
 /** Recognize the direct endpoint without rerouting proxy paths or other hosts.
  * @param {string} baseUrl
  */
@@ -23,7 +40,7 @@ export function rejectIncompleteReason(reason: unknown, part?: {
  * @param {number} [opts.temperature]
  * @param {number} [opts.budgetTokens] Anthropic extended-thinking budget
  * @param {string | null} [opts.reasoningEffort] OpenAI-compatible `reasoning_effort`
- *   (`low`, `medium`, `high`). Omitted when empty.
+ *   (for example `none`, `low` or `xhigh`, depending on the model). Omitted when empty.
  * @param {(text: string) => void} [opts.onToken] when provided, the request is
  *   made with `stream: true` and this is called once per content delta as
  *   tokens arrive. The resolved value keeps the exact non-streaming shape

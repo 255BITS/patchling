@@ -10,6 +10,22 @@ import { throwIfAborted, waitForRetry, withSignal } from './async.js';
 import { getEnv, DEFAULT_BASE_URL } from './env.js';
 
 /**
+ * Opt into direct OpenAI for one operation. Keep the returned secret on the server.
+ * @param {object} [opts]
+ * @param {string} [opts.apiKey] Defaults to OPENAI_API_KEY
+ * @param {string} [opts.model] Defaults to gpt-6-luna
+ * @param {string} [opts.reasoningEffort] Independent effort for this operation
+ */
+export function openAIOptions({ apiKey = getEnv('OPENAI_API_KEY'), model = 'gpt-6-luna', reasoningEffort } = {}) {
+  if (!apiKey?.trim()) throw new Error('Set OPENAI_API_KEY or pass apiKey for direct OpenAI requests.');
+  if (!model.trim()) throw new Error('Expected an OpenAI model ID.');
+  return {
+    apiKey: apiKey.trim(), baseUrl: 'https://api.openai.com/v1', model: model.trim(),
+    ...(reasoningEffort != null ? { reasoningEffort } : {}),
+  };
+}
+
+/**
  * Normalize a base URL so it has no trailing slash, then append `path`.
  */
 function joinUrl(baseUrl, path) {
@@ -233,7 +249,7 @@ export function rejectIncompleteReason(reason, part) {
  * @param {number} [opts.temperature]
  * @param {number} [opts.budgetTokens] Anthropic extended-thinking budget
  * @param {string | null} [opts.reasoningEffort] OpenAI-compatible `reasoning_effort`
- *   (`low`, `medium`, `high`). Omitted when empty.
+ *   (for example `none`, `low` or `xhigh`, depending on the model). Omitted when empty.
  * @param {(text: string) => void} [opts.onToken] when provided, the request is
  *   made with `stream: true` and this is called once per content delta as
  *   tokens arrive. The resolved value keeps the exact non-streaming shape
@@ -344,6 +360,9 @@ export async function callLlm({
   // GPT-6 on OpenAI's own endpoint takes a completion budget including
   // reasoning. Proxies keep their existing OpenAI-compatible parameters.
   const gpt6 = /^gpt-6(?:[.-]|$)/.test(model) && hasOrigin(url, 'https://api.openai.com');
+  if (reasoningEffort != null && typeof reasoningEffort !== 'string') {
+    throw new TypeError('reasoningEffort must be a string or null');
+  }
   const cap = gpt6 ? 'max_completion_tokens' : 'max_tokens';
   const requestBody = JSON.stringify({
     model,

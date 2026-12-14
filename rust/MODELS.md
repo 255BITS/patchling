@@ -8,7 +8,7 @@ cargo run --locked --example generate
 
 You should see a unified diff and a French greeting in the preview. The original map and the working directory stay unchanged.
 
-Run `cargo run --locked --example generate -- --help` for the mode choices. Only `--live` alone enables a provider request. The example checks that the preview changed the greeting and contains only a nonempty `greeting.txt`. Read the proposed translation to check its meaning.
+Run `cargo run --locked --example generate -- --help` for the mode choices. Both provider modes require `--live`. The example checks that the preview changed the greeting and contains only a nonempty `greeting.txt`. Read the proposed translation to check its meaning.
 
 ## Use your own client
 
@@ -48,7 +48,28 @@ cargo run --locked --features http --example generate -- --live
 | `PATCHLING_MODEL` | Overrides the generation model |
 | `PATCHLING_LLM_API_KEY` | Provides the bearer token for the selected provider |
 | `PATCHLING_LLM_BASE_URL` | Sets the trusted API root, including the version path. Defaults to `https://nano-gpt.com/api/v1/` |
+| `PATCHLING_REASONING_EFFORT` | Optional effort supported by the chosen provider and model |
 
 `chat_completion` appends `chat/completions`, disables redirects and uses a 120-second timeout. It requires `finish_reason` to be `stop` and rejects a refusal or a tool call even if the message also contains a complete diff. For a custom transport, check these conditions before returning the text.
 
 Handle `ModelError` separately from `PatchError`. An incomplete reply, a refusal or a tool call returns `ModelError::Incomplete` with no preview. Check your key and model access after HTTP 401 or 403, or your provider balance after HTTP 402. The client never retries automatically. A local patch conflict makes no further requests.
+
+## Direct OpenAI
+
+Set `OPENAI_API_KEY` in the calling process. This example makes one paid request.
+
+```sh
+OPENAI_MODEL=gpt-6.3-astra PATCHLING_REASONING_EFFORT=xhigh \
+  cargo run --locked --features http --example generate -- --live --openai
+```
+
+This mode uses `https://api.openai.com/v1` and defaults to `gpt-6-luna` when
+`OPENAI_MODEL` is absent. Keeping the key in the environment alone has no effect
+on the offline or NanoGPT example.
+
+In library code, supply the model in `DiffRequest` and pass a key directly to
+`openai_completion(&request, &key, options)`. `ChatOptions` accepts optional
+`reasoning_effort`, `max_tokens` and `timeout` fields. The client maps the output
+limit to `max_completion_tokens` for direct GPT-6 requests. For a different API
+root, use `chat_completion_with_options`. The original `chat_completion` function
+keeps its existing signature and request format.
