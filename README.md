@@ -328,6 +328,22 @@ Builds the prompt, calls the provider and returns the text extracted from fenced
 - `opts.onUsage` — optional callback invoked with `{ promptTokens, completionTokens, totalTokens }` after the LLM call completes, so callers can surface cost/usage without changing the `Promise<string>` return type.
 
 ### `filterRelevant(files, task, opts?) → Promise<Result>`
+
+To select files with [OpenAI Decisions](https://developers.openai.com/api/docs/guides/decisions), use this on a server with `OPENAI_API_KEY`. This sends the task and each eligible file or preview to GPT-6 Luna and can incur charges.
+
+```js
+import { filterRelevant } from 'patchling';
+
+const source = { 'color.txt': 'red\n', 'shape.txt': 'circle\n' };
+const selected = await filterRelevant(source, 'Change the color to blue', {
+  api: 'decisions', threshold: 0.1, cache: 'scores.json',
+});
+for (const d of selected.decisions) console.log(d.path, d.probability, d.decision);
+```
+
+Decisions keeps scores at or above `threshold` (0 through 1, default 0.1). A lower threshold retains more context. Refusals and invalid answers retain the file without caching. Valid scores can be reused at new thresholds across JavaScript and Python. Use `apiKey` to supply an explicit OpenAI key. The endpoint and model are fixed. Omit chat-specific `reasoningEffort` and `maxOutputTokens` overrides. A custom `callLlm` receives the Decisions body plus the caller's signal. See the [comparison with chat](https://github.com/255BITS/patchling-py/tree/main/bench/relevance#compare-openai-file-selection).
+
+The default chat filter uses the options below.
 Opt-in pass for a large file map. The filter sends each eligible file or preview and the task to a model. It keeps a “yes” and also keeps an uncertain answer for review. `result.files` retains the full contents in input order. An empty map lets `generateDiff` work from the goal alone, for example to create a new file. Apply to the full original map to keep untouched files.
 
 ```js

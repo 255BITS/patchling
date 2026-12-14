@@ -15,6 +15,8 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 mod blocks;
+#[cfg(feature = "http")]
+pub mod decisions;
 pub mod model;
 mod paths;
 mod unified;

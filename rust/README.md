@@ -92,9 +92,33 @@ rejects a new identifier copied from stale context if it is absent from the
 file. Rust `smartapply` never calls a model or infers identifier renames.
 Python and JavaScript have additional repair strategies and model fallback.
 
-The Rust API handles text edits in memory. Binary patches, renames, mode
-changes and the relevance filter are outside this crate's scope. Handle
+The Rust API handles text edits in memory. Binary patches, renames and mode
+changes are outside this crate's scope. Handle
 `PatchError` before writing anything back to disk.
+
+## Score a file with OpenAI Decisions
+
+With the optional `http` feature, `OpenAIRelevance` sends one task, path and
+file to GPT-6 Luna per call. Use a server-side key. This can incur charges.
+Choose the files yourself and keep the original snapshot for applying edits.
+
+```rust,no_run
+# #[cfg(not(feature = "http"))]
+# fn main() {}
+# #[cfg(feature = "http")]
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    use patchling::decisions::{OpenAIRelevance, DEFAULT_THRESHOLD};
+    let key = std::env::var("OPENAI_API_KEY")?;
+    let client = OpenAIRelevance::new(&key)?;
+    let score = client.score("Change red to blue", "color.txt", "red\n")?;
+    println!("Include this file? {}", score.keep(DEFAULT_THRESHOLD));
+    Ok(())
+}
+```
+
+The default threshold is 0.1. Refusals and malformed predicates have
+`probability: None` and are kept. Handle HTTP, transport and decoding errors
+before proceeding. Rust leaves batching, caching and retries to the caller.
 
 ## Verify
 
