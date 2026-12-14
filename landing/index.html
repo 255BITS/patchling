@@ -330,7 +330,7 @@ updated = smartapply(diff, files)</pre>
       <dt>Keep or drop</dt>
       <dd>Look for <code>path</code>, <code>decision</code>, <code>reason</code> and the original <code>raw</code> answer. The first word must be a clear yes or no. Review <code>failedOpen</code> and <code>error</code> before generating. Unclear answers stay out of the cache.</dd>
       <dt>Skipped files</dt>
-      <dd><code>skippedReason</code> records a binary file, an oversized file, a truncated preview or an ignored path. It is null for an ordinary full-file check.</dd>
+      <dd><code>skippedReason</code> records a binary file, an oversized file, a truncated preview, an ignored path, a required file or a budget exclusion. It is null for an ordinary full-file check.</dd>
       <dt>Usage</dt>
       <dd><code>tokens</code> estimates one token per four Unicode code points, rounded up. Check <code>promptTokens</code>, <code>completionTokens</code> and <code>cached</code> for each request. Python uses snake case, such as <code>failed_open</code>.</dd>
     </dl>
@@ -1743,7 +1743,7 @@ function filesForDiff(map, decisions) {
 function renderDecision(d) {
   const row = document.createElement("div");
   row.className = "drow";
-  const skipped = d.skippedReason === "binary" || d.skippedReason === "oversize" || d.skippedReason === "ignored";
+  const skipped = ["binary", "oversize", "ignored", "kept", "budget"].includes(d.skippedReason);
   const badge = document.createElement("span");
   badge.className = "badge " + (skipped || d.failedOpen ? "skip" : d.decision === "yes" ? "yes" : "no");
   badge.textContent = d.failedOpen ? "keep?" : skipped ? "skipped" : d.decision;

@@ -1,0 +1,37 @@
+[
+  {
+    "name": "reserve a repeated UTF-8 pin once",
+    "files": {"b":"B","c":"CC","d":"💎","α":"🐉"},
+    "keep": ["α","α"], "budgetBytes": 42,
+    "requiredBytes": 23, "score": ["b"], "skip": ["c","d"]
+  },
+  {
+    "name": "score all files that could fit individually",
+    "files": {"a":"A","b":"B","c":"C","d":"DD"},
+    "keep": ["b"], "budgetBytes": 38,
+    "requiredBytes": 19, "score": ["a","c"], "skip": ["d"]
+  },
+  {
+    "name": "use the entire budget for one empty pinned file",
+    "files": {"a":"","b":""},
+    "keep": ["a"], "budgetBytes": 18,
+    "requiredBytes": 18, "score": [], "skip": ["b"]
+  },
+  {
+    "name": "count a newline even without pins",
+    "files": {"a":"A","b":"B\n"},
+    "keep": [], "budgetBytes": 19,
+    "requiredBytes": 0, "score": ["a"], "skip": ["b"]
+  },
+  {
+    "name": "treat object properties as ordinary paths",
+    "files": {"__proto__":"one","constructor":"π","k":"K"},
+    "keep": ["__proto__"], "budgetBytes": 48,
+    "requiredBytes": 29, "score": ["k"], "skip": ["constructor"]
+  },
+  {
+    "name": "allow an empty snapshot",
+    "files": {}, "keep": [], "budgetBytes": 1,
+    "requiredBytes": 0, "score": [], "skip": []
+  }
+]

@@ -129,7 +129,7 @@ const SYSTEM_PROMPT = (
  * @property {number} promptTokens
  * @property {number} completionTokens
  * @property {boolean} cached true when this judgment was reused (a cache hit, or a later path in a shared request)
- * @property {'binary' | 'oversize' | 'truncated' | 'ignored' | null} skippedReason
+ * @property {'binary' | 'oversize' | 'truncated' | 'ignored' | 'kept' | 'budget' | null} skippedReason
  *   set when the file was not sent in full. `ignored` is a lockfile or generated path.
  * @property {string | null} error set when the call threw or the answer was empty;
  *   the file is still included
@@ -963,7 +963,7 @@ function decisionFromRecord(path, record, cached) {
 /**
  * @param {string} path
  * @param {'yes' | 'no'} decision
- * @param {'binary' | 'oversize' | 'ignored'} skippedReason
+ * @param {'binary' | 'oversize' | 'ignored' | 'kept' | 'budget'} skippedReason
  * @param {string} reason
  * @returns {RelevanceDecision}
  */
@@ -1220,6 +1220,51 @@ function isFailedOpen(decision) {
 }
 
 /**
+ * @param {Record<string,string>} files
+ * @param {number} budgetBytes
+ * @param {readonly string[]} keep
+ */
+function sourceInputs(files, budgetBytes, keep) {
+  if (!Number.isSafeInteger(budgetBytes) || budgetBytes <= 0) {
+    throw new RangeError('budgetBytes must be a positive safe integer');
+  }
+  if (!Array.isArray(keep)) throw new TypeError('keep must be an array');
+  const entries = Object.entries(files);
+  const sizes = new Map();
+  for (const [path, text] of entries) {
+    if (typeof text !== 'string') throw new TypeError('Source budgets need UTF-8 text files');
+    sizes.set(path, utf8ByteLength(`File: ${path}\nContent:\n`) + utf8ByteLength(text) + 1);
+  }
+  const selected = new Set(keep);
+  for (const path of selected) {
+    if (!sizes.has(path)) throw new RangeError('Required path is outside the input snapshot');
+  }
+  return { entries, sizes, selected };
+}
+
+/**
+ * Avoid classifying pins and individual files that cannot fit beside them.
+ * Pass keepPaths and budgetExclusions to filterRelevant, then selectSources
+ * with the original snapshot, budget and keep list. The optional files
+ * still compete for the remaining space after filtering. No model calls.
+ *
+ * @param {Record<string, string>} files Eligible UTF-8 text snapshot.
+ * @param {{budgetBytes: number, keep?: readonly string[]}} options
+ * @returns {{keepPaths: string[], budgetExclusions: string[], requiredBytes: number}}
+ */
+export function planSourceFilter(files, { budgetBytes, keep = [] }) {
+  const { sizes, selected } = sourceInputs(files, budgetBytes, keep);
+  let requiredBytes = 0;
+  for (const path of selected) requiredBytes += sizes.get(path);
+  if (requiredBytes > budgetBytes) throw new RangeError(`Required files need ${requiredBytes} bytes`);
+  const budgetExclusions = [];
+  for (const [path, size] of sizes) {
+    if (!selected.has(path) && size > budgetBytes - requiredBytes) budgetExclusions.push(path);
+  }
+  return { keepPaths: [...selected], budgetExclusions, requiredBytes };
+}
+
+/**
  * Fit a filtered UTF-8 text snapshot into a generation budget locally.
  * Reserve required paths and uncertain answers first. Rank other yes
  * answers by probability, preserving decision order on ties. Keep complete
@@ -1236,22 +1281,8 @@ function isFailedOpen(decision) {
  * @returns {{files: Record<string, string>, sourceBytes: number}}
  */
 export function selectSources(files, decisions, { budgetBytes, keep = [] }) {
-  if (!Number.isSafeInteger(budgetBytes) || budgetBytes <= 0) {
-    throw new RangeError('budgetBytes must be a positive safe integer');
-  }
-  if (!Array.isArray(keep) || !Array.isArray(decisions)) {
-    throw new TypeError('keep and decisions must be arrays');
-  }
-  const entries = Object.entries(files);
-  const sizes = new Map();
-  for (const [path, text] of entries) {
-    if (typeof text !== 'string') throw new TypeError('selectSources needs UTF-8 text files');
-    sizes.set(path, utf8ByteLength(`File: ${path}\nContent:\n`) + utf8ByteLength(text) + 1);
-  }
-  const selected = new Set(keep);
-  for (const path of selected) {
-    if (!sizes.has(path)) throw new RangeError('Required path is outside the input snapshot');
-  }
+  const { entries, sizes, selected } = sourceInputs(files, budgetBytes, keep);
+  if (!Array.isArray(decisions)) throw new TypeError('decisions must be an array');
   const seen = new Set();
   const ranked = [];
   for (const item of decisions) {
@@ -1338,6 +1369,8 @@ async function cachePut(store, key, record) {
  */
 export const SNAKE_CASE_OPTIONS = Object.freeze({
   api_key: 'use apiKey',
+  keep_paths: 'use keepPaths',
+  budget_exclusions: 'use budgetExclusions',
   base_url: 'use baseUrl',
   max_bytes: 'use maxBytes',
   max_tokens: 'use maxTokens',
@@ -1410,6 +1443,8 @@ function rejectSnakeCaseOptions(opts) {
  * @param {string} [opts.apiKey] `PATCHLING_LLM_API_KEY` when omitted
  * @param {'chat' | 'decisions'} [opts.api] Default chat. Decisions uses OPENAI_API_KEY and the direct OpenAI endpoint.
  * @param {number} [opts.threshold] Keep Decisions scores at or above this threshold (default 0.1).
+ * @param {readonly string[]} [opts.keepPaths] Include exact eligible paths without scoring.
+ * @param {readonly string[]} [opts.budgetExclusions] Skip exact paths too large to fit. See planSourceFilter.
  * @param {string} [opts.baseUrl] `PATCHLING_LLM_BASE_URL` when omitted
  * @param {AbortSignal} [opts.signal] cancels classification and retry waits
  * @param {Function} [opts.callLlm] injectable client (tests)
@@ -1479,6 +1514,37 @@ export async function filterRelevant(files, task, opts = {}) {
   /** @type {PendingFile[]} */
   const pending = [];
   const entries = Object.entries(files);
+  /** @param {string} key @param {readonly string[]} [paths] */
+  function exactPaths(key, paths = []) {
+    if (!Array.isArray(paths)) throw new TypeError(`${key} must be an array of paths`);
+    for (const path of paths) {
+      if (typeof path !== 'string' || !Object.prototype.propertyIsEnumerable.call(files, path)) {
+        throw new RangeError(`${key} requires exact input paths`);
+      }
+    }
+    return new Set(paths);
+  }
+  const keep = exactPaths('keepPaths', opts.keepPaths);
+  const excluded = exactPaths('budgetExclusions', opts.budgetExclusions);
+  for (const path of keep) {
+    if (excluded.has(path)) throw new RangeError('keepPaths and budgetExclusions must be disjoint');
+  }
+
+  // Apply run-local decisions only to otherwise classifiable paths. Never
+  // write them to the shared cache or let a pin override a local exclusion.
+  /** @param {PendingFile} item */
+  function schedule(item) {
+    const { path } = item;
+    if (keep.has(path) || excluded.has(path)) {
+      const made = keep.has(path)
+        ? skipDecision(path, 'yes', 'kept', 'included without a relevance request')
+        : skipDecision(path, 'no', 'budget', 'full source exceeds remaining byte budget');
+      byPath.set(path, made);
+      emit(made);
+    } else {
+      pending.push(item);
+    }
+  }
 
   /**
    * @param {RelevanceDecision} decision
@@ -1517,7 +1583,7 @@ export async function filterRelevant(files, task, opts = {}) {
           : utf8ByteLength(typeof content === 'string' ? content : text);
         const note = 'Note: this file is binary. Its bytes are not shown; judge relevance from the path and this note.';
         const body = `[binary file, ${nbytes} bytes, contents omitted]`;
-        pending.push({ path, body, note, mode: 'binary', skippedReason: 'truncated' });
+        schedule({ path, body, note, mode: 'binary', skippedReason: 'truncated' });
       } else {
         const decision = onBinary === 'include' ? 'yes' : 'no';
         const verb = decision === 'yes' ? 'included' : 'excluded';
@@ -1539,7 +1605,7 @@ export async function filterRelevant(files, task, opts = {}) {
           'Note: this file was truncated to fit the relevance check '
           + `(${nBytes} bytes, ${nTokens} tokens). Judge from the portion shown.`
         );
-        pending.push({ path, body, note, mode: 'truncated', skippedReason: 'truncated' });
+        schedule({ path, body, note, mode: 'truncated', skippedReason: 'truncated' });
       } else {
         const decision = onOversize === 'include' ? 'yes' : 'no';
         const verb = decision === 'yes' ? 'included' : 'excluded';
@@ -1555,7 +1621,13 @@ export async function filterRelevant(files, task, opts = {}) {
       continue;
     }
 
-    pending.push({ path, body: text, note: '', mode: 'full', skippedReason: null });
+    schedule({ path, body: text, note: '', mode: 'full', skippedReason: null });
+  }
+  for (const path of keep) {
+    const item = byPath.get(path);
+    if (item.decision === 'no') {
+      throw new RangeError(`keepPaths cannot override ${item.skippedReason} exclusion`);
+    }
   }
 
   if (store && typeof store.load === 'function') {

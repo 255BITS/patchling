@@ -59,6 +59,24 @@ export function isBinaryContent(content: unknown): boolean;
  */
 export function isIgnoredPath(filePath: string, patterns?: string[]): boolean;
 /**
+ * Avoid classifying pins and individual files that cannot fit beside them.
+ * Pass keepPaths and budgetExclusions to filterRelevant, then selectSources
+ * with the original snapshot, budget and keep list. The optional files
+ * still compete for the remaining space after filtering. No model calls.
+ *
+ * @param {Record<string, string>} files Eligible UTF-8 text snapshot.
+ * @param {{budgetBytes: number, keep?: readonly string[]}} options
+ * @returns {{keepPaths: string[], budgetExclusions: string[], requiredBytes: number}}
+ */
+export function planSourceFilter(files: Record<string, string>, { budgetBytes, keep }: {
+    budgetBytes: number;
+    keep?: readonly string[];
+}): {
+    keepPaths: string[];
+    budgetExclusions: string[];
+    requiredBytes: number;
+};
+/**
  * Fit a filtered UTF-8 text snapshot into a generation budget locally.
  * Reserve required paths and uncertain answers first. Rank other yes
  * answers by probability, preserving decision order on ties. Keep complete
@@ -125,6 +143,8 @@ export function selectSources(files: Record<string, string>, decisions: Readonly
  * @param {string} [opts.apiKey] `PATCHLING_LLM_API_KEY` when omitted
  * @param {'chat' | 'decisions'} [opts.api] Default chat. Decisions uses OPENAI_API_KEY and the direct OpenAI endpoint.
  * @param {number} [opts.threshold] Keep Decisions scores at or above this threshold (default 0.1).
+ * @param {readonly string[]} [opts.keepPaths] Include exact eligible paths without scoring.
+ * @param {readonly string[]} [opts.budgetExclusions] Skip exact paths too large to fit. See planSourceFilter.
  * @param {string} [opts.baseUrl] `PATCHLING_LLM_BASE_URL` when omitted
  * @param {AbortSignal} [opts.signal] cancels classification and retry waits
  * @param {Function} [opts.callLlm] injectable client (tests)
@@ -152,6 +172,8 @@ export function filterRelevant(files: Record<string, string | Uint8Array>, task:
     apiKey?: string;
     api?: "chat" | "decisions";
     threshold?: number;
+    keepPaths?: readonly string[];
+    budgetExclusions?: readonly string[];
     baseUrl?: string;
     signal?: AbortSignal;
     callLlm?: Function;
@@ -288,6 +310,8 @@ export class RelevanceCache {
  */
 export const SNAKE_CASE_OPTIONS: Readonly<{
     api_key: "use apiKey";
+    keep_paths: "use keepPaths";
+    budget_exclusions: "use budgetExclusions";
     base_url: "use baseUrl";
     max_bytes: "use maxBytes";
     max_tokens: "use maxTokens";
@@ -335,7 +359,7 @@ export type RelevanceDecision = {
     /**
      *   set when the file was not sent in full. `ignored` is a lockfile or generated path.
      */
-    skippedReason: "binary" | "oversize" | "truncated" | "ignored" | null;
+    skippedReason: "binary" | "oversize" | "truncated" | "ignored" | "kept" | "budget" | null;
     /**
      * set when the call threw or the answer was empty;
      * the file is still included

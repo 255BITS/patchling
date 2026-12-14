@@ -7,7 +7,7 @@ const yes = async () => ({ choices: [{ message: { content: 'yes' } }], usage: {}
 
 /** Python filter_relevant() options that need JS spelling guidance. */
 const PY_KEYWORDS = [
-  'files', 'task', 'model', 'concurrency', 'cache',
+  'files', 'task', 'model', 'concurrency', 'cache', 'keep_paths', 'budget_exclusions',
   'api_key', 'base_url', 'max_bytes', 'max_tokens', 'on_oversize', 'on_binary',
   'max_output_tokens', 'reasoning_effort', 'skip_patterns', 'max_attempts', 'retry_backoff', 'sleep', 'call_llm',
 ];
