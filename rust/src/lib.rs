@@ -19,6 +19,7 @@ mod blocks;
 pub mod decisions;
 pub mod model;
 mod paths;
+pub mod sources;
 mod unified;
 
 /// A project snapshot with relative, slash-separated filenames and UTF-8 text.

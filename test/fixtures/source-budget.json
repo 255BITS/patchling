@@ -1,0 +1,101 @@
+[
+  {
+    "name": "allow an exact UTF-8 fit",
+    "files": {"界.md":"π\n","👀":"é"},
+    "decisions": [{"path":"界.md","decision":"yes","probability":0.1},{"path":"👀","decision":"yes","probability":0.9}],
+    "keep": [],
+    "budgetBytes": 49,
+    "selected": ["界.md","👀"],
+    "sourceBytes": 49
+  },
+  {
+    "name": "rank by probability before fitting",
+    "files": {"a":"A","b":"B","c":"C"},
+    "decisions": [{"path":"a","decision":"yes","probability":0.2},{"path":"c","decision":"yes","probability":0.3},{"path":"b","decision":"yes","probability":0.4}],
+    "keep": [],
+    "budgetBytes": 38,
+    "selected": ["b","c"],
+    "sourceBytes": 38
+  },
+  {
+    "name": "retain decision order for tied scores",
+    "files": {"x":"X","a":"A"},
+    "decisions": [{"path":"x","decision":"yes","probability":0.1},{"path":"a","decision":"yes","probability":0.1}],
+    "keep": [],
+    "budgetBytes": 19,
+    "selected": ["x"],
+    "sourceBytes": 19
+  },
+  {
+    "name": "retain answer order for unscored chat",
+    "files": {"a":"A","b":"B"},
+    "decisions": [{"path":"b","decision":"yes"},{"path":"a","decision":"yes"}],
+    "keep": [],
+    "budgetBytes": 19,
+    "selected": ["b"],
+    "sourceBytes": 19
+  },
+  {
+    "name": "skip a large file and try two smaller ones",
+    "files": {"a":"aaaaaaaaaaaaaaaaaaaaaaa","b":"B","c":"C"},
+    "decisions": [{"path":"b","decision":"yes","probability":0.4},{"path":"c","decision":"yes","probability":0.3},{"path":"a","decision":"yes","probability":0.8,"skippedReason":"truncated"}],
+    "keep": [],
+    "budgetBytes": 38,
+    "selected": ["b","c"],
+    "sourceBytes": 38
+  },
+  {
+    "name": "reserve a pinned negative and an unclassified pin",
+    "files": {"a":"A","b":"B","c":"C"},
+    "decisions": [{"path":"a","decision":"yes","probability":0.8},{"path":"c","decision":"no","probability":0}],
+    "keep": ["c","b","c"],
+    "budgetBytes": 38,
+    "selected": ["b","c"],
+    "sourceBytes": 38
+  },
+  {
+    "name": "reserve an uncertain file before a high score",
+    "files": {"a":"A","b":"B"},
+    "decisions": [{"path":"a","decision":"yes","probability":1},{"path":"b","decision":"yes","failedOpen":true}],
+    "keep": [],
+    "budgetBytes": 19,
+    "selected": ["b"],
+    "sourceBytes": 19
+  },
+  {
+    "name": "respect policy before positive scores",
+    "files": {"a":"A","b":"B","c":"C"},
+    "decisions": [{"path":"a","decision":"yes","probability":1},{"path":"b","decision":"yes","skippedReason":"oversize"},{"path":"c","decision":"no","skippedReason":"ignored"}],
+    "keep": [],
+    "budgetBytes": 19,
+    "selected": ["b"],
+    "sourceBytes": 19
+  },
+  {
+    "name": "a confident empty result is allowed",
+    "files": {"empty":""},
+    "decisions": [{"path":"empty","decision":"no","probability":0.05}],
+    "keep": [],
+    "budgetBytes": 5,
+    "selected": [],
+    "sourceBytes": 0
+  },
+  {
+    "name": "a truncated positive needs the full body",
+    "files": {"a":"123456","b":"B"},
+    "decisions": [{"path":"b","decision":"yes","probability":0.3},{"path":"a","decision":"yes","probability":0.87,"skippedReason":"truncated"}],
+    "keep": [],
+    "budgetBytes": 24,
+    "selected": ["a"],
+    "sourceBytes": 24
+  },
+  {
+    "name": "preserve a file named like an inherited property",
+    "files": {"__proto__":"\r\n","constructor":""},
+    "decisions": [{"path":"constructor","decision":"yes","probability":0.1},{"path":"__proto__","decision":"yes","probability":1}],
+    "keep": [],
+    "budgetBytes": 28,
+    "selected": ["__proto__"],
+    "sourceBytes": 28
+  }
+]

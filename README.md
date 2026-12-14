@@ -392,6 +392,26 @@ Python (`filter_relevant` in [patchling-py](https://github.com/255BITS/patchling
 
 On one Flask CLI task (2026-12-03, Flask `182ce3d`), `xiaomi/mimo-v2.6-flash` with Python prompt version 3 (patchling-py `7d8231a`) kept 19 of 224 files, including all 3 edit targets (100% recall and 15.8% precision). The filter used 341,519 tokens, 1.031× the 331,234-token full-tree prompt. [Labels, decisions, and method](https://github.com/255BITS/patchling-py/tree/main/bench/relevance#flask-routes-fixture).
 
+### `selectSources(files, decisions, { budgetBytes, keep })`
+
+Use this optional step after filtering to limit how much source text goes into generation. It works offline with chat judgments and Decisions scores. Given the original eligible text snapshot `files` and a filter `result`, you can try different budgets without another request.
+
+```js
+import { buildEnvironment, selectSources } from 'patchling';
+
+const selection = selectSources(files, result.decisions, {
+  keep: ['src/index.js'], // optional, exact input paths
+  budgetBytes: 200_000,
+});
+const environment = buildEnvironment(selection.files);
+```
+
+Apply edits against the full snapshot. Selection reserves space for pinned files, local inclusion rules and uncertain answers. Other yes answers compete in decreasing probability order. Ties follow decision order, and unscored answers rank as zero. A file too large to fit is skipped so a smaller file can still fit. The resulting file map follows the original snapshot order.
+
+Pass the complete decisions array. You can omit an entry for a pinned file if you have already checked that it may be included. A pin cannot override an explicit policy exclusion. Invalid or incomplete input, insufficient space for required files, and a positive selection with no room for any file throw an error. A confident all-no result may be empty.
+
+`selection.sourceBytes` counts the UTF-8 bytes of each `File: <path>\nContent:\n<text>\n` entry, including the final LF reserved by the [Python CLI](https://github.com/255BITS/patchling-py). JavaScript joins the entries with newlines and omits the last LF. The budget covers whole sources even when the filter used previews. Allow room separately for instructions, images and output tokens.
+
 ### `smartapply(diffText, files, opts?) → Promise<{ path: content }>`
 Applies a diff to an in-memory file map with per-file, LLM-assisted conflict resolution (runs files concurrently). Handles creation, modification, and deletion; `<think>…</think>` and reasoning preambles are stripped automatically. Returns a **new** map; deleted files are omitted.
 
@@ -478,7 +498,7 @@ A single blank line and a file with zero bytes remain distinct.
 
 
 ### Other exports
-`parseDiffPerFile`, `buildEnvironment`, `filterRelevant`, `RelevanceCache`, `createMemoryCache`, `parseRelevanceAnswer`, `isBinaryContent`, `isIgnoredPath`, `countTokens`, `formatFilterSummary`, `dumpDecisions`, `PROMPT_VERSION`, `colorCodeDiff`, `swallowReasoning`, `stripBadOutput`, `extractDiffBlocks`, `callLlm`, `resolveApiKey`, `resolveBaseUrl`, `getEnv`, `setEnv`, and the `oauth` namespace.
+`parseDiffPerFile`, `buildEnvironment`, `filterRelevant`, `selectSources`, `RelevanceCache`, `createMemoryCache`, `parseRelevanceAnswer`, `isBinaryContent`, `isIgnoredPath`, `countTokens`, `formatFilterSummary`, `dumpDecisions`, `PROMPT_VERSION`, `colorCodeDiff`, `swallowReasoning`, `stripBadOutput`, `extractDiffBlocks`, `callLlm`, `resolveApiKey`, `resolveBaseUrl`, `getEnv`, `setEnv`, and the `oauth` namespace.
 
 ## Differences from the Python package
 

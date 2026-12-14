@@ -2,6 +2,7 @@
 //! A score never edits a file. Keep the full snapshot for patch application.
 
 use crate::model::OPENAI_MODEL;
+use crate::sources::SourceDecision;
 use serde_json::{json, Value};
 use std::fmt;
 use std::time::Duration;
@@ -45,14 +46,24 @@ pub struct FileScore {
 }
 
 impl FileScore {
-    /// Keep uncertain files. Invalid thresholds also retain the file.
-    pub fn keep(&self, threshold: f64) -> bool {
+    /// Rank a known positive answer for `select_sources`. An uncertain answer
+    /// reserves the file's full size, even when space is tight.
+    pub fn source_decision(&self, threshold: f64) -> SourceDecision {
         match self.probability {
             Some(p) if (0.0..=1.0).contains(&threshold) && (0.0..=1.0).contains(&p) => {
-                p >= threshold
+                if p >= threshold {
+                    SourceDecision::Yes(p)
+                } else {
+                    SourceDecision::No
+                }
             }
-            _ => true,
+            _ => SourceDecision::Required,
         }
+    }
+
+    /// Keep uncertain files. Invalid thresholds also retain the file.
+    pub fn keep(&self, threshold: f64) -> bool {
+        self.source_decision(threshold) != SourceDecision::No
     }
 }
 

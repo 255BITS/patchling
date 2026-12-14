@@ -1206,7 +1206,7 @@ function resolveIgnore(ignore) {
 /**
  * Included without a definitive yes/no: a thrown call, an empty answer, or an
  * ambiguous answer.
- * @param {RelevanceDecision} decision
+ * @param {Partial<RelevanceDecision>} decision
  * @returns {boolean}
  */
 function isFailedOpen(decision) {
@@ -1217,6 +1217,78 @@ function isFailedOpen(decision) {
     decision.reason.startsWith('ambiguous answer; included by default')
     || decision.reason.startsWith('malformed answer; included by default')
   );
+}
+
+/**
+ * Fit a filtered UTF-8 text snapshot into a generation budget locally.
+ * Reserve required paths and uncertain answers first. Rank other yes
+ * answers by probability, preserving decision order on ties. Keep complete
+ * files in the original snapshot order. Each file includes its header
+ * and one LF, matching the Python CLI's --filter-budget-bytes.
+ *
+ * Use the original snapshot for applying edits. A required path can omit
+ * its classification if the caller has already cleared it for inclusion.
+ * An explicit ignore, binary or oversize exclusion cannot be overridden.
+ *
+ * @param {Record<string, string>} files Original eligible text snapshot.
+ * @param {ReadonlyArray<Pick<RelevanceDecision, 'path'|'decision'> & Partial<RelevanceDecision>>} decisions
+ * @param {{budgetBytes: number, keep?: readonly string[]}} options
+ * @returns {{files: Record<string, string>, sourceBytes: number}}
+ */
+export function selectSources(files, decisions, { budgetBytes, keep = [] }) {
+  if (!Number.isSafeInteger(budgetBytes) || budgetBytes <= 0) {
+    throw new RangeError('budgetBytes must be a positive safe integer');
+  }
+  if (!Array.isArray(keep) || !Array.isArray(decisions)) {
+    throw new TypeError('keep and decisions must be arrays');
+  }
+  const entries = Object.entries(files);
+  const sizes = new Map();
+  for (const [path, text] of entries) {
+    if (typeof text !== 'string') throw new TypeError('selectSources needs UTF-8 text files');
+    sizes.set(path, utf8ByteLength(`File: ${path}\nContent:\n`) + utf8ByteLength(text) + 1);
+  }
+  const selected = new Set(keep);
+  for (const path of selected) {
+    if (!sizes.has(path)) throw new RangeError('Required path is outside the input snapshot');
+  }
+  const seen = new Set();
+  const ranked = [];
+  for (const item of decisions) {
+    const { path, decision, probability, skippedReason } = item;
+    if (!sizes.has(path) || seen.has(path)) {
+      throw new RangeError('Unknown or duplicate decision path');
+    }
+    seen.add(path);
+    if (decision !== 'yes' && decision !== 'no') throw new TypeError('Expected a yes or no decision');
+    if (probability !== undefined && !validProbability(probability)) {
+      throw new RangeError('probability must be between 0 and 1');
+    }
+    const policy = skippedReason != null && skippedReason !== 'truncated';
+    if (policy && decision === 'no') {
+      if (selected.has(path)) throw new RangeError('Cannot require a path excluded by policy');
+    } else if (policy || isFailedOpen(item)) {
+      selected.add(path);
+    } else if (decision === 'yes' && !selected.has(path)) {
+      ranked.push({ path, rank: probability ?? 0 });
+    }
+  }
+  let sourceBytes = 0;
+  for (const [path, size] of sizes) {
+    if (selected.has(path)) sourceBytes += size;
+    else if (!seen.has(path)) throw new RangeError('Missing a decision for an optional path');
+  }
+  if (sourceBytes > budgetBytes) {
+    throw new RangeError(`Required files need ${sourceBytes} bytes`);
+  }
+  for (const { path } of ranked.sort((a, b) => b.rank - a.rank)) {
+    const size = sizes.get(path);
+    if (sourceBytes + size > budgetBytes) continue;
+    selected.add(path);
+    sourceBytes += size;
+  }
+  if (ranked.length && !selected.size) throw new RangeError('No relevant file fits');
+  return { files: Object.fromEntries(entries.filter(([path]) => selected.has(path))), sourceBytes };
 }
 
 /**
