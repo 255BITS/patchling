@@ -120,6 +120,36 @@ The default threshold is 0.1. Refusals and malformed predicates have
 `probability: None` and are kept. Handle HTTP, transport and decoding errors
 before proceeding. Rust leaves batching, caching and retries to the caller.
 
+## Fit whole files into a source budget
+
+`select_sources` is local and works without `http`. Pass one decision for
+each eligible UTF-8 text file. Pins may skip classification if you already
+checked that the file may be included. When using OpenAI Decisions, call
+`score.source_decision(DEFAULT_THRESHOLD)` to convert a file score and
+reserve space for uncertain answers.
+
+```rust
+use patchling::{Files, model::build_environment, sources::{select_sources, SourceDecision}};
+let files = Files::from([
+    ("main.rs".into(), "fn main() {}".into()),
+    ("lib.rs".into(), "pub mod utils;".into()),
+]);
+let answers = [("lib.rs", SourceDecision::Yes(0.7))];
+let selection = select_sources(&files, &answers, &["main.rs"], 64)?;
+let environment = build_environment(&selection.files);
+assert_eq!(selection.source_bytes, environment.len() + 1);
+assert!(!selection.files.contains_key("lib.rs"));
+# Ok::<(), patchling::sources::SelectionError>(())
+```
+
+Pins and `Required` files come first. A pin can override `No` but cannot
+override `Excluded`. Optional yes answers are ranked by decreasing score
+with stable ties. Use `Yes(0.0)` for an unscored positive. Large files can
+be skipped in favor of smaller ones. The byte count includes headers and
+one newline per file, matching the Python CLI. `build_environment` omits
+the last newline. Keep space for the task and output separately. Apply any
+edits against the full original snapshot.
+
 ## Verify
 
 Run these commands from this directory in the repository checkout. The

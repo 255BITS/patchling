@@ -59,6 +59,29 @@ export function isBinaryContent(content: unknown): boolean;
  */
 export function isIgnoredPath(filePath: string, patterns?: string[]): boolean;
 /**
+ * Fit a filtered UTF-8 text snapshot into a generation budget locally.
+ * Reserve required paths and uncertain answers first. Rank other yes
+ * answers by probability, preserving decision order on ties. Keep complete
+ * files in the original snapshot order. Each file includes its header
+ * and one LF, matching the Python CLI's --filter-budget-bytes.
+ *
+ * Use the original snapshot for applying edits. A required path can omit
+ * its classification if the caller has already cleared it for inclusion.
+ * An explicit ignore, binary or oversize exclusion cannot be overridden.
+ *
+ * @param {Record<string, string>} files Original eligible text snapshot.
+ * @param {ReadonlyArray<Pick<RelevanceDecision, 'path'|'decision'> & Partial<RelevanceDecision>>} decisions
+ * @param {{budgetBytes: number, keep?: readonly string[]}} options
+ * @returns {{files: Record<string, string>, sourceBytes: number}}
+ */
+export function selectSources(files: Record<string, string>, decisions: ReadonlyArray<Pick<RelevanceDecision, "path" | "decision"> & Partial<RelevanceDecision>>, { budgetBytes, keep }: {
+    budgetBytes: number;
+    keep?: readonly string[];
+}): {
+    files: Record<string, string>;
+    sourceBytes: number;
+};
+/**
  * Ask a cheap model which files are relevant to `task`.
  *
  * `files` is a `{ path: content }` map (string or byte array). The returned
