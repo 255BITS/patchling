@@ -100,6 +100,8 @@ export function isIgnoredPath(filePath: string, patterns?: string[]): boolean;
  *   An array replaces the default list.
  * @param {(decision: RelevanceDecision) => void} [opts.onDecision] called as each file finishes (completion order)
  * @param {string} [opts.apiKey] `PATCHLING_LLM_API_KEY` when omitted
+ * @param {'chat' | 'decisions'} [opts.api] Default chat. Decisions uses OPENAI_API_KEY and the direct OpenAI endpoint.
+ * @param {number} [opts.threshold] Keep Decisions scores at or above this threshold (default 0.1).
  * @param {string} [opts.baseUrl] `PATCHLING_LLM_BASE_URL` when omitted
  * @param {AbortSignal} [opts.signal] cancels classification and retry waits
  * @param {Function} [opts.callLlm] injectable client (tests)
@@ -125,6 +127,8 @@ export function filterRelevant(files: Record<string, string | Uint8Array>, task:
     ignore?: boolean | string[] | null;
     onDecision?: (decision: RelevanceDecision) => void;
     apiKey?: string;
+    api?: "chat" | "decisions";
+    threshold?: number;
     baseUrl?: string;
     signal?: AbortSignal;
     callLlm?: Function;
@@ -277,6 +281,10 @@ export const SNAKE_CASE_OPTIONS: Readonly<{
     retry_base_ms: "use retryBaseMs";
 }>;
 export type RelevanceDecision = {
+    /**
+     * GPT-6 Luna predicate score for a valid Decisions answer
+     */
+    probability?: number;
     path: string;
     /**
      * `yes` files go on to generateDiff.
@@ -353,6 +361,10 @@ export type FilterRelevantResult = {
  * Record stored in a cache. Snake_case so a JSON file matches the Python cache.
  */
 export type RelevanceCacheRecord = {
+    /**
+     * predicate score, threshold independent
+     */
+    probability?: number;
     decision: "yes" | "no";
     reason?: string;
     raw?: string | null;

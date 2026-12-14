@@ -19,6 +19,15 @@ does not move the file. Create a new cache when switching projects. If
 multiple processes share a cache, give them the same absolute path and
 reserve the adjacent `.lock` directory for their claims.
 
+## OpenAI Decisions predicates
+
+The opt-in predicate request uses prompt version `openai-decisions-v1`,
+model `gpt-6-luna`, zero output budget and an empty reasoning effort.
+Valid records include a numeric `probability` from 0 through 1. Both runtimes
+derive the decision from that probability and the current threshold on every
+read. Invalid or missing probabilities are cache misses. Changing only the
+threshold does not require calling the provider again.
+
 ## Reasoning effort
 
 Both filters and their cache key helpers choose `none` for
