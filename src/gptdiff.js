@@ -147,6 +147,7 @@ function usageFrom(response) {
  * @param {string} model
  * @param {object} [opts]
  * @param {number} [opts.temperature]
+ * @param {string | null} [opts.reasoningEffort] Optional reasoning effort for generation
  * @param {number} [opts.maxTokens]
  * @param {string} [opts.apiKey]
  * @param {string} [opts.baseUrl]
@@ -200,6 +201,7 @@ export async function callLlmForDiff(systemPrompt, userPrompt, filesContent, mod
     maxTokens,
     temperature,
     budgetTokens,
+    ...(opts.reasoningEffort != null ? { reasoningEffort: opts.reasoningEffort } : {}),
     onToken: tokensUntilAbort(onToken, opts.signal),
   }));
 
@@ -221,6 +223,7 @@ export async function callLlmForDiff(systemPrompt, userPrompt, filesContent, mod
  * @param {object} [opts]
  * @param {string} [opts.model]
  * @param {number} [opts.temperature]
+ * @param {string | null} [opts.reasoningEffort] Generation only, e.g. "xhigh" on GPT-6.3 Astra
  * @param {number} [opts.maxTokens]
  * @param {string} [opts.apiKey]
  * @param {string} [opts.baseUrl]
@@ -252,6 +255,7 @@ export async function generateDiff(environment, goal, opts = {}) {
     model,
     {
       temperature: opts.temperature ?? 1.0,
+      reasoningEffort: opts.reasoningEffort,
       // No default cap: let the model emit its full diff (avoids silent truncation
       // that produces an unparseable diff). Callers may still pass an explicit maxTokens.
       maxTokens: opts.maxTokens ?? null,
@@ -284,6 +288,7 @@ export async function generateDiff(environment, goal, opts = {}) {
  * @param {string} [opts.apiKey]
  * @param {string} [opts.baseUrl]
  * @param {boolean} [opts.windowed] the supplied text is a hunk neighborhood
+ * @param {string | null} [opts.reasoningEffort] Optional reasoning effort for this repair
  * @param {string} [opts.extraPrompt] appended to the user prompt
  * @param {number} [opts.maxTokens]
  * @param {(text: string) => void} [opts.onToken] stream callback, called once
@@ -331,6 +336,7 @@ ${fileDiff}
     messages,
     maxTokens,
     temperature: 0.0,
+    ...(opts.reasoningEffort != null ? { reasoningEffort: opts.reasoningEffort } : {}),
     onToken: tokensUntilAbort(onToken, opts.signal),
   }));
   return assistantText(response);
@@ -379,6 +385,7 @@ export async function callLlmForApplyWithThink(filePath, originalContent, fileDi
  * @param {string} [opts.apiKey]
  * @param {string} [opts.baseUrl]
  * @param {number} [opts.maxTokens]
+ * @param {string | null} [opts.reasoningEffort] Effort for model-assisted repairs only
  * @param {boolean} [opts.forceLlm] skip the deterministic fast path
  * @param {(text: string, path: string) => void} [opts.onToken] stream
  *   callback for LLM-resolved files. Files are processed concurrently, so
@@ -446,6 +453,7 @@ async function runSmartapply(diffText, files, opts, detailed) {
     apiKey: opts.apiKey,
     baseUrl: opts.baseUrl,
     maxTokens: opts.maxTokens,
+    ...(opts.reasoningEffort != null ? { reasoningEffort: opts.reasoningEffort } : {}),
     callLlmForApply: opts.callLlmForApply,
   };
 

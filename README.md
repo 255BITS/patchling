@@ -50,6 +50,27 @@ console.log(diff, preview['greet.py']);
 
 Review the resulting text before accepting a model repair. Use `applyDiff` for a strictly local attempt and [`smartapplyDetailed`](#smartapplydetaileddifftext-files-opts) for per-file outcomes.
 
+### Direct OpenAI from Node
+
+Set `OPENAI_API_KEY` on the server. Pass `openAIOptions()` to each operation
+that should use OpenAI. It selects `https://api.openai.com/v1` and defaults to
+`gpt-6-luna`. The options contain a secret. Keep them out of logs and browser bundles.
+
+```js
+import { buildEnvironment, generateDiff, openAIOptions, smartapply } from 'patchling';
+
+const files = { 'greeting.txt': 'Hello!\n' };
+const generate = openAIOptions({ model: 'gpt-6.3-astra', reasoningEffort: 'xhigh' });
+const repair = openAIOptions({ reasoningEffort: 'none' });
+const diff = await generateDiff(buildEnvironment(files), 'Translate into French', generate);
+const preview = await smartapply(diff, files, repair);
+```
+
+You can pass separate options to `filterRelevant` and `smartapplyDetailed` too.
+Local matches still avoid a repair request. Choose an effort supported by the
+selected model. Setting `OPENAI_API_KEY` alone leaves the NanoGPT defaults intact.
+See the [Rust example](rust/MODELS.md#direct-openai) for native applications.
+
 ### Browser and development setup
 
 Use the package name with a bundler or an import map. For a direct CDN import, copy the pinned URL from [Docs & install](https://patchling.app/#get). Browser bundles work without Node shims for the optional disk cache.

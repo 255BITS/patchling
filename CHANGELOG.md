@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+- Added `openAIOptions` for direct OpenAI calls in JavaScript and independent `reasoningEffort` settings for generation and repair.
+- Added Rust HTTP helpers for direct OpenAI, reasoning effort, output limits and timeouts. The example supports `--live --openai`. NanoGPT remains the default in both runtimes.
+
 ## [0.3.5] — 2026-12-13
 
 - Switched the generation, repair and filter defaults to `tencent/hy4-flash`. Explicit model choices still take precedence. The playground includes Qwen4 35B A3B and Inkling 2 Mini presets. The Rust example follows the same default.
