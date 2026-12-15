@@ -71,6 +71,34 @@ Local matches still avoid a repair request. Choose an effort supported by the
 selected model. Setting `OPENAI_API_KEY` alone leaves the NanoGPT defaults intact.
 See the [Rust example](rust/MODELS.md#direct-openai) for native applications.
 
+### Background proposals
+
+For a generation that might outlast one connection, add `openAIBackground: {}`
+to the options for `generateDiff`. This sends one OpenAI Responses request and
+polls the same ID until completion. Use the returned diff with the normal
+review or apply flow. Filtering and repair ignore this setting.
+
+```js
+import { buildEnvironment, generateDiff, openAIOptions } from 'patchling';
+
+const diff = await generateDiff(buildEnvironment({ 'a.txt': 'Hello!\n' }), 'Translate into French', {
+  ...openAIOptions({ model: 'gpt-6.3-astra', reasoningEffort: 'xhigh' }),
+  openAIBackground: { completionWindow: '2h' },
+});
+```
+
+Use `soonest` (default) for a regular job. The `2h` and `8h` targets select
+Standard processing for [eligible discounted requests](https://developers.openai.com/api/docs/guides/background).
+The default deadline covers submission and polling for the selected window
+plus 30 minutes. Set `openAIBackground.timeoutMs` to override the entire deadline.
+The example requires direct OpenAI credentials on the server. Background mode
+does not accept `onToken` or a custom `callLlm`.
+
+OpenAI temporarily stores responses for polling, even with `store: false`.
+An abort signal or timeout stops the local wait. A paid proposal may still
+be running. Starting generation again submits a new request. Patchling never
+repeats the POST or falls back to another tier.
+
 ### Browser and development setup
 
 Use the package name with a bundler or an import map. For a direct CDN import, copy the pinned URL from [Docs & install](https://patchling.app/#get). Browser bundles work without Node shims for the optional disk cache.

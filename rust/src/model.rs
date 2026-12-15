@@ -4,6 +4,11 @@
 use crate::Files;
 use std::fmt;
 
+#[cfg(feature = "http")]
+mod background;
+#[cfg(feature = "http")]
+pub use background::{openai_background_completion, CompletionWindow};
+
 pub const DEFAULT_MODEL: &str = "tencent/hy4-flash";
 pub const DEFAULT_BASE_URL: &str = "https://nano-gpt.com/api/v1/";
 /// The direct OpenAI example's opt-in model. The default provider is NanoGPT.

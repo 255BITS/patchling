@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Added optional OpenAI background proposals to JavaScript `generateDiff` and Rust `model::openai_background_completion`. Choose the default polling window or a two-hour or eight-hour target. Filtering, repair and NanoGPT defaults are unchanged.
 - Added `planSourceFilter` in JavaScript and `sources::plan_source_filter` in Rust. Skip relevance requests for pinned files and files too large to fit alongside them.
 - Added local source budgets with `selectSources` in JavaScript and `sources::select_sources` in Rust. Pin required files, keep uncertain answers and fit whole files by relevance score without another request.
 - Added opt-in OpenAI Decisions file scores to JavaScript and Rust. JavaScript shares cached scores with Python and can change the threshold offline.

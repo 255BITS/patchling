@@ -73,3 +73,33 @@ In library code, supply the model in `DiffRequest` and pass a key directly to
 limit to `max_completion_tokens` for direct GPT-6 requests. For a different API
 root, use `chat_completion_with_options`. The original `chat_completion` function
 keeps its existing signature and request format.
+
+### Background proposals
+
+Use the `http` feature for a blocking proposal that polls one OpenAI response.
+Pass `CompletionWindow::Soonest` for regular processing. The `TwoHours` and
+`EightHours` variants request Standard processing with a
+[discounted target on eligible models](https://developers.openai.com/api/docs/guides/background).
+
+```rust,no_run
+# #[cfg(not(feature = "http"))]
+# fn main() {}
+# #[cfg(feature = "http")]
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    use patchling::model::{generate_diff, openai_background_completion, ChatOptions, CompletionWindow};
+    let key = std::env::var("OPENAI_API_KEY")?;
+    let options = ChatOptions { reasoning_effort: Some("xhigh"), ..Default::default() };
+    let diff = generate_diff("File: a.txt\nContent:\nHello!", "Translate into French",
+        Some("gpt-6.3-astra"), |request| {
+            openai_background_completion(request, &key, options, CompletionWindow::TwoHours)
+        })?;
+    println!("{diff}");
+    Ok(())
+}
+```
+
+`ChatOptions.timeout` covers both submission and polling. It defaults to the
+window plus 30 minutes. OpenAI temporarily retains response data even with
+`store: false`. A transport failure or deadline can leave a paid job running.
+The client retries transient reads of the same response and never resubmits
+the proposal. Calling it again creates a new request.
