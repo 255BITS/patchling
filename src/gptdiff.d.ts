@@ -84,6 +84,8 @@ export function callLlmForDiff(systemPrompt: string, userPrompt: string, filesCo
  * @param {number} [opts.maxTokens]
  * @param {string} [opts.apiKey]
  * @param {string} [opts.baseUrl]
+ * @param {{completionWindow?: 'soonest'|'2h'|'8h', timeoutMs?: number}} [opts.openAIBackground]
+ *   Poll one OpenAI proposal. Requires direct openAIOptions(). Stopping can leave a paid request running.
  * @param {string} [opts.prepend]    text prepended to the system prompt
  * @param {number} [opts.budgetTokens]
  * @param {Array}  [opts.images]
@@ -107,6 +109,10 @@ export function generateDiff(environment: string, goal: string, opts?: {
     maxTokens?: number;
     apiKey?: string;
     baseUrl?: string;
+    openAIBackground?: {
+        completionWindow?: "soonest" | "2h" | "8h";
+        timeoutMs?: number;
+    };
     prepend?: string;
     budgetTokens?: number;
     images?: any[];

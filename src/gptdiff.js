@@ -31,6 +31,7 @@ import { isParsedEditBlock, readEditBlocks } from './editblocks.js';
 import { diffToolPrompt, applySystemPrompt, applyRegionPrompt, applyReminder, modelUserPrompt } from './prompts.js';
 import { repairWithWindows } from './repair-window.js';
 import { getEnv, DEFAULT_MODEL } from './env.js';
+import { backgroundClient } from './background.js';
 import { countTokens } from './filter.js';
 
 /**
@@ -227,6 +228,8 @@ export async function callLlmForDiff(systemPrompt, userPrompt, filesContent, mod
  * @param {number} [opts.maxTokens]
  * @param {string} [opts.apiKey]
  * @param {string} [opts.baseUrl]
+ * @param {{completionWindow?: 'soonest'|'2h'|'8h', timeoutMs?: number}} [opts.openAIBackground]
+ *   Poll one OpenAI proposal. Requires direct openAIOptions(). Stopping can leave a paid request running.
  * @param {string} [opts.prepend]    text prepended to the system prompt
  * @param {number} [opts.budgetTokens]
  * @param {Array}  [opts.images]
@@ -264,7 +267,7 @@ export async function generateDiff(environment, goal, opts = {}) {
       budgetTokens: opts.budgetTokens ?? null,
       images: opts.images ?? null,
       onToken: opts.onToken ?? null,
-      callLlm: opts.callLlm,
+      callLlm: opts.openAIBackground == null ? opts.callLlm : backgroundClient(opts),
       signal: opts.signal,
     },
   );
