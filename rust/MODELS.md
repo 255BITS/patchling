@@ -81,10 +81,12 @@ Pass `CompletionWindow::Soonest` for regular processing. The `TwoHours` and
 `EightHours` variants request Standard processing with a
 [discounted target on eligible models](https://developers.openai.com/api/docs/guides/background).
 
-```rust
-use patchling::model::{generate_diff, openai_background_completion, ChatOptions, CompletionWindow};
-
+```rust,no_run
+# #[cfg(not(feature = "http"))]
+# fn main() {}
+# #[cfg(feature = "http")]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    use patchling::model::{generate_diff, openai_background_completion, ChatOptions, CompletionWindow};
     let key = std::env::var("OPENAI_API_KEY")?;
     let options = ChatOptions { reasoning_effort: Some("xhigh"), ..Default::default() };
     let diff = generate_diff("File: a.txt\nContent:\nHello!", "Translate into French",
