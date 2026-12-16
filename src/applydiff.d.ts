@@ -10,8 +10,8 @@
  * @throws {SyntaxError} for ambiguous Git paths, unsupported operations or malformed envelopes
  */
 export function parseDiffPerFile(diffText: string): Array<[string, string]>;
-/** @param {string} diffText @returns {Array<[string,string[]]>} */
-export function parsePatchGroups(diffText: string): Array<[string, string[]]>;
+/** @param {string} diffText @param {boolean} [anchored] @returns {Array<[string,string[]]>} */
+export function parsePatchGroups(diffText: string, anchored?: boolean): Array<[string, string[]]>;
 /**
  * Apply a single-file unified diff or edit block to `originalContent`.
  *
@@ -40,7 +40,31 @@ export function isDeletionPatch(patch: string): boolean;
  * @param {string} patch
  * @returns {'apply' | 'keep' | 'delete' | 'conflict'}
  */
-export function fileOperation(original: string | undefined, patch: string): "apply" | "keep" | "delete" | "conflict";
+export function fileOperation(original: string | undefined, patch: string, anchored?: boolean): "apply" | "keep" | "delete" | "conflict";
+/** @param {string} source @param {string} patch @returns {string | null} */
+export function anchoredUpdate(source: string, patch: string): string | null;
+/**
+ * Apply a proposal offline using unique, ordered anchors, exact deletions,
+ * narrowly recognized comment gaps and complete postimages. No model calls.
+ * @param {string} diffText
+ * @param {Record<string, string>} files
+ * @returns {Record<string, string>} A new map. The input is never mutated.
+ * @throws {SyntaxError} on a malformed, unsafe, ambiguous or unresolved edit
+ */
+export function applyAnchored(diffText: string, files: Record<string, string>): Record<string, string>;
+/**
+ * @typedef {{files: Record<string, string>, staged: Record<string, string>,
+ *   pending: string[], hunks: import('./anchored.js').HunkDecision[]}} AnchoredPlan
+ */
+/**
+ * Preview independently matched hunks without publishing a partial file.
+ * Only the hunk records omit source and proposal text. Keep both maps private.
+ * @param {string} diffText
+ * @param {Record<string, string>} files
+ * @returns {AnchoredPlan}
+ * @throws {SyntaxError} on malformed input, unsafe paths or file operation conflicts
+ */
+export function planAnchored(diffText: string, files: Record<string, string>): AnchoredPlan;
 /**
  * Apply a unified diff or path-labelled edit blocks to an in-memory file map.
  *
@@ -124,6 +148,12 @@ export function applyAdaptedIdentifiers(originalContent: string, patch: string):
  * @returns {string | null}
  */
 export function applyChangesOnly(original: string, patch: string): string | null;
+export type AnchoredPlan = {
+    files: Record<string, string>;
+    staged: Record<string, string>;
+    pending: string[];
+    hunks: import("./anchored.js").HunkDecision[];
+};
 export type LocatedLine = {
     text: string;
     source: number;

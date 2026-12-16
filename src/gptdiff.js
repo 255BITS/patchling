@@ -7,7 +7,9 @@
  */
 
 import { mapLimit, throwIfAborted, withSignal } from './async.js';
+import { safePath } from './anchored.js';
 import {
+  anchoredUpdate,
   parsePatchGroups,
   applyPatchToFile,
   fileOperation,
@@ -390,6 +392,7 @@ export async function callLlmForApplyWithThink(filePath, originalContent, fileDi
  * @param {number} [opts.maxTokens]
  * @param {string | null} [opts.reasoningEffort] Effort for model-assisted repairs only
  * @param {boolean} [opts.forceLlm] skip the deterministic fast path
+ * @param {boolean} [opts.anchoredContext] try unique comment gaps and complete postimages before repair
  * @param {(text: string, path: string) => void} [opts.onToken] stream
  *   callback for LLM-resolved files. Files are processed concurrently, so
  *   token calls for different files interleave; the second argument is the
@@ -435,7 +438,7 @@ async function runSmartapply(diffText, files, opts, detailed) {
   }
   let parsedDiffs;
   try {
-    parsedDiffs = parsePatchGroups(diffText);
+    parsedDiffs = parsePatchGroups(diffText, opts.anchoredContext);
   } catch (error) {
     if (error instanceof SyntaxError) throw new SmartApplyError('smartapply: ' + error.message);
     throw error;
@@ -462,7 +465,8 @@ async function runSmartapply(diffText, files, opts, detailed) {
 
   /** @returns {Promise<SmartApplySuccessStatus>} */
   async function applyFile(path, patch) {
-    const action = fileOperation(result.get(path), patch);
+    if (opts.anchoredContext && !safePath(path)) throw new SmartApplyError('Unsafe patch path');
+    const action = fileOperation(result.get(path), patch, opts.anchoredContext);
     if (action === 'conflict') {
       throw new SmartApplyError(`smartapply: creation or deletion conflicts with current contents of ${JSON.stringify(path)}`);
     }
@@ -479,6 +483,21 @@ async function runSmartapply(diffText, files, opts, detailed) {
       throw new SmartApplyError(`smartapply: SEARCH did not identify a unique target in ${path}`);
     }
     if (!opts.forceLlm) {
+      // Check for competing spans and complete postimages before a legacy
+      // matcher can choose a nearby copy or duplicate an insertion.
+      if (opts.anchoredContext && !block && result.has(path)) {
+        let anchored;
+        try {
+          anchored = anchoredUpdate(original, patch);
+        } catch (error) {
+          if (!(error instanceof SyntaxError)) throw error;
+          throw new SmartApplyError(path + ': ' + error.message);
+        }
+        if (anchored !== null) {
+          result.set(path, anchored);
+          return anchored === clean ? 'clean' : 'adapted';
+        }
+      }
       if (clean !== null) {
         result.set(path, clean);
         return 'clean';

@@ -14,6 +14,13 @@ runs:
     - name: Compare deterministic apply and smartapply fallback
       run: python js/benchmark/differential.py
       shell: bash
+    - name: Check the anchored matcher contract on both checkouts
+      if: ${{ hashFiles('python/tests/fixtures/anchored-recovery.json') != '' }}
+      shell: bash
+      run: |
+        cmp js/test/fixtures/anchored-recovery.json python/tests/fixtures/anchored-recovery.json
+        node --import ./js/test/setup.js --test js/test/anchored-recovery.test.js
+        python -m pytest -q python/tests/test_anchored_recovery.py
     - name: Run the prompt and relevance contracts in JS and Python
       shell: bash
       run: |

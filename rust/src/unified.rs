@@ -1,6 +1,9 @@
 use crate::PatchError::{self, Invalid};
 use crate::{append, paths, rows, Files, Mode, Row};
 
+pub(crate) mod anchored;
+use anchored::Trace;
+
 #[derive(Clone, Copy, PartialEq)]
 enum Change {
     Create,
@@ -14,7 +17,15 @@ struct Section {
     literal: bool,
 }
 
-pub fn apply(diff: &str, files: &mut Files, mode: Mode) -> Result<(), PatchError> {
+pub fn apply(
+    diff: &str,
+    files: &mut Files,
+    mode: Mode,
+    mut trace: Option<&mut Trace>,
+) -> Result<(), PatchError> {
+    if mode == Mode::Anchored && !diff.contains('\n') && diff.contains('\r') {
+        return apply(&diff.replace('\r', "\n"), files, mode, trace);
+    }
     let crlf = diff
         .split_once('\n')
         .is_some_and(|(first, _)| first.ends_with('\r'));
@@ -30,7 +41,7 @@ pub fn apply(diff: &str, files: &mut Files, mode: Mode) -> Result<(), PatchError
         .collect();
     let mut input = &lines[..];
     if input.first() == Some(&"*** Begin Patch") {
-        return envelopes(input, files, mode);
+        return envelopes(input, files, mode, trace);
     }
     while !input.is_empty() {
         let Section {
@@ -40,12 +51,19 @@ pub fn apply(diff: &str, files: &mut Files, mode: Mode) -> Result<(), PatchError
         } = section(&mut input)?;
         let mut hunks = Vec::new();
         while input.first().is_some_and(|s| s.starts_with("@@")) {
-            hunks.push(Hunk::read(&mut input)?);
+            let recount = mode == Mode::Anchored && change != Change::Delete && !literal;
+            hunks.push(Hunk::read(&mut input, recount, change == Change::Create)?);
         }
-        let replay_mode = if literal { Mode::Literal } else { mode };
+        let replay_mode = match (literal, mode) {
+            (true, Mode::Anchored) => Mode::AnchoredLiteral,
+            (true, _) => Mode::Literal,
+            (false, mode) => mode,
+        };
+        let blocked = trace.as_deref_mut().is_some_and(|t| t.begin(&path));
         match change {
-            Change::Create => create(files, &path, replay("", &hunks, &path, Mode::Exact)?)?,
-            Change::Update => update(files, &path, &hunks, replay_mode)?,
+            Change::Update => update(files, &path, &hunks, replay_mode, trace.as_deref_mut())?,
+            _ if blocked => (),
+            Change::Create => create(files, &path, replay("", &hunks, &path, Mode::Exact, None)?)?,
             Change::Delete => delete(files, &path, &hunks, literal)?,
         }
         while input.first() == Some(&"") {
@@ -84,7 +102,7 @@ fn delete(
         if !rest.is_empty() {
             return Err(incomplete());
         }
-    } else if !hunks.is_empty() && !replay(original, hunks, path, Mode::Exact)?.is_empty() {
+    } else if !hunks.is_empty() && !replay(original, hunks, path, Mode::Exact, None)?.is_empty() {
         return Err(incomplete());
     }
     files.remove(path);
@@ -102,18 +120,29 @@ fn create(files: &mut Files, path: &str, text: String) -> Result<(), PatchError>
     Ok(())
 }
 
-fn update(files: &mut Files, path: &str, hunks: &[Hunk<'_>], mode: Mode) -> Result<(), PatchError> {
+fn update(
+    files: &mut Files,
+    path: &str,
+    hunks: &[Hunk<'_>],
+    mode: Mode,
+    trace: Option<&mut Trace>,
+) -> Result<(), PatchError> {
     if hunks.is_empty() {
         return Err(Invalid("update without hunks"));
     }
     let original = files
         .get_mut(path)
         .ok_or_else(|| PatchError::MissingFile(path.to_owned()))?;
-    *original = replay(original, hunks, path, mode)?;
+    *original = replay(original, hunks, path, mode, trace)?;
     Ok(())
 }
 
-fn envelopes(mut input: &[&str], files: &mut Files, mode: Mode) -> Result<(), PatchError> {
+fn envelopes(
+    mut input: &[&str],
+    files: &mut Files,
+    mode: Mode,
+    mut trace: Option<&mut Trace>,
+) -> Result<(), PatchError> {
     while !input.is_empty() {
         if take(&mut input)? != "*** Begin Patch" {
             return Err(Invalid("expected Begin Patch"));
@@ -134,6 +163,7 @@ fn envelopes(mut input: &[&str], files: &mut Files, mode: Mode) -> Result<(), Pa
             let count = input.iter().take_while(|s| !s.starts_with("*** ")).count();
             let (body, rest) = input.split_at(count);
             input = rest;
+            let blocked = trace.as_deref_mut().is_some_and(|t| t.begin(path));
             match op {
                 "*** Add" => {
                     let mut text = String::new();
@@ -144,10 +174,14 @@ fn envelopes(mut input: &[&str], files: &mut Files, mode: Mode) -> Result<(), Pa
                         );
                         text.push('\n');
                     }
-                    create(files, path, text)?;
+                    if !blocked {
+                        create(files, path, text)?;
+                    }
                 }
                 "*** Delete" if body.is_empty() => {
-                    files.remove(path);
+                    if !blocked {
+                        files.remove(path);
+                    }
                 }
                 "*** Update" => {
                     let mut normalized = Vec::new();
@@ -164,9 +198,9 @@ fn envelopes(mut input: &[&str], files: &mut Files, mode: Mode) -> Result<(), Pa
                     let mut remaining = &normalized[..];
                     let mut hunks = Vec::new();
                     while !remaining.is_empty() {
-                        hunks.push(Hunk::read(&mut remaining)?);
+                        hunks.push(Hunk::read(&mut remaining, mode == Mode::Anchored, false)?);
                     }
-                    update(files, path, &hunks, mode)?;
+                    update(files, path, &hunks, mode, trace.as_deref_mut())?;
                     if input.first() == Some(&"*** End of File") {
                         take(&mut input)?;
                     }
@@ -259,13 +293,14 @@ struct Op<'a> {
 
 struct Hunk<'a> {
     hint: Option<usize>,
+    ranges: Option<[[usize; 2]; 2]>,
     ops: Vec<Op<'a>>,
 }
 
 fn range(raw: &str) -> Result<(usize, usize), PatchError> {
     let (start, count) = raw.split_once(',').unwrap_or((raw, "1"));
     let number = |s: &str| {
-        if !s.bytes().all(|b| b.is_ascii_digit()) {
+        if s.len() > 32 || !s.bytes().all(|b| b.is_ascii_digit()) {
             return Err(Invalid("bad hunk range"));
         }
         s.parse::<usize>().map_err(|_| Invalid("bad hunk range"))
@@ -279,9 +314,10 @@ fn range(raw: &str) -> Result<(usize, usize), PatchError> {
 }
 
 impl<'a> Hunk<'a> {
-    fn read(lines: &mut &[&'a str]) -> Result<Self, PatchError> {
+    fn read(lines: &mut &[&'a str], recount: bool, create: bool) -> Result<Self, PatchError> {
         let header = take(lines)?;
         let mut hint = None;
+        let mut ranges = None;
         let mut counts = None;
         if header != "@@" {
             let (old, new) = header
@@ -289,16 +325,40 @@ impl<'a> Hunk<'a> {
                 .and_then(|s| s.split_once(" @@"))
                 .and_then(|(ranges, _)| ranges.split_once(" +"))
                 .ok_or(Invalid("bad hunk header"))?;
+            if recount
+                && [old, new]
+                    .iter()
+                    .flat_map(|side| side.split(','))
+                    .any(|value| value.parse::<u64>().is_ok_and(|n| n > (1_u64 << 53) - 1))
+            {
+                return Err(Invalid("hunk range exceeds portable precision"));
+            }
             let (index, removed) = range(old)?;
-            let (_, added) = range(new)?;
+            let (new_index, added) = range(new)?;
+            ranges = Some([
+                [index + usize::from(removed > 0), removed],
+                [new_index + usize::from(added > 0), added],
+            ]);
+            if recount && create && removed != 0 {
+                return Err(Invalid("new file with an old range"));
+            }
             hint = Some(index);
-            counts = Some((removed, added));
+            if !recount {
+                counts = Some((removed, added));
+            }
         }
 
         let mut ops = Vec::new();
+        let mut seen = [0, 0];
         loop {
             // Counted hunks can contain literal --- and +++ rows. In a bare @@
             // hunk the next header pair is only a boundary before another @@.
+            if recount
+                && matches!(lines, [a, b, ..] if a.starts_with("--- ") && b.starts_with("+++ "))
+                && ranges.is_some_and(|[old, new]| seen == [old[1], new[1]])
+            {
+                break;
+            }
             match counts {
                 Some((0, 0)) => break,
                 None if lines.is_empty()
@@ -312,6 +372,9 @@ impl<'a> Hunk<'a> {
                 _ => {}
             }
             let row = take(lines)?;
+            if recount && row.starts_with("++") && !row.starts_with("+++") {
+                return Err(Invalid("ambiguous addition"));
+            }
             let kind = match row.as_bytes().first() {
                 Some(&prefix @ (b' ' | b'+' | b'-')) => char::from(prefix),
                 _ => return Err(Invalid("expected a hunk row")),
@@ -324,6 +387,8 @@ impl<'a> Hunk<'a> {
                 *new = new.checked_sub(usize::from(kind != '-')).ok_or(error)?;
             }
             let no_newline = lines.first() == Some(&"\\ No newline at end of file");
+            seen[0] += usize::from(kind != '+');
+            seen[1] += usize::from(kind != '-');
             if no_newline {
                 take(lines)?;
             }
@@ -336,7 +401,7 @@ impl<'a> Hunk<'a> {
         if !ops.iter().any(|op| op.kind != ' ') {
             return Err(Invalid("hunk without changes"));
         }
-        Ok(Self { hint, ops })
+        Ok(Self { hint, ranges, ops })
     }
 
     // Retry only a single -...+... replacement, never a sequence of edits.
@@ -388,6 +453,7 @@ impl<'a> Hunk<'a> {
         }
         let mut replacement = Self {
             hint: None,
+            ranges: None,
             ops: edit.to_vec(),
         };
         let start = replacement.locate(source, 0, path)?;
@@ -439,15 +505,32 @@ fn replay(
     hunks: &[Hunk<'_>],
     path: &str,
     mode: Mode,
+    trace: Option<&mut Trace>,
 ) -> Result<String, PatchError> {
     // Git's index line marks even an LF-only insertion as literal file data.
     // Without it, let model patches inherit each source line's terminator.
-    let literal_cr = mode == Mode::Literal
+    let anchored = matches!(mode, Mode::Anchored | Mode::AnchoredLiteral);
+    let literal_cr = matches!(mode, Mode::Literal | Mode::AnchoredLiteral)
         || hunks
             .iter()
             .flat_map(|h| &h.ops)
             .any(|op| op.text.contains('\r'));
+    let keep_bom = anchored
+        && original.starts_with('\u{feff}')
+        && !hunks
+            .iter()
+            .flat_map(|h| &h.ops)
+            .any(|op| op.text.starts_with('\u{feff}'));
+    let original = if keep_bom { &original[3..] } else { original };
     let source = rows(original, literal_cr);
+    let comments = mode == Mode::Anchored && !literal_cr && anchored::allow_comments(original);
+    let ordered;
+    let hunks = if anchored {
+        ordered = anchored::ordered(hunks, &source, path, comments, trace)?;
+        &ordered[..]
+    } else {
+        hunks
+    };
     let fallback_end = source
         .iter()
         .rev()
@@ -458,16 +541,20 @@ fn replay(
     let mut ended = false;
     for hunk in hunks {
         let recovered;
-        let (hunk, start) = match hunk.locate(&source, cursor, path) {
-            Ok(start) => (hunk, start),
-            Err(PatchError::NoMatch(_))
-                if mode == Mode::Recover && hunks.len() == 1 && !literal_cr =>
-            {
-                let (replacement, start) = hunk.recover(&source, path)?;
-                recovered = replacement;
-                (&recovered, start)
+        let (hunk, start) = if anchored {
+            (hunk, hunk.hint.ok_or(Invalid("missing source range"))?)
+        } else {
+            match hunk.locate(&source, cursor, path) {
+                Ok(start) => (hunk, start),
+                Err(PatchError::NoMatch(_))
+                    if mode == Mode::Recover && hunks.len() == 1 && !literal_cr =>
+                {
+                    let (replacement, start) = hunk.recover(&source, path)?;
+                    recovered = replacement;
+                    (&recovered, start)
+                }
+                Err(error) => return Err(error),
             }
-            Err(error) => return Err(error),
         };
         if ended && start != cursor {
             return Err(Invalid("content after end-of-file marker"));
@@ -521,5 +608,8 @@ fn replay(
         return Err(Invalid("content after end-of-file marker"));
     }
     append(&mut result, &source[cursor..]);
+    if keep_bom {
+        result.insert(0, '\u{feff}');
+    }
     Ok(result)
 }

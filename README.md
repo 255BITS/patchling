@@ -12,7 +12,7 @@ Turn a goal into a unified diff, inspect the proposal, then apply it to a map of
 | Python 3.10+ | `python -m pip install patchling` | [Sync and async APIs](https://github.com/255BITS/patchling-py/blob/main/docs/api.md), filesystem tools, CLI and MCP server |
 | Rust | [Use a local Cargo path](rust/README.md) | Native in-memory patch application, injected model clients and optional HTTP generation. Available from source |
 
-This guide covers Patchling 0.3.5. Run `npm ls patchling` to check the installed version. JavaScript uses zero runtime dependencies for the core. For Node, use the version in [`.nvmrc`](.nvmrc) or a supported range from [`package.json`](package.json).
+This guide covers Patchling 0.3.6. Run `npm ls patchling` to check the installed version. JavaScript uses zero runtime dependencies for the core. For Node, use the version in [`.nvmrc`](.nvmrc) or a supported range from [`package.json`](package.json).
 
 ## Try a local edit
 
@@ -543,6 +543,62 @@ A text hunk keeps the line endings of untouched rows. Added rows inherit the
 local ending unless an LF-framed Git hunk carries explicit carriage returns.
 A single blank line and a file with zero bytes remain distinct.
 
+
+### `applyAnchored(diffText, files) → { path: content }`
+
+Available since 0.3.6. Recover a well-formed unified hunk
+with a wrong position, wrong counts or a narrowly identified gap in its
+context. This API returns a fresh map, never calls a provider and throws
+`SyntaxError` if any edit is unsafe, ambiguous or unresolved.
+
+```js
+import { applyAnchored } from 'patchling';
+
+const snapshot = { steps: 'start\nready\n// Keep this note.\nold\nfinish\n' };
+const change = '--- a/steps\n+++ b/steps\n@@ -90,4 +90,5 @@\n start\n ready\n-old\n+new\n finish\n';
+const updated = applyAnchored(change, snapshot);
+console.log(updated.steps); // The comment stays in place and old becomes new.
+```
+
+Each old span must be unique, ordered and disjoint. Deletions must
+match exactly. One gap of up to three short standalone `// ` prose rows
+can be retained between exact anchors. Suspected directives and multiline
+literals prevent this recovery. A hunk counts as already satisfied only
+if its whole result occurs uniquely between nonblank context rows.
+Later sections for the same file read earlier results.
+
+`smartapply` and `smartapplyDetailed` also accept `{ anchoredContext: true }`
+for local recovery before model fallback. They can still send unresolved
+edits to a provider. See [Rust](rust/README.md#replay-a-saved-hunk-offline)
+for the same offline matcher and the [Python CLI recovery guide](https://github.com/255BITS/patchling-py/blob/main/docs/recovery.md)
+for private checkpoints, diagnostics and validators.
+
+### `planAnchored(diffText, files) → AnchoredPlan`
+
+Inspect a partial proposal offline. The `files` map updates only complete
+files. Incomplete paths appear in `pending` and retain their original
+contents in `files`. The `staged` map holds partial text for review.
+Keep both maps private. A malformed patch or conflicting file operation
+can throw `SyntaxError`.
+
+```js
+import { planAnchored } from 'patchling';
+
+const source = { labels: 'start\nLoad\nmenu\nLeave\nend\n' };
+const diff = '--- a/labels\n+++ b/labels\n@@ -1,2 +1,3 @@\n start\n Load\n+Save\n'
+  + '@@ -3,3 +4,3 @@\n menu\n-Exit\n+Quit\n end\n';
+const plan = planAnchored(diff, source);
+console.log(plan.pending);             // ['labels']
+console.log(plan.hunks[1].reason);     // 'deletion_mismatch'
+console.log(plan.hunks[1].source_line); // 4
+console.log(plan.files.labels === source.labels); // true
+```
+
+`hunks` lists update decisions without the source text. Sections are
+numbered per path, hunks per section. Positions start at one. Each range
+is `[start, count]`. Here `Save` appears only in `staged.labels` and
+shifts the unresolved block down one row. After review, resolve the
+pending edit in the original input map and plan the same diff again.
 
 ### Other exports
 `parseDiffPerFile`, `buildEnvironment`, `filterRelevant`, `planSourceFilter`, `selectSources`, `RelevanceCache`, `createMemoryCache`, `parseRelevanceAnswer`, `isBinaryContent`, `isIgnoredPath`, `countTokens`, `formatFilterSummary`, `dumpDecisions`, `PROMPT_VERSION`, `colorCodeDiff`, `swallowReasoning`, `stripBadOutput`, `extractDiffBlocks`, `callLlm`, `resolveApiKey`, `resolveBaseUrl`, `getEnv`, `setEnv`, and the `oauth` namespace.

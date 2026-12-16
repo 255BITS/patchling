@@ -196,6 +196,7 @@ export function callLlmForApplyWithThink(filePath: string, originalContent: stri
  * @param {number} [opts.maxTokens]
  * @param {string | null} [opts.reasoningEffort] Effort for model-assisted repairs only
  * @param {boolean} [opts.forceLlm] skip the deterministic fast path
+ * @param {boolean} [opts.anchoredContext] try unique comment gaps and complete postimages before repair
  * @param {(text: string, path: string) => void} [opts.onToken] stream
  *   callback for LLM-resolved files. Files are processed concurrently, so
  *   token calls for different files interleave; the second argument is the
@@ -215,6 +216,7 @@ export function smartapply(diffText: string, files: Record<string, string>, opts
     maxTokens?: number;
     reasoningEffort?: string | null;
     forceLlm?: boolean;
+    anchoredContext?: boolean;
     onToken?: (text: string, path: string) => void;
     concurrency?: number;
     signal?: AbortSignal;

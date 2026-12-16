@@ -21,6 +21,7 @@ pub mod model;
 mod paths;
 pub mod sources;
 mod unified;
+pub use unified::anchored::{AnchoredPlan, HunkDecision};
 
 /// A project snapshot with relative, slash-separated filenames and UTF-8 text.
 pub type Files = BTreeMap<String, String>;
@@ -86,14 +87,58 @@ pub fn smartapply(diff: &str, files: &Files) -> Result<Files, PatchError> {
     apply(diff, files, Mode::Recover)
 }
 
+/// Apply a proposal using unique, ordered source ranges and exact deletions.
+///
+/// Recount non-indexed update hunks, retain narrow standalone comment gaps,
+/// and skip proven postimages. No provider or filesystem access. Failure
+/// leaves the caller's entire snapshot unchanged.
+pub fn apply_anchored(diff: &str, files: &Files) -> Result<Files, PatchError> {
+    apply(diff, files, Mode::Anchored)
+}
+
+/// Preview complete files and privately staged hunks without any I/O.
+///
+/// Invalid patches and operation conflicts fail the whole plan. A local
+/// mismatch keeps its original file in `files` and partial text in `staged`.
+pub fn plan_anchored(diff: &str, files: &Files) -> Result<AnchoredPlan, PatchError> {
+    let mut trace = unified::anchored::Trace::default();
+    let mut updated = run(diff, files, Mode::Anchored, Some(&mut trace))?;
+    let mut staged = Files::new();
+    for path in &trace.pending {
+        if let Some(text) = updated.remove(path) {
+            staged.insert(path.clone(), text);
+        }
+        if let Some(original) = files.get(path) {
+            updated.insert(path.clone(), original.clone());
+        }
+    }
+    Ok(AnchoredPlan {
+        files: updated,
+        staged,
+        pending: trace.pending,
+        hunks: trace.hunks,
+    })
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
     Exact,
     Recover,
+    Anchored,
+    AnchoredLiteral,
     Literal,
 }
 
 fn apply(diff: &str, files: &Files, mode: Mode) -> Result<Files, PatchError> {
+    run(diff, files, mode, None)
+}
+
+fn run(
+    diff: &str,
+    files: &Files,
+    mode: Mode,
+    trace: Option<&mut unified::anchored::Trace>,
+) -> Result<Files, PatchError> {
     let mut updated = files.clone();
     let patch = diff.trim_start_matches(['\n', '\r']);
     if patch.is_empty() {
@@ -106,9 +151,9 @@ fn apply(diff: &str, files: &Files, mode: Mode) -> Result<Files, PatchError> {
         .iter()
         .any(|s| patch.starts_with(s))
     {
-        unified::apply(patch, &mut updated, mode)?;
+        unified::apply(patch, &mut updated, mode, trace)?;
     } else {
-        blocks::apply(patch, &mut updated, mode)?;
+        blocks::apply(patch, &mut updated, mode, trace)?;
     }
     Ok(updated)
 }
