@@ -85,3 +85,56 @@ fn markdown_context_and_literal_carriage_return_in_generated_diff() {
     let reply = format!("```diff\n{patch}```");
     assert_eq!(patchling::model::extract_diff(&reply).unwrap(), patch);
 }
+
+#[test]
+fn anchored_recovery() {
+    let cases: Value =
+        serde_json::from_str(include_str!("../../test/fixtures/anchored-recovery.json")).unwrap();
+    for case in cases.as_array().unwrap() {
+        let original = files(&case["original"]);
+        let result = patchling::apply_anchored(case["diff"].as_str().unwrap(), &original);
+        let id = &case["id"];
+        if case["refused"] == true {
+            assert!(result.is_err(), "{id} should have been rejected");
+        } else {
+            assert_eq!(result, Ok(files(&case["expected"])), "{id}");
+            let plan = patchling::plan_anchored(case["diff"].as_str().unwrap(), &original).unwrap();
+            assert_eq!(plan.files, files(&case["expected"]), "{id}");
+            assert!(plan.pending.is_empty() && plan.staged.is_empty(), "{id}");
+        }
+    }
+}
+
+#[test]
+fn anchored_previews() {
+    use serde_json::json;
+    let cases: Value =
+        serde_json::from_str(include_str!("../../test/fixtures/anchored-recovery.json")).unwrap();
+    for case in cases
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["preview"].is_object())
+    {
+        let id = &case["id"];
+        let expected = &case["preview"];
+        let original = files(&case["original"]);
+        let plan = patchling::plan_anchored(case["diff"].as_str().unwrap(), &original).unwrap();
+        assert_eq!(plan.files, files(&expected["files"]), "{id}");
+        assert_eq!(plan.staged, files(&expected["staged"]), "{id}");
+        assert_eq!(json!(plan.pending), expected["pending"], "{id}");
+        let hunks = expected["hunks"].as_array().unwrap();
+        assert_eq!(plan.hunks.len(), hunks.len(), "{id}");
+        for (d, fields) in plan.hunks.iter().zip(hunks) {
+            let actual = json!({
+                "path": d.path, "section": d.section, "hunk": d.hunk, "ranges": d.ranges,
+                "counts": d.counts, "source": d.source, "staged": d.staged, "candidates": d.candidates,
+                "status": d.status, "method": d.method, "reason": d.reason,
+                "source_line": d.source_line, "column": d.column,
+            });
+            for (key, value) in fields.as_object().unwrap() {
+                assert_eq!(actual[key], *value, "{id} hunk {} {key}", d.hunk);
+            }
+        }
+    }
+}

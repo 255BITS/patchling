@@ -49,7 +49,12 @@ fn skip_empty<'a, 'b>(mut lines: &'a [Row<'b>]) -> &'a [Row<'b>] {
     lines
 }
 
-pub fn apply(patch: &str, files: &mut Files, mode: Mode) -> Result<(), PatchError> {
+pub fn apply(
+    patch: &str,
+    files: &mut Files,
+    mode: Mode,
+    trace: Option<&mut crate::unified::anchored::Trace>,
+) -> Result<(), PatchError> {
     let rows = rows(patch, false);
     let mut input = &rows[..];
     // A short explanatory sentence can introduce a labelled code block.
@@ -91,7 +96,7 @@ pub fn apply(patch: &str, files: &mut Files, mode: Mode) -> Result<(), PatchErro
                 if body.is_empty() {
                     return Err(Invalid("empty diff fence"));
                 }
-                return crate::unified::apply(&render(body), files, mode);
+                return crate::unified::apply(&render(body), files, mode, trace);
             }
             let header = info
                 .split_once(' ')

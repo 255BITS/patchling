@@ -66,6 +66,66 @@ inserting a new LF-only line into a CRLF file. Explicit carriage returns in
 an LF-framed hunk are file data.
 Use Git's `\ No newline at end of file` marker to remove a final newline.
 
+## Replay a saved hunk offline
+
+Use `apply_anchored` to recount a non-indexed update hunk and locate
+the old rows in order. The example has the wrong header and omits a
+standalone comment. The original map remains unchanged on success or error.
+
+```rust
+use patchling::{apply_anchored, Files, PatchError};
+
+fn main() -> Result<(), PatchError> {
+    let files = Files::from([("steps".into(), "start\nready\n// Keep this note.\nold\nfinish\n".into())]);
+    let diff = "--- a/steps\n+++ b/steps\n@@ -90,4 +90,5 @@\n start\n ready\n-old\n+new\n finish\n";
+    let updated = apply_anchored(diff, &files)?;
+    assert_eq!(updated["steps"], "start\nready\n// Keep this note.\nnew\nfinish\n");
+    assert!(files["steps"].contains("old"));
+    Ok(())
+}
+```
+
+Every deletion must match exactly. A unique old span can include a
+single gap of up to three short standalone `// ` prose comments between
+exact anchors. Potential directives and multiline literals rule out that
+fallback. Repeated sections see preceding edits. A unique complete
+postimage between nonblank context rows can satisfy an edit already
+present. Ambiguous, overlapping or crossed hunks fail the whole proposal.
+
+This API has no provider, process or filesystem dependency. For persistent
+checkpoints and validation, see the [Python CLI recovery guide](https://github.com/255BITS/patchling-py/blob/main/docs/recovery.md).
+
+## Inspect a partial proposal
+
+`plan_anchored` returns a snapshot with complete files and a separate
+`staged` map for incomplete files. Keep both maps private. The `hunks`
+records describe update decisions without the text. Section, hunk,
+line and column numbers start at one. A range holds a start and row count.
+Malformed patches and conflicting file operations return an error.
+
+```rust
+use patchling::{plan_anchored, Files, PatchError};
+
+fn main() -> Result<(), PatchError> {
+    let files = Files::from([("labels".into(), "start\nLoad\nmenu\nLeave\nend\n".into())]);
+    let diff = concat!(
+        "--- a/labels\n+++ b/labels\n@@ -1,2 +1,3 @@\n start\n Load\n+Save\n",
+        "@@ -3,3 +4,3 @@\n menu\n-Exit\n+Quit\n end\n"
+    );
+    let plan = plan_anchored(diff, &files)?;
+    assert_eq!(plan.pending, ["labels"]);
+    assert_eq!(plan.files, files);
+    assert_eq!(plan.hunks[1].reason, Some("deletion_mismatch"));
+    assert_eq!(plan.hunks[1].source_line, Some(4));
+    assert_eq!(plan.staged["labels"], "start\nLoad\nSave\nmenu\nLeave\nend\n");
+    Ok(())
+}
+```
+
+After review, resolve the conflict in the original input map and plan
+the same proposal again. An unresolved section blocks later sections for
+that path. Independent files can still finish.
+
 ## Recover a replacement with stale context
 
 `smartapply(diff, &files)` first tries the same matching rules as `apply_diff`.
