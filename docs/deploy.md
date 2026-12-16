@@ -80,6 +80,13 @@ for each check.
 
 ## Release checklist
 
+- **Check the published bytes.** The npm workflow compares the registry's
+  SHA-512 integrity value with the tested tarball. After npm accepts an upload,
+  the workflow retries a missing version lookup for up to 15 minutes. If that
+  check times out, keep the previous browser pin. Verify that the version and
+  tarball have reached the registry before rerunning the failed job. An existing
+  version goes directly to verification. A different integrity value requires
+  investigation.
 - **Bump the demo pin after npm publication.** Confirm the target version with
   `npm view patchling@X.Y.Z version` and check that esm.sh serves the package
   root, `/element` and `/oauth` at that version. Update the CDN URLs and expected pin in `test/deploy_config.test.js`. The README links to the current browser import so an npm tarball never sends readers to the previous release. In `255BITS/patchling-examples`,

@@ -128,7 +128,7 @@ jobs:
     needs: package
     if: needs.package.outputs.version != ''
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     concurrency:
       group: publish-npm-${{ needs.package.outputs.version }}
       cancel-in-progress: false
@@ -165,9 +165,9 @@ jobs:
           if (record.status === 404) {
             const tag = version.includes('-') ? 'next' : 'latest';
             execFileSync('npm', ['publish', archive, '--ignore-scripts', '--access', 'public', '--tag', tag], { stdio: 'inherit' });
-            // Publication can finish before the version lookup is visible on all edges.
-            // Only retry the read. A different archive must fail verification immediately.
-            for (let attempt = 0; attempt < 30 && record.status === 404; attempt++) {
+            // The 0.3.6 release took over six minutes to appear after a successful
+            // publish. Allow 15 minutes of read retries. Never repeat the upload.
+            for (let attempt = 0; attempt < 90 && record.status === 404; attempt++) {
               await delay(10_000);
               record = await lookup();
             }
