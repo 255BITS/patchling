@@ -57,7 +57,7 @@ test('browser demos and the README use the pinned esm.sh release of Patchling', 
     const source = readFileSync(join(root, file), 'utf8');
     for (const [, pkg] of source.matchAll(cdnPackage)) {
       if (pkg === 'patchling' || pkg.startsWith('patchling@')) {
-        assert.equal(pkg, 'patchling@0.3.5', `${file} must use the published demo pin (found ${pkg})`);
+        assert.equal(pkg, 'patchling@0.3.6', `${file} must use the published demo pin (found ${pkg})`);
       }
     }
   }
