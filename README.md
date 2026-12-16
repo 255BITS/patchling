@@ -12,7 +12,7 @@ Turn a goal into a unified diff, inspect the proposal, then apply it to a map of
 | Python 3.10+ | `python -m pip install patchling` | [Sync and async APIs](https://github.com/255BITS/patchling-py/blob/main/docs/api.md), filesystem tools, CLI and MCP server |
 | Rust | [Use a local Cargo path](rust/README.md) | Native in-memory patch application, injected model clients and optional HTTP generation. Available from source |
 
-This guide covers Patchling 0.3.5. Run `npm ls patchling` to check the installed version. JavaScript uses zero runtime dependencies for the core. For Node, use the version in [`.nvmrc`](.nvmrc) or a supported range from [`package.json`](package.json).
+This guide covers Patchling 0.3.6. Run `npm ls patchling` to check the installed version. JavaScript uses zero runtime dependencies for the core. For Node, use the version in [`.nvmrc`](.nvmrc) or a supported range from [`package.json`](package.json).
 
 ## Try a local edit
 
@@ -546,7 +546,7 @@ A single blank line and a file with zero bytes remain distinct.
 
 ### `applyAnchored(diffText, files) → { path: content }`
 
-Available in this source checkout. Recover a well-formed unified hunk
+Available since 0.3.6. Recover a well-formed unified hunk
 with a wrong position, wrong counts or a narrowly identified gap in its
 context. This API returns a fresh map, never calls a provider and throws
 `SyntaxError` if any edit is unsafe, ambiguous or unresolved.

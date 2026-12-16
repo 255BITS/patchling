@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.3.6] — Unreleased
 
 - Preview partial proposals offline with `planAnchored` in JavaScript and `plan_anchored` in Rust. Inspect update decisions and staged text separately from complete files.
 - Added `applyAnchored` in JavaScript and `apply_anchored` in Rust. Replay uniquely anchored hunks with bad counts, keep omitted standalone comments and skip proven postimages offline. JavaScript smart application can opt in with `anchoredContext: true`.
