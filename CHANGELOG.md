@@ -1,8 +1,12 @@
 # Changelog
 
-## [0.3.7] — 2027-01-01 (unreleased)
+## Unreleased
 
 - The Rust crate is packaged for crates.io. Install it with `cargo add patchling`.
+- Save the ID of an OpenAI background proposal before the first poll with `openAIBackground.onAccepted` in JavaScript or `openai_background_with_checkpoint` in Rust. Read it again later with `reconnectOpenAIDiff` or `reconnect_openai_background`, which only send GET requests.
+
+## [0.3.7] — 2027-01-01 (unreleased)
+
 - Added [use cases with screenshots](docs/use-cases.md): moving water, floor tiles and firelight, each trained from one sentence.
 - The [runtime guide](https://patchling.app/#get) links to optional paid integration help for JavaScript and Python.
 - Local refusals carry a stable `code` and `path`. `applyAnchored` and `planAnchored` throw the exported `PatchError`. Detailed file results and Rust's `PatchError` report the same codes as the Python package, checked by a common test fixture.

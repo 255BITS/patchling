@@ -125,6 +125,39 @@ An abort signal or timeout stops the local wait. A paid proposal may still
 be running. Starting generation again submits a new request. Patchling never
 repeats the POST or falls back to another tier.
 
+### Reconnect to an accepted proposal
+
+The development build exposes `openAIBackground.onAccepted` and
+`reconnectOpenAIDiff`. Run these on a trusted server with direct OpenAI
+credentials. Pass your own private storage callback. Patchling waits for
+it before the first poll or before returning an immediately completed job.
+
+```js
+import { generateDiff, openAIOptions, reconnectOpenAIDiff } from 'patchling';
+
+export function propose(environment, goal, savePrivateId) {
+  return generateDiff(environment, goal, {
+    ...openAIOptions({ model: 'gpt-6.3-astra' }),
+    openAIBackground: { onAccepted: savePrivateId },
+  });
+}
+
+export async function recover(savedId) {
+  const { diff, totalTokens } = await reconnectOpenAIDiff(savedId, openAIOptions());
+  return { diff, totalTokens };
+}
+```
+
+Before submitting, record the model, start time, phase, request fingerprint
+and source hashes in your own store. Atomically associate the private ID
+with that record. Keep the ID out of logs. If a process stops without a
+saved ID, check provider history before choosing to spend again.
+`recover` uses GET only. Pass `signal`, `timeoutMs` or `completionWindow`
+in the second argument to `reconnectOpenAIDiff` to control the wait.
+Count reported tokens once per original generation. As with `generateDiff`,
+an empty `diff` means there was no usable fenced diff. Compare the saved
+hashes to current inputs before reviewing or applying a retrieved diff.
+
 ### Browser and development setup
 
 Use the package name with a bundler or an import map. For a direct CDN import, copy the pinned URL from [Docs & install](https://patchling.app/#get). Browser bundles work without Node shims for the optional disk cache.
