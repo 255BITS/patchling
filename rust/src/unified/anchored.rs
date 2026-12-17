@@ -14,6 +14,14 @@ pub struct AnchoredPlan {
     pub hunks: Vec<HunkDecision>,
 }
 
+/// Source rows skipped before a one-based operation in the hunk body.
+/// This is diagnostic evidence only. Never copy it into an edit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HunkGap {
+    pub source: [usize; 2],
+    pub patch_row: usize,
+}
+
 /// One update hunk. Ranges use [one-based start, number of rows].
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct HunkDecision {
@@ -30,6 +38,8 @@ pub struct HunkDecision {
     pub staged: Option<[usize; 2]>,
     pub source_line: Option<usize>,
     pub column: Option<usize>,
+    pub gaps: Vec<HunkGap>,
+    pub gap_ambiguous: bool,
 }
 
 #[derive(Default)]
@@ -236,12 +246,40 @@ fn select<'a>(
     found.ok_or_else(|| PatchError::NoMatch(path.to_owned()))
 }
 
+// A full earliest/latest subsequence comparison proves whether an omitted
+// range has unique boundaries. Never turn it into a candidate for replay.
+fn explain_gap(d: &mut HunkDecision, hunk: &Hunk<'_>, source: &[Row<'_>], positions: &[usize]) {
+    d.reason = Some("unverified_gap");
+    d.source_line = None;
+    d.column = None;
+    let mut end = source.len();
+    let old = hunk.ops.iter().enumerate().filter(|(_, op)| op.kind != '+');
+    for ((_, op), &start) in old.clone().rev().zip(positions.iter().rev()) {
+        if source[start + 1..end].iter().any(|row| row.text == op.text) {
+            d.gap_ambiguous = true;
+            return;
+        }
+        end = start;
+    }
+    for ((row, _), pair) in old.skip(1).zip(positions.windows(2)) {
+        let length = pair[1] - pair[0] - 1;
+        if length > 0 {
+            d.gaps.push(HunkGap {
+                source: [pair[0] + 2, length],
+                patch_row: row + 1,
+            });
+        }
+    }
+    d.source_line = Some(d.gaps[0].source[0]);
+    d.column = Some(1);
+}
+
 // A diagnostic estimate can never authorize a replacement.
 fn explain(d: &mut HunkDecision, hunk: &Hunk<'_>, source: &[Row<'_>]) {
     let old: Vec<_> = hunk.ops.iter().filter(|o| o.kind != '+').collect();
     let mut votes = BTreeMap::new();
     let mut next = Some(0);
-    let mut gap = false;
+    let mut aligned = Vec::new();
     for (i, op) in old.iter().enumerate() {
         let mut positions = source
             .iter()
@@ -249,7 +287,7 @@ fn explain(d: &mut HunkDecision, hunk: &Hunk<'_>, source: &[Row<'_>]) {
             .filter_map(|(j, row)| (op.text == row.text).then_some(j));
         if let Some(start) = next {
             next = positions.clone().find(|j| *j >= start).map(|j| {
-                gap |= i > 0 && j > start;
+                aligned.push(j);
                 j + 1
             });
         }
@@ -296,8 +334,10 @@ fn explain(d: &mut HunkDecision, hunk: &Hunk<'_>, source: &[Row<'_>]) {
         }
         _ => "ambiguous_match",
     });
-    if next.is_some() && gap && d.reason != Some("newline_mismatch") {
-        d.reason = Some("unverified_gap");
+    if next.is_some_and(|end| !aligned.is_empty() && end - aligned[0] > old.len())
+        && d.reason != Some("newline_mismatch")
+    {
+        explain_gap(d, hunk, source, &aligned);
     }
 }
 

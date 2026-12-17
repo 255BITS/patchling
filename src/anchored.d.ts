@@ -6,7 +6,8 @@ export function safePath(path: string): boolean;
  * @typedef {{
  *   path: string, section: number, hunk: number, ranges: number[][] | null,
  *   status: string, method: string | null, reason: string | null, candidates: number[][],
- *   counts: number[], source?: number[], staged?: number[], source_line?: number, column?: number
+ *   counts: number[], source?: number[], staged?: number[], source_line?: number, column?: number,
+ *   gaps?: { source: number[], patch_row: number }[], gap_ambiguous?: boolean
  * }} HunkDecision
  */
 /**
@@ -50,4 +51,9 @@ export type HunkDecision = {
     staged?: number[];
     source_line?: number;
     column?: number;
+    gaps?: {
+        source: number[];
+        patch_row: number;
+    }[];
+    gap_ambiguous?: boolean;
 };

@@ -21,7 +21,7 @@ pub mod model;
 mod paths;
 pub mod sources;
 mod unified;
-pub use unified::anchored::{AnchoredPlan, HunkDecision};
+pub use unified::anchored::{AnchoredPlan, HunkDecision, HunkGap};
 
 /// A project snapshot with relative, slash-separated filenames and UTF-8 text.
 pub type Files = BTreeMap<String, String>;

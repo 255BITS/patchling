@@ -60,6 +60,34 @@ function spans(lines, ops, unterminated, comments) {
   return hits;
 }
 
+// The earliest and latest ordered alignments bound every possible match.
+// Only name a skipped row if both agree. This never supplies a replacement.
+function explainGap(lines, ops, old, positions, record) {
+  record.reason = 'unverified_gap';
+  let end = lines.length;
+  for (let i = old.length - 1; i >= 0; i--) {
+    end = lines.lastIndexOf(old[i].text, end - 1);
+    if (end !== positions[i]) {
+      delete record.source_line;
+      delete record.column;
+      record.gap_ambiguous = true;
+      return;
+    }
+  }
+  const gaps = [];
+  let i = 0;
+  for (const [row, op] of ops.entries()) {
+    if (op.kind === 'add') continue;
+    if (i && positions[i] > positions[i - 1] + 1) {
+      gaps.push({ source: [positions[i - 1] + 2, positions[i] - positions[i - 1] - 1], patch_row: row + 1 });
+    }
+    i++;
+  }
+  record.gaps = gaps;
+  record.source_line = gaps[0].source[0];
+  record.column = 1;
+}
+
 // Votes locate a diagnostic only. They can never authorize an edit.
 function explain(lines, old, record) {
   const offsets = new Map();
@@ -105,7 +133,8 @@ function explain(lines, old, record) {
  * @typedef {{
  *   path: string, section: number, hunk: number, ranges: number[][] | null,
  *   status: string, method: string | null, reason: string | null, candidates: number[][],
- *   counts: number[], source?: number[], staged?: number[], source_line?: number, column?: number
+ *   counts: number[], source?: number[], staged?: number[], source_line?: number, column?: number,
+ *   gaps?: { source: number[], patch_row: number }[], gap_ambiguous?: boolean
  * }} HunkDecision
  */
 /**
@@ -123,7 +152,8 @@ export function anchorHunks(source, lines, hunks, unterminated, literal, plan) {
   const comments = !literal && plainSource(source, lines);
   let cursor = 0, shift = 0, missing = false;
   const checked = [];
-  if (!hunks.length) return null;
+  // A dangling edit header must not fall through to a permissive matcher.
+  if (!hunks.length) throw new SyntaxError('Missing anchored hunk');
   for (const [number, { ops, ranges }] of hunks.entries()) {
     const old = ops.filter(o => o.kind !== 'add');
     const next = ops.filter(o => o.kind !== 'del');
@@ -160,15 +190,17 @@ export function anchorHunks(source, lines, hunks, unterminated, literal, plan) {
     if (!hits.length && !post.length) {
       // Matching only changed lines must not bypass a refused gap. A loose
       // subsequence can veto a smart match, never authorize an edit.
-      let from = 0, gap = false;
-      for (const [index, op] of old.entries()) {
+      let from = 0;
+      const positions = [];
+      for (const op of old) {
         const pos = lines.indexOf(op.text, from);
-        if (pos < 0) { gap = false; break; }
-        if (index && pos > from) gap = true;
+        if (pos < 0) break;
+        positions.push(pos);
         from = pos + 1;
       }
+      const gap = positions.length === old.length && from - positions[0] > old.length;
       const estimate = explain(lines, old, record);
-      if (record.reason !== 'newline_mismatch' && gap) record.reason = 'unverified_gap';
+      if (record.reason !== 'newline_mismatch' && gap) explainGap(lines, ops, old, positions, record);
       if (!plan) {
         if (gap || record.reason === 'newline_mismatch') throw new SyntaxError('Unverified gap or EOF marker');
         missing = true;

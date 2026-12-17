@@ -131,6 +131,10 @@ fn anchored_previews() {
                 "counts": d.counts, "source": d.source, "staged": d.staged, "candidates": d.candidates,
                 "status": d.status, "method": d.method, "reason": d.reason,
                 "source_line": d.source_line, "column": d.column,
+                "gap_ambiguous": d.gap_ambiguous,
+                "gaps": d.gaps.iter().map(|g| json!({
+                    "source": g.source, "patch_row": g.patch_row,
+                })).collect::<Vec<_>>(),
             });
             for (key, value) in fields.as_object().unwrap() {
                 assert_eq!(actual[key], *value, "{id} hunk {} {key}", d.hunk);

@@ -56,7 +56,8 @@ for (const name of ['comment and recount', 'complete postimage', 'insertion repl
 
 for (const name of ['duplicate anchors', 'competing contiguous span', 'competing preimage and postimage',
   'ambiguous postimage', 'overlapping matches', 'invalid operation', 'zero line number',
-  'single edit directive', 'single edit statement', 'single edit literal']) {
+  'single edit directive', 'single edit statement', 'single edit literal', 'trailing file header',
+  'skipped return before longer suffix']) {
   test('unsafe smart match stops before repair / ' + name, async () => {
     const { original, diff } = cases.find(c => c.id === name);
     let calls = 0;
