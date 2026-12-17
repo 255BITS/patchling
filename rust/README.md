@@ -103,6 +103,12 @@ records describe update decisions without the text. Section, hunk,
 line and column numbers start at one. A range holds a start and row count.
 Malformed patches and conflicting file operations return an error.
 
+For `unverified_gap`, each `HunkGap` records the skipped `source` range
+and `patch_row` of the next old-side row. Count all operations from one,
+excluding the header and no-newline markers. `source_line` is the first
+skipped line. If several alignments are possible, `gap_ambiguous` is true,
+`gaps` is empty and `source_line` is `None`. The hunk stays pending.
+
 ```rust
 use patchling::{plan_anchored, Files, PatchError};
 
@@ -118,13 +124,23 @@ fn main() -> Result<(), PatchError> {
     assert_eq!(plan.hunks[1].reason, Some("deletion_mismatch"));
     assert_eq!(plan.hunks[1].source_line, Some(4));
     assert_eq!(plan.staged["labels"], "start\nLoad\nSave\nmenu\nLeave\nend\n");
+
+    // Preview a separately reviewed one-file answer against the staged bytes.
+    let answer = "--- a/labels\n+++ b/labels\n@@ -4,3 +4,3 @@\n menu\n-Leave\n+Quit\n end\n";
+    let input = Files::from([("labels".into(), plan.staged["labels"].clone())]);
+    let preview = plan_anchored(answer, &input)?;
+    assert!(preview.pending.is_empty());
+    assert_eq!(preview.files["labels"], "start\nLoad\nSave\nmenu\nQuit\nend\n");
     Ok(())
 }
 ```
 
-After review, resolve the conflict in the original input map and plan
-the same proposal again. An unresolved section blocks later sections for
-that path. Independent files can still finish.
+An unresolved section blocks later sections for that path. Independent
+files can still finish. When a Python CLI checkpoint owns the project,
+export its private input with `--resume DIR --export-pending labels --packet FILE`.
+Preview the answer against its `staged_text`. Use
+`--resume DIR --packet FILE --stage-correction PATCH` to check hashes
+and enforce the output path before resuming.
 
 ## Recover a replacement with stale context
 

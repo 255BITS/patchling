@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- JavaScript and Rust callers can save accepted OpenAI response IDs
+  before polling and reconnect using retrieval alone.
+- Anchored previews show skipped source ranges and patch rows for unique
+  gaps and report ambiguity for repeated anchors. The edit stays pending.
+- JavaScript anchored smart application rejects a dangling update header
+  before a permissive fallback can accept a partial edit.
+
 ## [0.3.6] — 2026-12-16
 
 - Preview partial proposals offline with `planAnchored` in JavaScript and `plan_anchored` in Rust. Inspect update decisions and staged text separately from complete files.

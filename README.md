@@ -99,6 +99,39 @@ An abort signal or timeout stops the local wait. A paid proposal may still
 be running. Starting generation again submits a new request. Patchling never
 repeats the POST or falls back to another tier.
 
+### Reconnect to an accepted proposal
+
+The development build exposes `openAIBackground.onAccepted` and
+`reconnectOpenAIDiff`. Run these on a trusted server with direct OpenAI
+credentials. Pass your own private storage callback. Patchling waits for
+it before the first poll or before returning an immediately completed job.
+
+```js
+import { generateDiff, openAIOptions, reconnectOpenAIDiff } from 'patchling';
+
+export function propose(environment, goal, savePrivateId) {
+  return generateDiff(environment, goal, {
+    ...openAIOptions({ model: 'gpt-6.3-astra' }),
+    openAIBackground: { onAccepted: savePrivateId },
+  });
+}
+
+export async function recover(savedId) {
+  const { diff, totalTokens } = await reconnectOpenAIDiff(savedId, openAIOptions());
+  return { diff, totalTokens };
+}
+```
+
+Before submitting, record the model, start time, phase, request fingerprint
+and source hashes in your own store. Atomically associate the private ID
+with that record. Keep the ID out of logs. If a process stops without a
+saved ID, check provider history before choosing to spend again.
+`recover` uses GET only. Pass `signal`, `timeoutMs` or `completionWindow`
+in the second argument to `reconnectOpenAIDiff` to control the wait.
+Count reported tokens once per original generation. As with `generateDiff`,
+an empty `diff` means there was no usable fenced diff. Compare the saved
+hashes to current inputs before reviewing or applying a retrieved diff.
+
 ### Browser and development setup
 
 Use the package name with a bundler or an import map. For a direct CDN import, copy the pinned URL from [Docs & install](https://patchling.app/#get). Browser bundles work without Node shims for the optional disk cache.
@@ -599,6 +632,29 @@ numbered per path, hunks per section. Positions start at one. Each range
 is `[start, count]`. Here `Save` appears only in `staged.labels` and
 shifts the unresolved block down one row. After review, resolve the
 pending edit in the original input map and plan the same diff again.
+
+In the development build a unique `unverified_gap` includes `gaps`, such
+as `[{ source: [7, 1], patch_row: 5 }]`. The source range identifies
+the skipped line. `patch_row` is the next old-side row, counting all
+hunk operations from one, excluding the header and no-newline markers.
+`source_line` points to the first gap. Multiple possible alignments set
+`gap_ambiguous: true` and omit a precise line. The hunk stays pending.
+
+For a separate one-file correction, give the reviewer only the staged
+file, the pending edit and any needed context. Preview a reviewed answer
+against the staged bytes. Continuing the example above keeps `Save`.
+
+```js
+const answer = '--- a/labels\n+++ b/labels\n@@ -4,3 +4,3 @@\n menu\n-Leave\n+Quit\n end\n';
+const preview = planAnchored(answer, { labels: plan.staged.labels });
+console.log(preview.pending);       // []
+console.log(preview.files.labels);  // start, Load, Save, menu, Quit, end on separate lines
+```
+
+This is an in-memory preview. When a Python CLI checkpoint owns the
+files, use `--resume DIR --export-pending labels --packet FILE` to
+prepare the private input. Use `--resume DIR --packet FILE --stage-correction PATCH`
+to check the original hashes and enforce the output path before resuming.
 
 ### Other exports
 `parseDiffPerFile`, `buildEnvironment`, `filterRelevant`, `planSourceFilter`, `selectSources`, `RelevanceCache`, `createMemoryCache`, `parseRelevanceAnswer`, `isBinaryContent`, `isIgnoredPath`, `countTokens`, `formatFilterSummary`, `dumpDecisions`, `PROMPT_VERSION`, `colorCodeDiff`, `swallowReasoning`, `stripBadOutput`, `extractDiffBlocks`, `callLlm`, `resolveApiKey`, `resolveBaseUrl`, `getEnv`, `setEnv`, and the `oauth` namespace.
