@@ -6,7 +6,9 @@ Turn a goal into a unified diff, inspect the proposal, then apply it to a map of
 
 ## A playable example
 
-[The Bells of Saltmere](https://255bits.github.io/patchling-saltmere/) is an Odin strategy RPG built with the Patchling CLI. [Apply the actual fireball patch](https://255bits.github.io/patchling-saltmere/#patch) in your browser. The example uses JavaScript’s `planAnchored` to apply 14 hunks to two files and verifies both results against the shipped source. No key is needed. The [build loop](https://github.com/255BITS/patchling-saltmere) shows how compiler, simulation and browser results inform the next proposal.
+[The Bells of Saltmere](https://255bits.github.io/patchling-saltmere/) is an Odin strategy RPG built with the Patchling CLI. [Apply the actual fireball patch](https://255bits.github.io/patchling-saltmere/#patch) in your browser. The example uses JavaScript’s `planAnchored` to apply 14 hunks to two files and verifies both results against the shipped source. No key is needed.
+
+[Build a game that improves with each run](https://gptdiff.255labs.xyz/examples/saltmere/). Follow a battle clip and flow diagram, then [try two short scripts](https://github.com/255BITS/patchling-saltmere/tree/main/mini). The first defines a game. The second uses the last playtest to improve a copy. Compare two endings from the same starting point, then [explore the full source](https://github.com/255BITS/patchling-saltmere).
 
 ## Choose a runtime
 
