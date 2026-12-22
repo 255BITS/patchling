@@ -135,7 +135,30 @@ pub fn apply_anchored(diff: &str, files: &Files) -> Result<Files, PatchError> {
         whole: true,
         ..Default::default()
     };
-    run(diff, files, Mode::Anchored, Some(&mut trace))
+    Ok(run(diff, files, Mode::Anchored, Some(&mut trace))?.finish())
+}
+
+/// Apply a proposal like [`apply_anchored`] and return only the files to write.
+///
+/// The keys are the paths whose content differs from `files`. `None` is a
+/// deletion. This avoids a copy of a large project. Errors are the same.
+///
+/// ```
+/// use patchling::{changes, Files};
+/// let files = Files::from([("a".into(), "1\n".into()), ("b".into(), "1\n".into())]);
+/// let changed = changes("--- a/a\n+++ b/a\n@@ -1 +1 @@\n-1\n+2\n", &files)?;
+/// assert_eq!(changed.len(), 1);
+/// assert_eq!(changed["a"].as_deref(), Some("2\n"));
+/// # Ok::<(), patchling::PatchError>(())
+/// ```
+pub fn changes(diff: &str, files: &Files) -> Result<BTreeMap<String, Option<String>>, PatchError> {
+    let mut trace = Trace {
+        whole: true,
+        ..Default::default()
+    };
+    let mut changed = run(diff, files, Mode::Anchored, Some(&mut trace))?.changed;
+    changed.retain(|path, text| files.get(path) != text.as_ref());
+    Ok(changed)
 }
 
 /// Preview complete files and privately staged hunks without any I/O.
@@ -147,15 +170,12 @@ pub fn plan_anchored(diff: &str, files: &Files) -> Result<AnchoredPlan, PatchErr
     let mut updated = run(diff, files, Mode::Anchored, Some(&mut trace))?;
     let mut staged = Files::new();
     for path in &trace.pending {
-        if let Some(text) = updated.remove(path) {
+        if let Some(Some(text)) = updated.changed.remove(path) {
             staged.insert(path.clone(), text);
-        }
-        if let Some(original) = files.get(path) {
-            updated.insert(path.clone(), original.clone());
         }
     }
     Ok(AnchoredPlan {
-        files: updated,
+        files: updated.finish(),
         staged,
         pending: trace.pending,
         hunks: trace.hunks,
@@ -177,26 +197,61 @@ struct Section<'a> {
 
 enum Edit<'a> {
     Unified(unified::Patch<'a>),
-    Search {
-        search: Vec<Row<'a>>,
-        replacement: Vec<Row<'a>>,
-    },
+    Search(Vec<blocks::Block<'a>>),
     Whole(&'a str),
 }
 
+/// The edits so far on top of a borrowed snapshot. `None` is a deletion.
+struct Work<'a> {
+    base: &'a Files,
+    changed: BTreeMap<String, Option<String>>,
+}
+
+impl Work<'_> {
+    fn get(&self, path: &str) -> Option<&str> {
+        match self.changed.get(path) {
+            Some(text) => text.as_deref(),
+            None => self.base.get(path).map(String::as_str),
+        }
+    }
+
+    fn insert(&mut self, path: &str, text: String) {
+        self.changed.insert(path.to_owned(), Some(text));
+    }
+
+    fn remove(&mut self, path: &str) {
+        self.changed.insert(path.to_owned(), None);
+    }
+
+    // Only a successful patch pays for a copy of the project.
+    fn finish(self) -> Files {
+        let mut files = self.base.clone();
+        for (path, text) in self.changed {
+            match text {
+                Some(text) => files.insert(path, text),
+                None => files.remove(&path),
+            };
+        }
+        files
+    }
+}
+
 fn apply(diff: &str, files: &Files, mode: Mode) -> Result<Files, PatchError> {
-    run(diff, files, mode, None)
+    Ok(run(diff, files, mode, None)?.finish())
 }
 
 // Parse everything first, so a malformed later section wins over a mismatch in
 // an earlier one. Then finish each path in order of first appearance.
-fn run(
+fn run<'a>(
     diff: &str,
-    files: &Files,
+    files: &'a Files,
     mode: Mode,
     mut trace: Option<&mut Trace>,
-) -> Result<Files, PatchError> {
-    let mut updated = files.clone();
+) -> Result<Work<'a>, PatchError> {
+    let mut updated = Work {
+        base: files,
+        changed: BTreeMap::new(),
+    };
     let patch = diff.strip_prefix('\u{feff}').unwrap_or(diff);
     if blank(patch) {
         return Ok(updated);
@@ -211,7 +266,11 @@ fn run(
         if group == groups.len() {
             groups.push((path, Vec::new()));
         }
-        groups[group].1.push(edit);
+        let edits = &mut groups[group].1;
+        match (edits.last_mut(), edit) {
+            (Some(Edit::Search(blocks)), Edit::Search(more)) => blocks.extend(more),
+            (_, edit) => edits.push(edit),
+        }
     }
     for (path, edits) in &groups {
         paths::validate(path)?;
@@ -227,18 +286,13 @@ fn run(
                 Edit::Unified(patch) => {
                     unified::apply(patch, path, &mut updated, mode, trace.as_deref_mut())?
                 }
-                Edit::Search {
-                    search,
-                    replacement,
-                } => blocks::apply(path, search, replacement, &mut updated)?,
-                Edit::Whole(text) => {
-                    updated.insert(path.clone(), (*text).to_owned());
-                }
+                Edit::Search(blocks) => blocks::apply(path, blocks, &mut updated)?,
+                Edit::Whole(text) => updated.insert(path, (*text).to_owned()),
             }
         }
         if let Some(error) = trace
             .as_ref()
-            .filter(|t| t.whole)
+            .filter(|t| t.whole && t.blocked)
             .and_then(|t| t.mismatch())
         {
             return Err(error);
@@ -262,24 +316,28 @@ struct Row<'a> {
 
 // In an LF-framed Git patch, explicit carriage returns can be file content.
 // Otherwise work in logical lines and inherit each changed line's terminator.
-fn rows(mut text: &str, literal_cr: bool) -> Vec<Row<'_>> {
-    let mut result = Vec::new();
-    while !text.is_empty() {
-        let split = if literal_cr {
+fn split(mut text: &str, literal_cr: bool) -> impl Iterator<Item = Row<'_>> {
+    // Most files have no carriage return, and one character is faster to find.
+    let literal_cr = literal_cr || !text.contains('\r');
+    std::iter::from_fn(move || {
+        if text.is_empty() {
+            return None;
+        }
+        let found = if literal_cr {
             text.find('\n')
         } else {
-            text.find(['\r', '\n'])
+            text.bytes().position(|b| matches!(b, b'\r' | b'\n'))
         };
-        let Some(pos) = split else {
-            result.push(Row { text, end: "" });
-            break;
-        };
-        let (body, rest) = text.split_at(pos);
-        let (end, remaining) = rest.split_at(if rest.starts_with("\r\n") { 2 } else { 1 });
-        result.push(Row { text: body, end });
+        let (body, rest) = text.split_at(found.unwrap_or(text.len()));
+        let length = if rest.starts_with("\r\n") { 2 } else { 1 };
+        let (end, remaining) = rest.split_at(length.min(rest.len()));
         text = remaining;
-    }
-    result
+        Some(Row { text: body, end })
+    })
+}
+
+fn rows(text: &str, literal_cr: bool) -> Vec<Row<'_>> {
+    split(text, literal_cr).collect()
 }
 
 fn append(output: &mut String, rows: &[Row<'_>]) {

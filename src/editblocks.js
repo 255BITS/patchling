@@ -1,4 +1,5 @@
 /** Aider's path-labelled whole-file and SEARCH/REPLACE formats. */
+import { blockSites } from './line-index.js';
 import { PatchError, lineFraming, startsPatch, trim, trimEnd } from './patch-syntax.js';
 import { splitLinesKeepEnds } from './text.js';
 
@@ -8,7 +9,13 @@ const REPLACE = '>>>>>>> REPLACE';
 const MARKERS = new Set([SEARCH, DIVIDER, REPLACE]);
 const eol = /(?:\r\n|\r|\n)$/;
 const withoutEol = (line) => line.replace(eol, '');
-const trailingSpace = /[ \t]+$/;
+// A /[ \t]+$/ search is quadratic in an interior run of spaces.
+function blankEnd(text) {
+  let end = text.length;
+  while (end && (text[end - 1] === ' ' || text[end - 1] === '\t')) end--;
+  return end;
+}
+const trimBlankEnd = text => text.slice(0, blankEnd(text));
 const unifiedStart = /^(?:diff --git |a\/[^ \t\v\f]+[ \t\v\f]+b\/|---?[ \t\v\f]|@@|\*\*\* Begin Patch$)/;
 
 // A filename occupies its own line. Backticks allow spaces in paths.
@@ -160,37 +167,41 @@ function quotePath(path) {
 // across every nonblank line. Internal spaces (including string literals)
 // remain significant. Two candidate sites at the same tier are ambiguous (false).
 function locate(lines, search, replacement) {
-  function unique(matches) {
-    let found = null;
-    for (let i = 0; i + search.length <= lines.length; i++) {
-      const prefix = matches(i);
-      if (prefix === null) continue;
-      if (found) return false;
-      found = { start: i, prefix };
-    }
-    return found;
+  let exact = null;
+  for (const start of blockSites(lines, search)) {
+    if (exact) return false;
+    exact = { start, replacement };
   }
-  const exact = unique(i => search.every((s, j) => s === lines[i + j]) ? '' : null);
-  if (exact === false) return false;
-  if (exact) return { start: exact.start, replacement };
-  const anchor = search.findIndex(s => s.replace(trailingSpace, '') !== '');
+  if (exact) return exact;
+  const anchor = search.findIndex(s => trimBlankEnd(s) !== '');
   if (anchor < 0) return null;
-  const nonblank = [...search, ...replacement].filter(s => s.replace(trailingSpace, '') !== '');
+  const nonblank = [...search, ...replacement].filter(s => trimBlankEnd(s) !== '');
   let base = nonblank[0].match(/^[ \t]*/)[0];
   for (const s of nonblank) {
     while (!s.startsWith(base)) base = base.slice(0, -1);
   }
-  const relative = search.map(s => s.slice(base.length).replace(trailingSpace, ''));
-  const match = unique(i => {
-    const target = lines[i + anchor].replace(trailingSpace, '');
-    if (!target.endsWith(relative[anchor])) return null;
-    const prefix = target.slice(0, target.length - relative[anchor].length);
-    if (!/^[ \t]*$/.test(prefix)) return null;
-    return relative.every((s, j) => lines[i + j].replace(trailingSpace, '') === (s ? prefix + s : '')) ? prefix : null;
-  });
+  const relative = search.map(s => trimBlankEnd(s.slice(base.length)));
+  let match = null;
+  let probe = 0; // Try the row which failed last first, as in blockSites.
+  for (let i = 0; i + search.length <= lines.length; i++) {
+    const line = lines[i + anchor];
+    const indent = blankEnd(line) - relative[anchor].length;
+    if (indent < 0 || !line.startsWith(relative[anchor], indent)) continue;
+    const prefix = line.slice(0, indent);
+    if (!/^[ \t]*$/.test(prefix)) continue;
+    const differs = (s, j) => trimBlankEnd(lines[i + j]) !== (s ? prefix + s : '');
+    if (differs(relative[probe], probe)) continue;
+    const failed = relative.findIndex(differs);
+    if (failed >= 0) {
+      probe = failed;
+      continue;
+    }
+    if (match) return false;
+    match = { start: i, prefix };
+  }
   return match && {
     start: match.start,
-    replacement: replacement.map(s => s.replace(trailingSpace, '') ? match.prefix + s.slice(base.length) : s),
+    replacement: replacement.map(s => trimBlankEnd(s) ? match.prefix + s.slice(base.length) : s),
   };
 }
 
@@ -202,26 +213,47 @@ function locate(lines, search, replacement) {
  */
 export function applyEditBlocks(original, edits) {
   if (!edits.length || edits.some(e => e.path !== edits[0].path)) throw new PatchError('Expected edit blocks for one file');
-  let content = original;
+  // Keep the file split across blocks. Doing that once per block made many
+  // small edits to a large file quadratic.
+  let source = splitLinesKeepEnds(original || '');
+  let lines = source.map(withoutEol);
   for (const { search, replacement } of edits) {
     if (search === null || !search.length) {
       // An empty SEARCH denotes creation. Refuse to overwrite or append to a populated file.
-      if (search !== null && content) {
+      if (search !== null && source.length) {
         throw new PatchError('Empty SEARCH conflicts with a populated file', { code: 'already_exists' });
       }
-      content = replacement;
+      source = splitLinesKeepEnds(replacement);
+      lines = source.map(withoutEol);
       continue;
     }
-    const source = splitLinesKeepEnds(content);
-    const match = locate(source.map(withoutEol), search, splitLinesKeepEnds(replacement).map(withoutEol));
+    const match = locate(lines, search, splitLinesKeepEnds(replacement).map(withoutEol));
     if (!match) {
       throw new PatchError('SEARCH did not identify a unique target', { code: match === false ? 'ambiguous' : 'no_match' });
     }
-    const end = match.start + search.length;
-    const ending = source[match.start].match(eol)?.[0] ?? content.match(/\r\n|[\r\n]/)?.[0] ?? '\n';
+    const { start, replacement: added } = match;
+    const end = start + search.length;
+    const ending = source[start].match(eol)?.[0] ?? source[0].match(eol)?.[0] ?? '\n';
     const terminated = eol.test(source[end - 1]);
-    const body = match.replacement.map((s, i, all) => s + (i < all.length - 1 || terminated ? ending : '')).join('');
-    content = source.slice(0, match.start).join('') + body + source.slice(end).join('');
+    const rows = added.map((s, i) => s + (i < added.length - 1 || terminated ? ending : ''));
+    if (rows.at(-1) === '') { // An unterminated empty row is no row at all.
+      rows.pop();
+      added.pop();
+    }
+    source = replaceRows(source, start, end, rows);
+    lines = replaceRows(lines, start, end, added);
+    // A CR row can now meet a bare LF row and become one CRLF row.
+    if ([start, start + rows.length].some(i => source[i - 1]?.endsWith('\r') && source[i]?.startsWith('\n'))) {
+      source = splitLinesKeepEnds(source.join(''));
+      lines = source.map(withoutEol);
+    }
   }
-  return content;
+  return source.join('');
+}
+
+function replaceRows(rows, start, end, added) {
+  // splice() is much faster than copying, but takes a limited number of arguments.
+  if (added.length > 1000) return rows.slice(0, start).concat(added, rows.slice(end));
+  rows.splice(start, end - start, ...added);
+  return rows;
 }

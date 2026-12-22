@@ -6,7 +6,7 @@
  * @template {{start: number, end: number}} Site
  * @param {Site[]} sites
  * @param {{label?: string, atEnd?: boolean}} hunk
- * @param {string[]} lines
+ * @param {LineIndex} index
  * @returns {Site[]}
  */
 export function narrowSites<Site extends {
@@ -15,7 +15,7 @@ export function narrowSites<Site extends {
 }>(sites: Site[], { label, atEnd }: {
     label?: string;
     atEnd?: boolean;
-}, lines: string[]): Site[];
+}, index: LineIndex): Site[];
 /** @typedef {{ kind: string, text: string, noNewline?: boolean }} Operation */
 /**
  * `bare` marks a header without line numbers. Its label and End of File flag can select a site.
@@ -76,3 +76,4 @@ export type HunkDecision = {
     source_line?: number;
     column?: number;
 };
+import { LineIndex } from './line-index.js';

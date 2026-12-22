@@ -2,6 +2,7 @@
 name = "patchling"
 version = "0.1.0"
 edition = "2021"
+rust-version = "1.90"
 description = "Apply text patches to an in-memory project, with optional model-assisted edits"
 license = "MIT"
 repository = "https://github.com/255BITS/patchling"

@@ -1,9 +1,12 @@
 use crate::blocks::SEARCH;
 use crate::PatchError::{self, Invalid};
-use crate::{append, blank, paths, rows, Edit, Files, Mode, Row, Section, SPACE};
+use crate::{append, blank, paths, rows, Edit, Files, Mode, Row, Section, Work, SPACE};
+use std::collections::HashSet;
 
 pub(crate) mod anchored;
+mod source;
 use anchored::Trace;
+use source::Source;
 
 const BEGIN: &str = "*** Begin Patch";
 const END_OF_FILE: &str = "*** End of File";
@@ -38,7 +41,7 @@ pub struct Patch<'a> {
 pub fn apply(
     patch: &Patch<'_>,
     path: &str,
-    files: &mut Files,
+    files: &mut Work<'_>,
     mode: Mode,
     mut trace: Option<&mut Trace>,
 ) -> Result<(), PatchError> {
@@ -54,7 +57,7 @@ pub fn apply(
     }
 }
 
-fn delete(files: &mut Files, path: &str, patch: &Patch<'_>) -> Result<(), PatchError> {
+fn delete(files: &mut Work<'_>, path: &str, patch: &Patch<'_>) -> Result<(), PatchError> {
     let Some(original) = files.get(path) else {
         return Ok(());
     };
@@ -84,29 +87,30 @@ fn delete(files: &mut Files, path: &str, patch: &Patch<'_>) -> Result<(), PatchE
     Ok(())
 }
 
-fn create(files: &mut Files, path: &str, text: String) -> Result<(), PatchError> {
+fn create(files: &mut Work<'_>, path: &str, text: String) -> Result<(), PatchError> {
     if files
         .get(path)
-        .is_some_and(|current| !current.is_empty() && current != &text)
+        .is_some_and(|current| !current.is_empty() && current != text)
     {
         return Err(PatchError::AlreadyExists(path.to_owned()));
     }
-    files.insert(path.to_owned(), text);
+    files.insert(path, text);
     Ok(())
 }
 
 fn update(
-    files: &mut Files,
+    files: &mut Work<'_>,
     path: &str,
     patch: &Patch<'_>,
     mode: Mode,
     trace: Option<&mut Trace>,
 ) -> Result<(), PatchError> {
     let original = files
-        .get_mut(path)
+        .get(path)
         .ok_or_else(|| PatchError::MissingFile(path.to_owned()))?;
     if !patch.hunks.is_empty() {
-        *original = replay(original, patch, path, mode, trace)?;
+        let text = replay(original, patch, path, mode, trace)?;
+        files.insert(path, text);
     } else if mode == Mode::Anchored && patch.bare {
         // A header pair promises an edit, so the proposal may be truncated.
         return Err(Invalid("update without hunks"));
@@ -890,7 +894,7 @@ impl<'a> Hunk<'a> {
     // Retry only a single -...+... replacement, never a sequence of edits.
     // Discard the line-number hint as well as the stale context so the old
     // block must identify exactly one place in the entire file.
-    fn recover(&self, source: &[Row<'_>], path: &str) -> Result<(Self, usize), PatchError> {
+    fn recover(&self, source: &Source<'_>, path: &str) -> Result<(Self, usize), PatchError> {
         let missing = || PatchError::NoMatch(path.to_owned());
         let first = self
             .ops
@@ -917,21 +921,23 @@ impl<'a> Hunk<'a> {
         // Do not introduce an identifier copied from stale context if it no
         // longer occurs anywhere in the file. Rust does no identifier repair.
         let words = |ch: char| !ch.is_alphanumeric() && ch != '_' && ch != '$';
-        let mut context: std::collections::HashSet<_> = self
+        let added: HashSet<_> = after.iter().flat_map(|op| op.text.split(words)).collect();
+        let mut copied: HashSet<_> = self
             .ops
             .iter()
             .filter(|op| op.kind == ' ')
             .flat_map(|op| op.text.split(words))
-            .filter(|s| !s.is_empty())
+            .filter(|s| !s.is_empty() && added.contains(s))
             .collect();
-        for word in source.iter().flat_map(|row| row.text.split(words)) {
-            context.remove(word);
+        for row in source.iter() {
+            if copied.is_empty() {
+                break;
+            }
+            for word in row.text.split(words) {
+                copied.remove(word);
+            }
         }
-        if after
-            .iter()
-            .flat_map(|op| op.text.split(words))
-            .any(|word| context.contains(word))
-        {
+        if !copied.is_empty() {
             return Err(missing());
         }
         let mut replacement = Self {
@@ -957,7 +963,7 @@ impl<'a> Hunk<'a> {
     // last line for an end-of-file marker. Otherwise use a label which names
     // exactly one line of the file. It selects the only site in the more deeply
     // indented block below that line. Failing that, return all sites below it.
-    fn narrow(&self, source: &[Row<'_>], cursor: usize, sites: &[[usize; 2]]) -> Vec<usize> {
+    fn narrow(&self, source: &Source<'_>, cursor: usize, sites: &[[usize; 2]]) -> Vec<usize> {
         let all: Vec<_> = (0..sites.len()).collect();
         if self.hint.is_some() {
             return all;
@@ -972,12 +978,7 @@ impl<'a> Hunk<'a> {
                 return last;
             }
         }
-        let line = self.label.and_then(|label| {
-            let mut named =
-                (0..source.len()).filter(|&i| source[i].text.trim_matches(SPACE) == label);
-            named.next().filter(|_| named.next().is_none())
-        });
-        let Some(line) = line else {
+        let Some(line) = self.label.and_then(|label| source.named(label)) else {
             return ahead;
         };
         let below = keep(&ahead, &|[start, length]| start + length > line).unwrap_or_default();
@@ -1008,7 +1009,7 @@ impl<'a> Hunk<'a> {
         }
     }
 
-    fn locate(&self, source: &[Row<'_>], cursor: usize, path: &str) -> Result<usize, PatchError> {
+    fn locate(&self, source: &Source<'_>, cursor: usize, path: &str) -> Result<usize, PatchError> {
         let original: Vec<_> = self.ops.iter().filter(|op| op.kind != '+').collect();
         let missing = || PatchError::NoMatch(path.to_owned());
         if original.is_empty() {
@@ -1036,11 +1037,12 @@ impl<'a> Hunk<'a> {
                 return Ok(i);
             }
         }
-        let mut candidates = source[cursor..]
-            .windows(original.len())
-            .enumerate()
-            .filter(|(_, rows)| matches(rows))
-            .map(|(i, rows)| [cursor + i, rows.len()]);
+        let length = original.len();
+        let mut candidates = source
+            .starts(&original, cursor, 0)
+            .into_iter()
+            .filter(|&start| matches(&source[start..start + length]))
+            .map(|start| [start, length]);
         let first = candidates.next().ok_or_else(missing)?;
         // Without evidence a second site already proves the ambiguity.
         let limit = if self.eof || self.label.is_some() {
@@ -1105,8 +1107,9 @@ fn replay(
         && original.starts_with('\u{feff}')
         && !patch.ops().any(|op| op.text.starts_with('\u{feff}'));
     let original = if keep_bom { &original[3..] } else { original };
-    let source = rows(original, literal_cr);
-    let comments = anchored && !patch.indexed && !literal_cr && anchored::allow_comments(original);
+    let source = Source::new(rows(original, literal_cr), hunks);
+    let comments =
+        anchored && !patch.indexed && !literal_cr && anchored::allow_comments(original, &source);
     let ordered;
     let hunks = if let Some(trace) = trace {
         ordered = anchored::ordered(hunks, &source, path, comments, trace)?;

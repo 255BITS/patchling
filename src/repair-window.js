@@ -7,18 +7,17 @@ const withoutEnding = (line) => line.replace(/(?:\r\n|\r|\n)$/, '');
 
 // Every recognizable old-side line must agree on the same offset. A stale
 // header, a repeated block or contradictory anchors cannot select a site.
-function locate(ops, positions, lines) {
+function locate(ops, positions, lines, keys) {
   const old = ops.filter(op => op.kind !== 'add');
   let candidates;
   for (const [offset, op] of old.entries()) {
     const key = anchorKey(op.text);
     if (!/[\p{L}\p{N}_]/u.test(key) || !positions.has(key)) continue;
-    const starts = new Set(positions.get(key).map(index => index - offset)
-      .filter(start => start >= 0 && start + old.length <= lines.length));
-    candidates = candidates ? new Set([...candidates].filter(p => starts.has(p))) : starts;
-    if (!candidates.size) return null;
+    candidates = candidates ? candidates.filter(start => keys[start + offset] === key)
+      : positions.get(key).map(index => index - offset).filter(start => start >= 0 && start + old.length <= lines.length);
+    if (!candidates.length) return null;
   }
-  if (candidates?.size !== 1) return null;
+  if (candidates?.length !== 1) return null;
   const [start] = candidates;
   // An anchor beside a deletion can survive while the target moves away.
   // A fuzzy deletion must resemble that row, or be bracketed by exact rows.
@@ -35,8 +34,8 @@ function planWindows(raw, patch) {
   if (/^[ \t]+@@/m.test(patch)) return null;
   const lines = raw.map(withoutEnding);
   const positions = new Map();
-  raw.forEach((line, i) => {
-    const key = anchorKey(line);
+  const keys = raw.map(anchorKey);
+  keys.forEach((key, i) => {
     if (!positions.has(key)) positions.set(key, []);
     positions.get(key).push(i);
   });
@@ -48,7 +47,7 @@ function planWindows(raw, patch) {
     const parsed = parsePatchHunks(hunk);
     if (parsed?.length !== 1) return null;
     const { ops } = parsed[0];
-    const span = locate(ops, positions, lines);
+    const span = locate(ops, positions, lines, keys);
     if (!span || span.start < cursor) return null;
     if (ops.some(op => op.kind === 'context' && /^(?:\.{2,4}|…)$/.test(op.text.trim()))) return null;
     cursor = span.end;

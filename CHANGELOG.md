@@ -9,6 +9,9 @@
 - `smartapply` with `anchoredContext` refuses a reply without a readable edit instead of returning the files unchanged. All appliers refuse an edit left outside the diff fences, a raw patch mixed with SEARCH/REPLACE blocks and a hunk cut off before its changes.
 - Invented index hashes, `new file mode` above ordinary `--- a/x` headers and notes above the first hunk no longer stop an otherwise valid patch.
 - Symbolic link and submodule patches are refused. So are paths into a `.git` directory.
+- JavaScript and Rust matching stays fast with stale context, many hunks, SEARCH/REPLACE blocks and repetitive files. A large hunk with a stale row no longer overflows the call stack before the repair request. In JavaScript, a context line over 1024 characters, not counting spaces, must now match the file exactly apart from whitespace and trailing semicolons. It can no longer teach a rename or place an insertion through similarity.
+- Rust adds `changes`, which returns only the files an edit writes or deletes. The crate declares Rust 1.90 as its minimum version.
+- `benchmark/speed.py` times the anchored executor in JavaScript, Python and Rust on the same patches.
 - `benchmark/differential.py` compares the JavaScript, Python and Rust executors on every fixture and on generated patches.
 - Added one reference for the [executor contract](docs/executor-contract.md) and a table of matching functions in the three languages. The npm package includes the reference. Every JavaScript example in the README now runs on its own.
 

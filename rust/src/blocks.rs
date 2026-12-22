@@ -3,7 +3,8 @@
 //! indentation drift when there is no exact match.
 
 use crate::PatchError::{self, Invalid};
-use crate::{append, blank, rows, unified, Edit, Files, Mode, Row, Section, SPACE};
+use crate::{blank, rows, split, unified, Edit, Files, Mode, Row, Section, Work, SPACE};
+use std::borrow::Cow;
 
 pub(crate) const SEARCH: &str = "<<<<<<< SEARCH";
 const DIVIDER: &str = "=======";
@@ -35,17 +36,17 @@ fn is_marker(row: &Row<'_>) -> bool {
     matches!(row.text, SEARCH | DIVIDER | REPLACE)
 }
 
-fn render(lines: &[Row<'_>]) -> String {
-    let mut text = String::new();
-    append(&mut text, lines);
-    text
-}
-
 fn skip_empty<'a, 'b>(mut lines: &'a [Row<'b>]) -> &'a [Row<'b>] {
     while lines.first().is_some_and(|row| blank(row.text)) {
         lines = &lines[1..];
     }
     lines
+}
+
+/// One SEARCH/REPLACE block.
+pub struct Block<'a> {
+    search: Vec<Row<'a>>,
+    replacement: Vec<Row<'a>>,
 }
 
 /// Split a reply into edits. Text around them is ignored, but a reply that
@@ -200,10 +201,10 @@ fn search<'b>(input: &mut &[Row<'b>], path: Option<String>) -> Result<Section<'b
     let replacement = until(input, REPLACE)?;
     Ok(Section {
         path,
-        edit: Edit::Search {
+        edit: Edit::Search(vec![Block {
             search,
             replacement,
-        },
+        }]),
     })
 }
 
@@ -219,23 +220,43 @@ fn until<'b>(input: &mut &[Row<'b>], marker: &str) -> Result<Vec<Row<'b>>, Patch
     Ok(body)
 }
 
-pub fn apply(
-    path: &str,
-    search: &[Row<'_>],
-    replacement: &[Row<'_>],
-    files: &mut Files,
-) -> Result<(), PatchError> {
-    let original = files.get(path);
-    let output = if search.is_empty() {
-        if original.is_some_and(|text| !text.is_empty()) {
+/// A row of the file during its edits.
+struct Line<'a> {
+    text: Cow<'a, str>,
+    end: &'a str,
+}
+
+fn line<'a>(row: Row<'a>) -> Line<'a> {
+    Line {
+        text: Cow::Borrowed(row.text),
+        end: row.end,
+    }
+}
+
+/// Apply consecutive blocks for one file. Split and join its text only once.
+pub fn apply(path: &str, blocks: &[Block<'_>], files: &mut Work<'_>) -> Result<(), PatchError> {
+    let mut source: Option<Vec<_>> = files
+        .get(path)
+        .map(|text| split(text, false).map(line).collect());
+    for block in blocks {
+        if !block.search.is_empty() {
+            let source = source
+                .as_mut()
+                .ok_or_else(|| PatchError::MissingFile(path.to_owned()))?;
+            replace(path, source, &block.search, &block.replacement)?;
+        } else if source.is_some_and(|lines| !lines.is_empty()) {
             return Err(PatchError::AlreadyExists(path.to_owned()));
+        } else {
+            source = Some(block.replacement.iter().copied().map(line).collect());
         }
-        render(replacement)
-    } else {
-        let original = original.ok_or_else(|| PatchError::MissingFile(path.to_owned()))?;
-        replace(path, &rows(original, false), search, replacement)?
-    };
-    files.insert(path.to_owned(), output);
+    }
+    let lines = source.unwrap_or_default();
+    let mut text = String::with_capacity(lines.iter().map(|l| l.text.len() + l.end.len()).sum());
+    for line in &lines {
+        text.push_str(&line.text);
+        text.push_str(line.end);
+    }
+    files.insert(path, text);
     Ok(())
 }
 
@@ -247,15 +268,33 @@ fn indent(s: &str) -> &str {
     &s[..s.len() - s.trim_start_matches([' ', '\t']).len()]
 }
 
-fn replace(
-    name: &str,
-    source: &[Row<'_>],
+/// Compare a block with a search of the same length, the row at `probe` first.
+fn matches(
+    block: &[Line<'_>],
     search: &[Row<'_>],
-    replacement: &[Row<'_>],
-) -> Result<String, PatchError> {
+    probe: &mut usize,
+    same: impl Fn(&Line<'_>, &Row<'_>) -> bool,
+) -> bool {
+    if !same(&block[*probe], &search[*probe]) {
+        return false;
+    }
+    let failed = block.iter().zip(search).position(|(a, b)| !same(a, b));
+    *probe = failed.unwrap_or(*probe);
+    failed.is_none()
+}
+
+fn replace<'a>(
+    name: &str,
+    source: &mut Vec<Line<'a>>,
+    search: &[Row<'_>],
+    replacement: &[Row<'a>],
+) -> Result<(), PatchError> {
     let windows = || source.windows(search.len()).enumerate();
-    let mut exact =
-        windows().filter(|(_, block)| block.iter().zip(search).all(|(a, b)| a.text == b.text));
+    // Try the row which failed last first. A long block in a repetitive file
+    // is then not compared in full at every place.
+    let same = |a: &Line<'_>, b: &Row<'_>| a.text == b.text;
+    let mut probe = 0;
+    let mut exact = windows().filter(|(_, block)| matches(block, search, &mut probe, same));
     let (start, base, prefix) = if let Some((i, _)) = exact.next() {
         if exact.next().is_some() {
             return Err(PatchError::Ambiguous(name.to_owned()));
@@ -278,27 +317,25 @@ fn replace(
             }
         }
         let anchor_text = &trim(search[anchor].text)[base.len()..];
-        let mut matches = windows().filter_map(|(i, block)| {
-            let prefix = trim(block[anchor].text).strip_suffix(anchor_text)?;
+        let mut probe = anchor;
+        let mut sites = windows().filter_map(|(i, block)| {
+            let prefix = trim(&block[anchor].text).strip_suffix(anchor_text)?;
             if !trim(prefix).is_empty() {
                 return None;
             }
-            block
-                .iter()
-                .zip(search)
-                .all(|(a, b)| {
-                    let expected = trim(b.text);
-                    let actual = trim(a.text);
-                    if expected.is_empty() {
-                        actual.is_empty()
-                    } else {
-                        actual.strip_prefix(prefix) == expected.strip_prefix(base)
-                    }
-                })
-                .then_some((i, base, prefix))
+            let same = |a: &Line<'_>, b: &Row<'_>| {
+                let expected = trim(b.text);
+                let actual = trim(&a.text);
+                if expected.is_empty() {
+                    actual.is_empty()
+                } else {
+                    actual.strip_prefix(prefix) == expected.strip_prefix(base)
+                }
+            };
+            matches(block, search, &mut probe, same).then_some((i, base, prefix))
         });
-        let result = matches.next().ok_or_else(missing)?;
-        if matches.next().is_some() {
+        let result = sites.next().ok_or_else(missing)?;
+        if sites.next().is_some() {
             return Err(PatchError::Ambiguous(name.to_owned()));
         }
         result
@@ -307,21 +344,41 @@ fn replace(
     let end = start + search.len();
     let ending = source[start..]
         .iter()
-        .chain(source)
-        .find(|r| !r.end.is_empty())
-        .map_or("\n", |row| row.end);
-    let mut result = render(&source[..start]);
-    for (i, row) in replacement.iter().enumerate() {
-        if trim(row.text).is_empty() {
-            result.push_str(row.text);
-        } else {
-            result.push_str(prefix);
-            result.push_str(&row.text[base.len()..]);
-        }
-        if i + 1 < replacement.len() || !source[end - 1].end.is_empty() {
-            result.push_str(ending);
+        .chain(source.iter())
+        .find(|line| !line.end.is_empty())
+        .map_or("\n", |line| line.end);
+    let last = source[end - 1].end.is_empty();
+    let mut fresh: Vec<_> = replacement
+        .iter()
+        .map(|row| Line {
+            text: if trim(row.text).is_empty() || (prefix.is_empty() && base.is_empty()) {
+                Cow::Borrowed(row.text)
+            } else {
+                Cow::Owned([prefix, &row.text[base.len()..]].concat())
+            },
+            end: ending,
+        })
+        .collect();
+    if let Some(line) = fresh.last_mut().filter(|_| last) {
+        line.end = "";
+        if line.text.is_empty() {
+            fresh.pop();
         }
     }
-    append(&mut result, &source[end..]);
-    Ok(result)
+    let next = start + fresh.len();
+    source.splice(start..end, fresh);
+    // A carriage return can now meet the line feed of an empty row. Later
+    // blocks must see one CRLF there, as if they read the text again.
+    for i in [next, start] {
+        if i > 0
+            && i < source.len()
+            && source[i - 1].end == "\r"
+            && source[i].end == "\n"
+            && source[i].text.is_empty()
+        {
+            source[i - 1].end = "\r\n";
+            source.remove(i);
+        }
+    }
+    Ok(())
 }

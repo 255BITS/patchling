@@ -7,6 +7,7 @@
 import { SEARCH, applyEditBlocks, isParsedEditBlock, readEditBlocks } from './editblocks.js';
 import { extractDiffBlocks, splitLines } from './text.js';
 import { anchorHunks, narrowSites } from './anchored.js';
+import { LineIndex, blockSites, indexedSites, worthIndexing } from './line-index.js';
 import {
   PatchError, checkArguments, escapesRoot, headerPair, lineFraming, safeMapPath, safePath, startsFile, trim, trimEnd,
   trimStart,
@@ -746,10 +747,12 @@ function parseHunks(patch, literalCR, { anchored = false, trustCounts = false } 
 /**
  * Locate a hunk at or after `cursor` by its exact old rows.
  * @param {import('./anchored.js').Hunk} hunk
- * @param {string[]} lines
+ * @param {LineIndex} index
  * @param {number} cursor
+ * @param {boolean} indexed whether to build the index for this search
  */
-function locateExact(hunk, lines, cursor) {
+function locateExact(hunk, index, cursor, indexed) {
+  const { lines } = index;
   const { hint, ops, bare, atEnd } = hunk;
   const old = ops.filter(op => op.kind !== 'add');
   if (!ops.length) return cursor;
@@ -764,18 +767,24 @@ function locateExact(hunk, lines, cursor) {
   }
   // Only the last line can lack a newline. A wrong marker still allows a unique site.
   const marked = ops.some(op => op.noNewline);
-  let sites = [];
-  for (let start = cursor; start + old.length <= lines.length; start++) {
-    // With a line number the nearest site wins, so later ones cannot matter.
-    if (!bare && !marked && sites.length && start - hint >= Math.abs(sites.at(-1).start - hint)) break;
-    if (old.every((op, i) => lines[start + i] === op.text)) sites.push({ start, end: start + old.length });
+  const block = old.map(op => op.text);
+  let starts;
+  if (bare || marked) {
+    starts = [...(bare && indexed ? indexedSites(index, block, cursor) : blockSites(lines, block, cursor))];
+  } else {
+    // The site nearest to the line number wins. Below that line, look only for a closer one.
+    starts = [...blockSites(lines, block, cursor, hint + 1)];
+    const end = starts.length ? 2 * hint - starts.at(-1) : Infinity;
+    const [below] = blockSites(lines, block, Math.max(cursor, hint + 1), end);
+    if (below !== undefined) starts.push(below);
   }
+  let sites = starts.map(start => ({ start, end: start + old.length }));
   if (!sites.length) throw new PatchError('No match for a hunk', { code: 'no_match' });
   if (marked) {
     const last = sites.filter(site => site.end === lines.length);
     if (last.length) return last[0].start;
   }
-  if (bare) sites = narrowSites(sites, hunk, lines);
+  if (bare) sites = narrowSites(sites, hunk, index);
   if (!sites.length) throw new PatchError('The hunk label names a later section', { code: 'no_match' });
   if ((bare || marked) && sites.length > 1) throw new PatchError('Ambiguous hunk', { code: 'ambiguous' });
   return sites.reduce((best, { start }) => Math.abs(start - hint) < Math.abs(best - hint) ? start : best, sites[0].start);
@@ -818,6 +827,7 @@ function applySinglePatch(originalContent, patch, options = {}) {
   const ending = sourceEndings(originalContent || '', literalCR);
   const newLines = [];
   let cursor = 0;
+  const index = new LineIndex(originalLines);
 
   const pushOriginal = (k) => {
     newLines.push(originalLines[k] + ending(k));
@@ -825,7 +835,7 @@ function applySinglePatch(originalContent, patch, options = {}) {
   };
 
   for (const hunk of hunks) {
-    const pos = anchored ? hunk.hint : locateExact(hunk, originalLines, cursor);
+    const pos = anchored ? hunk.hint : locateExact(hunk, index, cursor, worthIndexing(hunks));
 
     // Copy untouched lines between the previous hunk and this one.
     for (let k = cursor; k < pos; k++) pushOriginal(k);
@@ -1338,34 +1348,24 @@ function shiftIndent(text, delta) {
 
 /**
  * Indent deltas at which a context or deletion line equals some file line.
- * `0` is always included so an exact hunk keeps its current anchor.
+ * `0` always comes first, so an exact hunk keeps its current anchor.
  *
  * @param {Array<{ kind: string, text: string }>} ops
- * @param {string[]} fileLines
- * @returns {number[]}
+ * @param {LineIndex} index
  */
-function candidateDeltas(ops, fileLines) {
+function* candidateDeltas(ops, index) {
+  yield 0;
   /** @type {Set<number>} */
-  const deltas = new Set([0]);
-  /** @type {Map<string, string[]>} */
-  const linesByBody = new Map();
-  for (const line of fileLines) {
-    const body = line.replace(/^[ \t]*/, '');
-    if (!linesByBody.has(body)) linesByBody.set(body, []);
-    linesByBody.get(body).push(line);
-  }
-  for (const op of ops) {
-    if (op.kind === 'add') continue;
-    const body = op.text.replace(/^[ \t]*/, '');
-    const lines = linesByBody.get(body);
-    if (!lines) continue;
-    const opWs = leadingWhitespace(op.text).length;
-    for (const line of lines) {
-      const delta = leadingWhitespace(line).length - opWs;
-      if (shiftIndent(op.text, delta) === line) deltas.add(delta);
+  const deltas = new Set();
+  for (const { kind, text } of ops) {
+    if (kind === 'add') continue;
+    const width = leadingWhitespace(text).length;
+    for (const line of index.reindented(text)) {
+      const delta = leadingWhitespace(line).length - width;
+      if (delta && shiftIndent(text, delta) === line) deltas.add(delta);
     }
   }
-  return [...deltas];
+  yield* deltas;
 }
 
 const IDENT_PAIR_MIN = 0.55;
@@ -1390,15 +1390,6 @@ function trivialKey(line) {
   let collapsed = String(line || '').replace(/\s+/g, '');
   while (collapsed.endsWith(';')) collapsed = collapsed.slice(0, -1);
   return collapsed;
-}
-
-/**
- * @param {string} a
- * @param {string} b
- * @returns {boolean}
- */
-function sameTrivial(a, b) {
-  return a === b || trivialKey(a) === trivialKey(b);
 }
 
 /**
@@ -1442,28 +1433,34 @@ function matchingSize(a, b) {
     + matchingSize(a.slice(bestI + bestLen), b.slice(bestJ + bestLen));
 }
 
-/**
- * @param {string} a
- * @param {string} b
- * @returns {number}
- */
-function sequenceRatio(a, b) {
-  const total = a.length + b.length;
-  if (total === 0) return 1;
-  return (2 * matchingSize(a, b)) / total;
+// Scoring is quadratic. Drift on a longer (generated or minified) line teaches nothing.
+const MAX_SCORED = 1024;
+
+// Character counts in 128 buckets, which can only overstate what two keys share.
+const buckets = new Int32Array(128);
+function sharedCharacters(left, right) {
+  buckets.fill(0);
+  let shared = 0;
+  for (let i = 0; i < left.length; i++) buckets[left.charCodeAt(i) & 127]++;
+  for (let i = 0; i < right.length; i++) if (buckets[right.charCodeAt(i) & 127]-- > 0) shared++;
+  return shared;
 }
 
 /**
- * @param {string} diffLine
- * @param {string} fileLine
+ * Similarity of two lines, given their trivial keys. The Python runtime has
+ * the same length limit. A score which cannot exceed `floor` may be reported as 0.
+ * @param {string} left
+ * @param {string} right
+ * @param {number} [floor]
  * @returns {number}
  */
-function contextAnchorScore(diffLine, fileLine) {
-  if (sameTrivial(diffLine, fileLine)) return 1;
-  const left = trivialKey(diffLine);
-  const right = trivialKey(fileLine);
-  if (left.length < 4 || right.length < 4) return 0;
-  return sequenceRatio(left, right);
+function anchorScore(left, right, floor = 0) {
+  if (left === right) return 1;
+  const total = left.length + right.length;
+  const shortest = Math.min(left.length, right.length);
+  if (shortest < 4 || total - shortest > MAX_SCORED) return 0;
+  if ((2 * shortest) / total <= floor || (2 * sharedCharacters(left, right)) / total <= floor) return 0;
+  return (2 * matchingSize(left, right)) / total;
 }
 
 /**
@@ -1494,12 +1491,15 @@ function identMapForLines(lines, ops, start = 0, end = lines.length, conflicts =
   const to = Math.min(lines.length, end);
   /** @type {Map<string, string>} */
   const mapping = new Map();
+  const keys = new LineIndex(lines.slice(from, to).map(trivialKey));
   for (const { kind, text } of ops) {
     if (kind !== 'context' || isEllipsis(text)) continue;
-    let bestI = -1;
-    let bestS = IDENT_PAIR_MIN;
-    for (let i = from; i < to; i++) {
-      const score = contextAnchorScore(text, lines[i]);
+    // An equal key scores 1, which no other line can exceed.
+    const key = trivialKey(text);
+    let bestI = keys.at(key)[0] ?? -1;
+    let bestS = bestI < 0 ? IDENT_PAIR_MIN : 1;
+    for (let i = 0; bestS < 1 && i < keys.lines.length; i++) {
+      const score = anchorScore(key, keys.lines[i], bestS);
       if (score > bestS) {
         bestS = score;
         bestI = i;
@@ -1507,7 +1507,7 @@ function identMapForLines(lines, ops, start = 0, end = lines.length, conflicts =
     }
     if (bestI < 0) continue;
     const diffIds = identifiers(text);
-    const fileIds = identifiers(lines[bestI]);
+    const fileIds = identifiers(lines[from + bestI]);
     if (diffIds.length !== fileIds.length) continue;
     for (let k = 0; k < diffIds.length; k++) {
       const src = diffIds[k];
@@ -1543,7 +1543,7 @@ function applyIdentMap(text, mapping) {
 /** @typedef {{text: string, source: number, added: boolean}} LocatedLine */
 
 /**
- * Best `+`/`-` alignment of one hunk against `fileLines`, starting at `start`.
+ * Best `+`/`-` alignment of one hunk for every start, or null when a `-` line is missing.
  *
  * Context ops may be skipped when they do not equal the current file line, so
  * a stale context line is never written. `delta` is a uniform leading-space
@@ -1552,83 +1552,63 @@ function applyIdentMap(text, mapping) {
  * (a `-` line). Added lines are emitted at that same shift.
  *
  * @param {Array<{ kind: string, text: string }>} ops
- * @param {string[]} fileLines
- * @param {number} start
+ * @param {LineIndex} index
  * @param {number} delta
- * @returns {{ matchedContext: number, end: number, replacement: LocatedLine[] } | null}
+ * @returns {{ texts: string[], score: Int32Array, replay: (start: number) => LocatedLine[] } | null}
  */
-function alignHunkAt(ops, fileLines, start, delta) {
-  const consumable = ops.reduce((n, op) => n + (op.kind === 'add' ? 0 : 1), 0);
-  const last = Math.min(fileLines.length, start + consumable);
-  /** @type {Map<number, { matchedContext: number, end: number, replacement: LocatedLine[] } | null>} */
-  const memo = new Map();
-  const width = fileLines.length + 1;
-
-  /**
-   * @param {number} opIdx
-   * @param {number} i
-   * @returns {{ matchedContext: number, end: number, replacement: LocatedLine[] } | null}
-   */
-  const rec = (opIdx, i) => {
-    const key = opIdx * width + i;
-    if (memo.has(key)) return memo.get(key) ?? null;
-    /** @type {{ matchedContext: number, end: number, replacement: LocatedLine[] } | null} */
-    let result = null;
-    if (opIdx === ops.length) {
-      result = { matchedContext: 0, end: i, replacement: [] };
-    } else if (i > last) {
-      result = null;
-    } else {
-      const op = ops[opIdx];
-      if (op.kind === 'add') {
-        const addedText = shiftIndent(op.text, delta);
-        const rest = addedText === null ? null : rec(opIdx + 1, i);
-        if (rest && addedText !== null) {
-          result = {
-            matchedContext: rest.matchedContext,
-            end: rest.end,
-            replacement: [{text: addedText, source: Math.max(start, i - 1), added: true}, ...rest.replacement],
-          };
-        }
-      } else if (op.kind === 'del') {
-        const shifted = shiftIndent(op.text, delta);
-        if (shifted !== null && i < last && i < fileLines.length && fileLines[i] === shifted) {
-          const rest = rec(opIdx + 1, i + 1);
-          if (rest) {
-            result = {
-              matchedContext: rest.matchedContext,
-              end: rest.end,
-              replacement: rest.replacement,
-            };
-          }
-        }
-      } else {
-        const skipped = rec(opIdx + 1, i);
-        /** @type {{ matchedContext: number, end: number, replacement: LocatedLine[] } | null} */
-        let matched = null;
-        const shifted = shiftIndent(op.text, delta);
-        if (shifted !== null && i < last && i < fileLines.length && fileLines[i] === shifted) {
-          const rest = rec(opIdx + 1, i + 1);
-          if (rest) {
-            matched = {
-              matchedContext: rest.matchedContext + 1,
-              end: rest.end,
-              replacement: [{text: fileLines[i], source: i, added: false}, ...rest.replacement],
-            };
-          }
-        }
-        if (matched && skipped) {
-          result = matched.matchedContext >= skipped.matchedContext ? matched : skipped;
-        } else {
-          result = matched || skipped;
-        }
+function alignHunk(ops, index, delta) {
+  const { lines } = index;
+  const texts = ops.map(op => shiftIndent(op.text, delta));
+  if (ops.some(({ kind }, k) => (kind === 'add' && texts[k] === null) || (kind === 'del' && !index.at(texts[k]).length))) {
+    return null;
+  }
+  // Work backwards. score[i] is the most context the ops from k on can match
+  // starting at file line i, or -1 when one of their `-` lines does not fit.
+  const score = new Int32Array(lines.length + 1);
+  /** @type {number[] | null} Lines with a score of 0 or more. Null means all. */
+  let live = null;
+  /** @type {Uint8Array[]} One bit per row of a context line: keep it, or skip the op. */
+  const kept = new Array(ops.length);
+  for (let k = ops.length - 1; k >= 0; k--) {
+    const { kind } = ops[k];
+    if (kind === 'add') continue;
+    const rows = index.at(texts[k]);
+    if (kind === 'del') {
+      const after = rows.map(i => score[i + 1]);
+      if (live) for (const i of live) score[i] = -1;
+      else score.fill(-1);
+      live = rows.filter((i, r) => (score[i] = after[r]) >= 0);
+      if (!live.length) return null;
+      continue;
+    }
+    // Rows ascend, so score[i + 1] still belongs to the ops after k.
+    const bits = kept[k] = new Uint8Array((rows.length + 7) >> 3);
+    for (let r = 0; r < rows.length; r++) {
+      const i = rows[r], matched = score[i + 1] + 1;
+      // On a tie a matching context line is kept rather than skipped.
+      if (!matched || matched < score[i]) continue;
+      if (live && score[i] < 0) live.push(i);
+      score[i] = matched;
+      bits[r >> 3] |= 1 << (r & 7);
+    }
+  }
+  function replay(start) {
+    /** @type {LocatedLine[]} */
+    const replacement = [];
+    let i = start;
+    for (const [k, { kind }] of ops.entries()) {
+      if (kind === 'add') {
+        replacement.push({ text: texts[k], source: Math.max(start, i - 1), added: true });
+      } else if (kind === 'del') {
+        i++;
+      } else if (lines[i] === texts[k]) {
+        const r = index.at(texts[k]).indexOf(i);
+        if (kept[k][r >> 3] & (1 << (r & 7))) replacement.push({ text: lines[i], source: i++, added: false });
       }
     }
-    memo.set(key, result);
-    return result;
-  };
-
-  return rec(0, start);
+    return replacement;
+  }
+  return { texts, score, replay };
 }
 
 /**
@@ -1652,7 +1632,7 @@ function betterAlignment(candidate, best, hint) {
 
 /**
  * @param {Array<{ kind: string, text: string }>} ops
- * @param {string[]} fileLines
+ * @param {LineIndex} index
  * @param {number} cursor
  * @param {{ hint: number, bare?: boolean, label?: string, atEnd?: boolean }} hunk
  * @returns {{
@@ -1666,7 +1646,8 @@ function betterAlignment(candidate, best, hint) {
  *   adapted: boolean,
  * } | null}
  */
-function locateHunk(ops, fileLines, cursor, hunk) {
+function locateHunk(ops, index, cursor, hunk) {
+  const { lines: fileLines } = index;
   const { hint, bare, atEnd } = hunk;
   const nDel = ops.reduce((n, op) => n + (op.kind === 'del' ? 1 : 0), 0);
   const nAdd = ops.reduce((n, op) => n + (op.kind === 'add' ? 1 : 0), 0);
@@ -1700,53 +1681,42 @@ function locateHunk(ops, fileLines, cursor, hunk) {
     };
   }
 
-  /** @type {{ start: number, end: number, replacement: LocatedLine[], matchedContext: number, delta: number } | null} */
+  /** @type {{ start: number, end: number, replay: (start: number) => LocatedLine[], matchedContext: number, delta: number } | null} */
   let best = null;
   // Equally good sites of a hunk without a line number cannot be told apart by distance.
   let tied = [];
-  for (const delta of candidateDeltas(ops, fileLines)) {
-    /** @type {number[]} */
-    const starts = [];
-    for (let s = cursor; s < fileLines.length; s++) {
-      for (const op of ops) {
-        if (op.kind === 'add') continue;
-        const shifted = shiftIndent(op.text, delta);
-        if (shifted !== null && fileLines[s] === shifted) {
-          starts.push(s);
-          break;
-        }
-      }
-    }
-    if (nAdd > 0) starts.push(fileLines.length);
-
-    for (const start of starts) {
-      const found = alignHunkAt(ops, fileLines, start, delta);
-      if (!found || found.end < start) continue;
-      const candidate = {
-        start,
-        end: found.end,
-        replacement: found.replacement,
-        matchedContext: found.matchedContext,
-        delta,
-      };
-      if (bare && best && (delta === 0) === (best.delta === 0) && candidate.matchedContext === best.matchedContext) {
+  for (const delta of candidateDeltas(ops, index)) {
+    const alignment = alignHunk(ops, index, delta);
+    if (!alignment) continue;
+    const { texts, score, replay } = alignment;
+    const consider = start => {
+      const matchedContext = score[start];
+      if (start < cursor || matchedContext < 0) return;
+      const candidate = { start, end: start + matchedContext + nDel, replay, matchedContext, delta };
+      if (bare && best && matchedContext === best.matchedContext) {
         tied.push(candidate);
       } else if (!best || betterAlignment(candidate, best, hint)) {
         best = candidate;
         tied = [best];
       }
-    }
+    };
+    const old = new Set(texts.filter((_, k) => ops[k].kind !== 'add'));
+    for (const text of old) index.at(text).forEach(consider);
+    if (nAdd > 0) consider(fileLines.length);
+    // betterAlignment never prefers another delta over a match at 0.
+    if (best?.delta === 0) break;
   }
 
   if (!best) return null;
   if (bare) {
-    const sites = narrowSites(tied, hunk, fileLines);
+    const sites = narrowSites(tied, hunk, index);
     if (sites.length !== 1) return null;
     best = sites[0];
   }
   // A pure insertion whose context matched nothing has no safe anchor.
   if (nDel === 0 && best.matchedContext === 0 && nCtx > 0) return null;
-  const adapted = adaptHunkAdditions(best, ops, fileLines);
+  const { replay, ...site } = best;
+  const adapted = adaptHunkAdditions({ ...site, replacement: replay(site.start) }, ops, fileLines);
   return { skip: false, ...adapted, relocated: best.start !== hint };
 }
 
@@ -1791,6 +1761,7 @@ function walkIntent(originalContent, originalLines, hunks, literalCR) {
   let shifted = false;
   let relocated = false;
   let adapted = false;
+  const index = new LineIndex(originalLines);
 
   const pushOriginal = (k) => {
     newLines.push(originalLines[k] + ending(k));
@@ -1798,7 +1769,7 @@ function walkIntent(originalContent, originalLines, hunks, literalCR) {
   };
 
   for (const hunk of hunks) {
-    const located = locateHunk(hunk.ops, originalLines, cursor, hunk);
+    const located = locateHunk(hunk.ops, index, cursor, hunk);
     if (!located) return null;
     if (located.skip) continue;
     if (located.delta) shifted = true;
@@ -1857,7 +1828,7 @@ function modelDeletions(hunks, originalLines) {
           const candidate = originalLines[index];
           const minScore = hasContext ? 0.8 : 0.91;
           if (candidate !== undefined && (key.toLowerCase() === changeKey(candidate).toLowerCase()
-              || contextAnchorScore(text, candidate) >= minScore)) {
+              || anchorScore(trivialKey(text), trivialKey(candidate)) >= minScore)) {
             deletion = candidate;
           }
         }
@@ -1967,10 +1938,12 @@ export function applyAdaptedIdentifiers(originalContent, patch) {
  * Place additions beside the file's own context lines. Each anchor is the
  * highest-scoring remaining line in file order. At least half must agree.
  * @param {string[]} lines
+ * @param {() => string[]} lineKeys the trivial key of every line
  * @param {Array<{kind: string, text: string}>} ops
  * @param {number} cursor
  */
-function anchorAdditions(lines, ops, cursor) {
+function anchorAdditions(lines, lineKeys, ops, cursor) {
+  const keys = lineKeys();
   function insertionSites(backwards) {
     const sites = [];
     let pending = [];
@@ -1985,14 +1958,16 @@ function anchorAdditions(lines, ops, cursor) {
       }
       if (isEllipsis(text)) continue;
       contexts++;
-      let best = -1;
-      let bestScore = 0.91;
-      for (let i = last + step; i >= cursor && i < lines.length; i += step) {
-        const score = contextAnchorScore(text, lines[i]);
-        if (score >= 0.91 && (best < 0 || score > bestScore)) {
+      // The nearest equal key scores 1, which no other line can exceed.
+      const key = trivialKey(text);
+      let best = !backwards ? keys.indexOf(key, last + 1) : last > cursor ? keys.lastIndexOf(key, last - 1) : -1;
+      if (best < cursor) best = -1;
+      let bestScore = best < 0 ? 0.91 - Number.EPSILON : 1; // 0.91 itself is enough.
+      for (let i = last + step; bestScore < 1 && i >= cursor && i < lines.length; i += step) {
+        const score = anchorScore(key, keys[i], bestScore);
+        if (score > bestScore) {
           best = i;
           bestScore = score;
-          if (score === 1) break;
         }
       }
       if (best < 0) continue;
@@ -2023,14 +1998,27 @@ function anchorAdditions(lines, ops, cursor) {
   return { start, end, replacement };
 }
 
+// Trim blanks at both ends, then semicolons. A /[ \t]+$/ search is quadratic
+// in an interior run of spaces.
+function replacementBody(text) {
+  let start = 0, end = text.length;
+  while (start < end && ' \t'.includes(text[start])) start++;
+  while (end > start && ' \t'.includes(text[end - 1])) end--;
+  while (end > start && text[end - 1] === ';') end--;
+  return text.slice(start, end);
+}
+
 /**
  * Locate one contiguous +/- edit, using surrounding context only to break
  * ties between deletion sites. Never copy stale context into the file.
- * @param {string[]} lines
+ * @param {LineIndex} index
+ * @param {() => string[]} lineKeys the trivial key of every line
+ * @param {(block: string[], from: number) => Iterable<number>} bodySites sites of replacement bodies
  * @param {{ops: Array<{kind: string, text: string}>, bare?: boolean, label?: string, atEnd?: boolean}} hunk
  * @param {number} cursor
  */
-function anchorReplacement(lines, hunk, cursor) {
+function anchorReplacement(index, lineKeys, bodySites, hunk, cursor) {
+  const { lines } = index;
   const { ops } = hunk;
   const first = ops.findIndex(op => op.kind !== 'context');
   let last = ops.length - 1;
@@ -2041,34 +2029,29 @@ function anchorReplacement(lines, hunk, cursor) {
   const added = ops.filter(op => op.kind === 'add').map(op => op.text);
   const before = ops.slice(0, first).map(op => op.text);
   const after = ops.slice(last + 1).map(op => op.text);
-  const body = text => text.replace(/^[ \t]+|[ \t]+$/g, '').replace(/;+$/, '');
-  const bodies = removed.map(body);
   const candidates = [];
-  for (let i = cursor; i + removed.length <= lines.length; i++) {
-    if (bodies.every((text, j) => body(lines[i + j]) === text)) {
-      candidates.push(i);
-      if (candidates.length > 32) return null;
-    }
+  for (const i of bodySites(removed.map(replacementBody), cursor)) {
+    candidates.push(i);
+    if (candidates.length > 32) return null;
   }
   if (!candidates.length) return null;
+  // A context line which is nowhere in the file cannot confirm any candidate.
+  const known = contexts => contexts.filter(text => !isEllipsis(text)).map(trivialKey).filter(key => lineKeys().includes(key));
   function confirmations(contexts, start, end) {
     let count = 0;
-    for (const text of contexts) {
-      if (isEllipsis(text)) continue;
-      for (let i = start; i < end; i++) {
-        if (sameTrivial(text, lines[i])) {
-          count++;
-          start = i + 1;
-          break;
-        }
-      }
+    for (const key of contexts) {
+      const i = lineKeys().indexOf(key, start);
+      if (i < 0 || i >= end) continue;
+      count++;
+      start = i + 1;
     }
     return count;
   }
   let start = candidates[0];
   if (candidates.length > 1) {
+    const above = known(before), below = known(after);
     const scores = candidates.map(i =>
-      confirmations(before, cursor, i) + confirmations(after, i + removed.length, lines.length));
+      confirmations(above, cursor, i) + confirmations(below, i + removed.length, lines.length));
     const best = Math.max(...scores);
     if (scores.indexOf(best) !== scores.lastIndexOf(best)) return null;
     start = candidates[scores.indexOf(best)];
@@ -2076,7 +2059,7 @@ function anchorReplacement(lines, hunk, cursor) {
   const end = start + removed.length;
   // The context must not contradict the label.
   const sites = candidates.map(i => ({ start: i, end: i + removed.length }));
-  if (hunk.bare && !narrowSites(sites, hunk, lines).some(site => site.start === start)) return null;
+  if (hunk.bare && !narrowSites(sites, hunk, index).some(site => site.start === start)) return null;
   let oldPrefix = leadingWhitespace(removed[0]);
   let newPrefix = leadingWhitespace(lines[start]);
   while (oldPrefix && newPrefix && oldPrefix.at(-1) === newPrefix.at(-1)) {
@@ -2115,6 +2098,14 @@ export function applyChangesOnly(original, patch) {
   const literalCR = hasLiteralCR(patch);
   const lines = contentLines(original, literalCR);
   const ending = sourceEndings(original, literalCR);
+  const index = new LineIndex(lines);
+  // Every hunk shares these, but often neither is needed.
+  let keys, bodies;
+  const lineKeys = () => keys ??= lines.map(trivialKey);
+  function bodySites(block, from) {
+    bodies ??= new LineIndex(lines.map(replacementBody));
+    return worthIndexing(hunks) ? indexedSites(bodies, block, from) : blockSites(bodies.lines, block, from);
+  }
   const pieces = [];
   let cursor = 0;
   let hasOps = false;
@@ -2122,10 +2113,10 @@ export function applyChangesOnly(original, patch) {
     const { ops } = hunk;
     if (ops.length) hasOps = true;
     let edit;
-    if (ops.some(op => op.kind === 'del')) edit = anchorReplacement(lines, hunk, cursor);
-    else if (ops.some(op => op.kind === 'add')) edit = anchorAdditions(lines, ops, cursor);
+    if (ops.some(op => op.kind === 'del')) edit = anchorReplacement(index, lineKeys, bodySites, hunk, cursor);
+    else if (ops.some(op => op.kind === 'add')) edit = anchorAdditions(lines, lineKeys, ops, cursor);
     else continue;
-    if (!edit || (hunk.bare && !narrowSites([edit], hunk, lines).length)) return null;
+    if (!edit || (hunk.bare && !narrowSites([edit], hunk, index).length)) return null;
     for (let i = cursor; i < edit.start; i++) pieces.push(lines[i] + ending(i));
     for (const line of edit.replacement) pieces.push(line.text + ending(line.source));
     cursor = edit.end;

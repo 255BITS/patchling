@@ -35,9 +35,24 @@ function anchored(run) {
   }
 }
 
+// speed.py asks for the fastest of several runs in milliseconds.
+function fastest(runs, run) {
+  let best = Infinity;
+  for (let i = 0; i < runs; i++) {
+    const start = performance.now();
+    run();
+    best = Math.min(best, performance.now() - start);
+  }
+  return best;
+}
+
 const results = [];
 for (const example of JSON.parse(readFileSync(0, 'utf8'))) {
   const { original, diff } = example;
+  if (example.runs) {
+    results.push(fastest(example.runs, () => applyAnchored(diff, original)));
+    continue;
+  }
   results.push({
     ...(example.smart && { smart: await smart(example) }),
     applied: anchored(() => ({ files: applyAnchored(diff, original) })),

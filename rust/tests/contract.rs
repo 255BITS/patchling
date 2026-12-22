@@ -1,5 +1,5 @@
 //! The executor contract shared with the JavaScript and Python packages.
-use patchling::{apply_anchored, apply_diff, plan_anchored, Files, PatchError};
+use patchling::{apply_anchored, apply_diff, changes, plan_anchored, Files, PatchError};
 use serde_json::Value;
 
 fn files(value: &Value) -> Files {
@@ -75,6 +75,60 @@ fn a_plan_finishes_exactly_the_proposals_that_apply() {
         };
         (!same).then(|| format!("{applied:?}"))
     });
+}
+
+#[test]
+fn changes_hold_exactly_the_files_that_differ() {
+    check(|_, diff, original| {
+        let changed = changes(diff, original);
+        let same = match (&changed, apply_anchored(diff, original)) {
+            (Ok(changed), Ok(updated)) => {
+                let mut merged = original.clone();
+                for (path, text) in changed {
+                    match text {
+                        Some(text) => merged.insert(path.clone(), text.clone()),
+                        None => merged.remove(path),
+                    };
+                }
+                let differs =
+                    |(path, text): (&String, &Option<String>)| original.get(path) != text.as_ref();
+                merged == updated && changed.iter().all(differs)
+            }
+            (Err(changed), Err(applied)) => *changed == applied,
+            _ => false,
+        };
+        (!same).then(|| format!("{changed:?}"))
+    });
+    let files = Files::from([("f".into(), "1\n".into())]);
+    let deletion = "--- a/gone\n+++ /dev/null\n";
+    assert!(changes(deletion, &files).unwrap().is_empty());
+}
+
+#[test]
+fn many_hunks_match_as_strictly_as_one() {
+    // Enough hunks for the row index. Most rows occur more than once.
+    let name = |i: usize| format!("fn f{i}() {{\n    start();\n    run({i});\n}}\n");
+    let text: String = (0..200).map(name).collect();
+    let hunk = |i: usize| {
+        format!("@@\n fn f{i}() {{\n     start();\n-    run({i});\n+    go({i});\n }}\n")
+    };
+    let diff = |hunks: &str| format!("--- a/f\n+++ b/f\n{hunks}");
+    let hunks: String = (0..200).map(hunk).collect();
+    let files = Files::from([("f".into(), text.clone())]);
+    let expected = text.replace("run(", "go(");
+    for apply in [apply_diff, apply_anchored] {
+        assert_eq!(apply(&diff(&hunks), &files).unwrap()["f"], expected);
+        let late = |hunk: &str| apply(&diff(&format!("{hunks}{hunk}")), &files).unwrap_err();
+        assert_eq!(late("@@\n-    lost();\n+x\n").code(), "no_match");
+    }
+    let repeated = "@@\n     start();\n+x\n";
+    let error = apply_anchored(&diff(&format!("{repeated}{hunks}")), &files).unwrap_err();
+    assert_eq!(error.code(), "ambiguous");
+    // The index also has to find places with a retained comment.
+    let noted = text.replace("    run(150)", "    // Keep this note.\n    run(150)");
+    let files = Files::from([("f".into(), noted.clone())]);
+    let updated = apply_anchored(&diff(&hunks), &files).unwrap();
+    assert_eq!(updated["f"], noted.replace("run(", "go("));
 }
 
 fn plan(text: &str, diff: &str) -> Result<patchling::AnchoredPlan, PatchError> {
