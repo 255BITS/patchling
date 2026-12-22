@@ -1,5 +1,5 @@
 //! Anchored matching never prefers a closer coordinate over a competing hit.
-use super::{Files, Hunk, Op, PatchError, Row};
+use super::{Files, Hunk, Op, PatchError, Source};
 use crate::{blank, SPACE};
 use std::collections::BTreeMap;
 
@@ -93,14 +93,17 @@ impl Trace {
     }
 }
 
-pub(super) fn allow_comments(text: &str) -> bool {
-    !["\x60", "/*", "*/", "\"\"\"", "'''", "<<", "R\"", "@\""]
-        .iter()
-        .any(|token| text.contains(token))
-        && !text.split(['\r', '\n']).any(|s| {
-            s.trim_end_matches([' ', '\t']).ends_with('\\')
-                || (!s.trim_start_matches(SPACE).starts_with("//")
-                    && (s.matches('"').count() % 2 == 1 || s.matches('\'').count() % 2 == 1))
+/// Whether a hunk may skip comment lines of this file, given as text and rows.
+pub(super) fn allow_comments(text: &str, source: &Source<'_>) -> bool {
+    source.iter().any(|row| comment(row.text))
+        && !["\x60", "/*", "*/", "\"\"\"", "'''", "<<", "R\"", "@\""]
+            .iter()
+            .any(|token| text.contains(token))
+        && !source.iter().any(|row| {
+            let odd = |quote: u8| row.text.bytes().filter(|&b| b == quote).count() % 2 == 1;
+            row.text.trim_end_matches([' ', '\t']).ends_with('\\')
+                || ((odd(b'"') || odd(b'\''))
+                    && !row.text.trim_start_matches(SPACE).starts_with("//"))
         })
 }
 
@@ -155,22 +158,33 @@ fn comment(line: &str) -> bool {
     )
 }
 
+/// One place where a hunk matches. Comments of the file which the hunk omits
+/// go before the operation at `insert`.
+struct Site<'a> {
+    start: usize,
+    length: usize,
+    insert: usize,
+    comments: Vec<Op<'a>>,
+}
+
+const MAX_GAP: usize = 3;
+
 fn align<'a>(
     ops: &[Op<'a>],
-    source: &[Row<'a>],
+    source: &Source<'a>,
     start: usize,
     gaps: bool,
     old: usize,
-) -> Option<Vec<Op<'a>>> {
+) -> Option<Site<'a>> {
     let mut pos = start;
-    let mut gap = Vec::new();
+    let mut comments = Vec::new();
     let mut insert = 0;
     for (i, op) in ops.iter().enumerate() {
         if op.kind == '+' {
             continue;
         }
         if gaps
-            && gap.is_empty()
+            && comments.is_empty()
             && i > 0
             && ops[i - 1].kind == ' '
             && pos >= start + 2
@@ -179,9 +193,9 @@ fn align<'a>(
             while source
                 .get(pos)
                 .is_some_and(|row| row.text != op.text && comment(row.text))
-                && gap.len() < 3
+                && comments.len() < MAX_GAP
             {
-                gap.push(Op {
+                comments.push(Op {
                     kind: ' ',
                     text: source[pos].text,
                     no_newline: false,
@@ -199,29 +213,30 @@ fn align<'a>(
     if pos != source.len() && ops.iter().any(|op| op.no_newline && op.kind != '-') {
         return None;
     }
-    let mut aligned = ops.to_vec();
-    if !gap.is_empty() {
+    if !comments.is_empty() {
         let anchor =
             |op: &Op<'_>| op.kind != '+' && op.text.bytes().any(|b| b.is_ascii_alphanumeric());
         if !ops[..insert].iter().any(anchor) || !ops[insert..].iter().any(anchor) {
             return None;
         }
-        aligned.splice(insert..insert, gap);
     }
-    Some(aligned)
+    Some(Site {
+        start,
+        length: pos - start,
+        insert,
+        comments,
+    })
 }
 
-type Site<'a> = (usize, Vec<Op<'a>>);
-
-fn sites<'a>(ops: &[Op<'a>], source: &[Row<'a>], gaps: bool, limit: usize) -> Vec<Site<'a>> {
-    let old = || ops.iter().filter(|op| op.kind != '+');
-    let Some(first) = old().next() else {
+fn sites<'a>(ops: &[Op<'a>], source: &Source<'a>, gaps: bool, limit: usize) -> Vec<Site<'a>> {
+    let old: Vec<_> = ops.iter().filter(|op| op.kind != '+').collect();
+    if old.is_empty() {
         return Vec::new();
-    };
-    let size = old().count();
-    (0..source.len())
-        .filter(|&start| source[start].text == first.text)
-        .filter_map(|start| Some((start, align(ops, source, start, gaps, size)?)))
+    }
+    source
+        .starts(&old, 0, if gaps { MAX_GAP } else { 0 })
+        .into_iter()
+        .filter_map(|start| align(ops, source, start, gaps, old.len()))
         .take(limit)
         .collect()
 }
@@ -229,7 +244,7 @@ fn sites<'a>(ops: &[Op<'a>], source: &[Row<'a>], gaps: bool, limit: usize) -> Ve
 // None means that the hunk's label rules out every match.
 fn select<'a>(
     hunk: &Hunk<'a>,
-    source: &[Row<'a>],
+    source: &Source<'a>,
     path: &str,
     comments: bool,
     cursor: usize,
@@ -239,12 +254,23 @@ fn select<'a>(
     let old: Vec<_> = ops.iter().filter(|o| o.kind != '+').collect();
     let new: Vec<_> = ops.iter().filter(|o| o.kind != '-').collect();
     let mut before = 1;
-    let found = if old.is_empty() {
-        vec![(hunk.insertion(source)?, ops.clone())]
+    let mut post = Vec::new();
+    let mut found = if old.is_empty() {
+        vec![Site {
+            start: hunk.insertion(source)?,
+            length: 0,
+            insert: 0,
+            comments: Vec::new(),
+        }]
     } else {
         // Two sites prove an ambiguity. Without a line number, earlier edits, a
         // label or an end-of-file marker can still pick one of several.
-        let limit = if hunk.hint.is_none() { usize::MAX } else { 2 };
+        let evidence = cursor > 0 || hunk.label.is_some() || hunk.eof;
+        let limit = if hunk.hint.is_none() && evidence {
+            usize::MAX
+        } else {
+            2
+        };
         let bracketed = ops[0].kind == ' ' && ops[ops.len() - 1].kind == ' ';
         let gap = comments && bracketed && old.len() >= 4 && old.iter().any(|op| op.kind == '-');
         let postimage = bracketed
@@ -259,7 +285,7 @@ fn select<'a>(
         let mut found = sites(ops, source, gap, limit);
         before = found.len();
         if postimage {
-            let post: Vec<_> = new
+            post = new
                 .iter()
                 .map(|op| Op {
                     kind: ' ',
@@ -271,10 +297,7 @@ fn select<'a>(
         }
         found
     };
-    let spans: Vec<_> = found
-        .iter()
-        .map(|(start, ops)| [*start, ops.iter().filter(|o| o.kind != '+').count()])
-        .collect();
+    let spans: Vec<_> = found.iter().map(|site| [site.start, site.length]).collect();
     let one_based = |span: [usize; 2]| [span[0] + 1, span[1]];
     let chosen = hunk.narrow(source, cursor, &spans);
     let &[only] = &chosen[..] else {
@@ -291,10 +314,12 @@ fn select<'a>(
         return Err(PatchError::Ambiguous(path.to_owned()));
     };
     candidates.push(one_based(spans[only]));
-    let (start, ops) = found[only].clone();
+    let site = found.swap_remove(only);
+    let mut ops = if only < before { ops.clone() } else { post };
+    ops.splice(site.insert..site.insert, site.comments);
     Ok(Some(Hunk {
         cr: false,
-        hint: Some(start),
+        hint: Some(site.start),
         ranges: hunk.ranges,
         label: None,
         eof: false,
@@ -303,26 +328,24 @@ fn select<'a>(
 }
 
 // A diagnostic estimate can never authorize a replacement.
-fn explain(d: &mut HunkDecision, hunk: &Hunk<'_>, source: &[Row<'_>]) {
+fn explain(d: &mut HunkDecision, hunk: &Hunk<'_>, source: &Source<'_>) {
     let old: Vec<_> = hunk.ops.iter().filter(|o| o.kind != '+').collect();
     let mut votes = BTreeMap::new();
     let mut next = Some(0);
     let mut gap = false;
     for (i, op) in old.iter().enumerate() {
-        let mut positions = source
-            .iter()
-            .enumerate()
-            .filter_map(|(j, row)| (op.text == row.text).then_some(j));
+        let positions = source.positions(op.text);
         if let Some(start) = next {
-            next = positions.clone().find(|j| *j >= start).map(|j| {
+            let after = positions.partition_point(|&j| j < start);
+            next = positions.get(after).map(|&j| {
                 gap |= i > 0 && j > start;
                 j + 1
             });
         }
-        if blank(op.text) || positions.clone().nth(32).is_some() {
+        if blank(op.text) || positions.len() > 32 {
             continue;
         }
-        for j in &mut positions {
+        for &j in positions.iter() {
             if j >= i && j - i + old.len() <= source.len() {
                 *votes.entry(j - i).or_insert(0usize) += 1;
             }
@@ -371,7 +394,7 @@ fn explain(d: &mut HunkDecision, hunk: &Hunk<'_>, source: &[Row<'_>]) {
 // and marks the path as pending. Only malformed hunks fail here.
 pub(super) fn ordered<'a>(
     hunks: &[Hunk<'a>],
-    source: &[Row<'a>],
+    source: &Source<'a>,
     path: &str,
     comments: bool,
     trace: &mut Trace,

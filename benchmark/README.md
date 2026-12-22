@@ -36,6 +36,19 @@ From the JS checkout, install Rust and the matching Python checkout in your virt
 
 Run `cargo test --manifest-path rust/Cargo.toml --locked --test conformance` to check Rust against those same portable cases, the file transitions, edit blocks, local line-ending fixtures and generation prompts. The Rust checks exclude the JS and Python model repair pipeline.
 
+## Speed
+
+`python benchmark/speed.py` times `apply_anchored` in Python, JavaScript and Rust on the same generated patches. It needs the same setup as the cross-language checks and calls no model. Each number is the elapsed time of the fastest of 7 to 500 runs in one process, without startup or JSON parsing.
+
+| Patch | Python ms | JavaScript ms | Rust ms |
+| --- | ---: | ---: | ---: |
+| 3 hunks, 300-line file | 0.375 | 0.131 | 0.0152 |
+| 1,000 hunks, 100,000-line file | 202 | 111 | 13.9 |
+| 1 hunk, project of 5,000 files | 0.2 | 2.47 | 1.99 |
+| 1,000 SEARCH blocks, 20,000-line file | 202 | 496 | 41.9 |
+
+Measured on a loaded 24-thread Linux workstation with Python 3.11.17, Node 24.22.1 and Rust 1.100.1. Compare rows and runtimes only roughly.
+
 ## Fast-path comparison
 
 Each row scores the same 135 file patches from 128 generated examples, with

@@ -1,4 +1,5 @@
 /** Match against one immutable section input. Never use header proximity as evidence. */
+import { LineIndex, worthIndexing } from './line-index.js';
 import { PatchError, trim, trimStart } from './patch-syntax.js';
 
 const prose = /^[ \t]*\/\/ [A-Za-z][A-Za-z0-9 .,!?'-]{0,199}$/;
@@ -18,13 +19,19 @@ function plainSource(source, lines) {
     || (!(line.match(/"/g)?.length % 2) && !(line.match(/'/g)?.length % 2)));
 }
 
-function spans(lines, ops, unterminated, comments, limit = 2) {
+function* occurrences(lines, text) {
+  for (let at = -1; (at = lines.indexOf(text, at + 1)) >= 0;) yield at;
+}
+
+/** `comments` tells whether the source allows comment gaps, or is null to refuse them. */
+function spans(lines, ops, unterminated, comments, index, limit = 2) {
   const old = ops.filter(op => op.kind !== 'add');
   if (!old.length) return [];
   const allowGap = comments && old.length >= 4 && ops[0].kind === 'context'
     && ops.at(-1).kind === 'context' && old.some(op => op.kind === 'del');
   const hits = [];
-  for (let start = 0; start + old.length <= lines.length; start++) {
+  for (const start of index ? index.starts(old.map(op => op.text), allowGap ? 3 : 0) : occurrences(lines, old[0].text)) {
+    if (start + old.length > lines.length) break;
     if (lines[start] !== old[0].text) continue;
     let pos = start, insert, valid = true;
     const gap = [];
@@ -33,7 +40,7 @@ function spans(lines, ops, unterminated, comments, limit = 2) {
       if (allowGap && !gap.length && i && ops[i - 1].kind === 'context'
           && pos >= start + 2 && start + old.length - pos >= 2) {
         while (pos < lines.length && lines[pos] !== op.text && gap.length < 3
-               && comment(lines[pos])) {
+               && comment(lines[pos]) && comments()) {
           insert = i;
           gap.push({ kind: 'context', text: lines[pos++] });
         }
@@ -67,19 +74,16 @@ const indentation = line => line.length - trimStart(line).length;
  * @template {{start: number, end: number}} Site
  * @param {Site[]} sites
  * @param {{label?: string, atEnd?: boolean}} hunk
- * @param {string[]} lines
+ * @param {LineIndex} index
  * @returns {Site[]}
  */
-export function narrowSites(sites, { label, atEnd }, lines) {
+export function narrowSites(sites, { label, atEnd }, index) {
+  const { lines } = index;
   const last = atEnd ? sites.filter(site => site.end === lines.length) : [];
   if (last.length) return last;
   if (!label) return sites;
-  const named = [];
-  for (let i = 0; i < lines.length && named.length < 2; i++) {
-    if (lines[i].includes(label) && trim(lines[i]) === label) named.push(i);
-  }
-  if (named.length !== 1) return sites;
-  const [row] = named;
+  const row = index.labelRow(label);
+  if (row < 0) return sites;
   const below = sites.filter(site => site.end > row);
   if (below.length < 2) return below;
   let end = row + 1;
@@ -89,13 +93,12 @@ export function narrowSites(sites, { label, atEnd }, lines) {
 }
 
 // Votes locate a diagnostic only. They can never authorize an edit.
-function explain(lines, old, record) {
+function explain(source, old, record) {
+  const { lines } = source;
   const offsets = new Map();
   for (const [i, { text }] of old.entries()) {
     if (!trim(text)) continue;
-    const hits = [];
-    let at = 0;
-    while ((at = lines.indexOf(text, at)) !== -1 && hits.length <= 32) hits.push(at++);
+    const hits = source.at(text);
     if (hits.length > 32) continue;
     for (const pos of hits) {
       const start = pos - i;
@@ -151,7 +154,10 @@ function explain(lines, old, record) {
  * @returns {Hunk[] | null}
  */
 export function anchorHunks(source, lines, hunks, unterminated, literal, plan) {
-  const comments = !literal && plainSource(source, lines);
+  // Quote balance matters only once a comment gap is under consideration.
+  let plain;
+  const comments = literal ? null : () => plain ??= plainSource(source, lines);
+  const index = new LineIndex(lines);
   let cursor = 0, shift = 0, missing = false;
   const checked = [];
   for (const [number, hunk] of hunks.entries()) {
@@ -177,19 +183,21 @@ export function anchorHunks(source, lines, hunks, unterminated, literal, plan) {
       throw new PatchError('Content after the end-of-file marker', { hunk: number + 1 });
     }
     const limit = bare ? Infinity : 2;
-    let hits = old.length ? spans(lines, ops, unterminated, comments, limit)
+    // A long block in a repetitive file also needs the index.
+    const lookup = worthIndexing(hunks) || old.length >= 32 ? index : null;
+    let hits = old.length ? spans(lines, ops, unterminated, comments, lookup, limit)
       : [{ start: lines.length, end: lines.length, ops }];
     let post = [];
     if ([ops[0], ops.at(-1)].every(o => o.kind === 'context' && trim(o.text))
         && (next.some(o => o.kind === 'add' && trim(o.text)) || !ops.some(o => o.kind === 'add'))
         && (old.length !== next.length || old.some((o, i) => o.text !== next[i].text
           || !!o.noNewline !== !!next[i].noNewline))) {
-      post = spans(lines, next.map(o => ({ ...o, kind: 'context' })), unterminated, false, limit);
+      post = spans(lines, next.map(o => ({ ...o, kind: 'context' })), unterminated, null, lookup, limit);
     }
     if (bare && old.length) {
       const sites = [...hits, ...post];
       const ahead = sites.filter(site => site.start >= cursor);
-      const kept = new Set(narrowSites(ahead.length ? ahead : sites, hunk, lines));
+      const kept = new Set(narrowSites(ahead.length ? ahead : sites, hunk, index));
       if (sites.length && !kept.size) {
         if (!plan) {
           throw new PatchError('The hunk label names a later section', { code: 'no_match', reason: 'label_mismatch', hunk: number + 1 });
@@ -218,7 +226,7 @@ export function anchorHunks(source, lines, hunks, unterminated, literal, plan) {
         if (index && pos > from) gap = true;
         from = pos + 1;
       }
-      const estimate = explain(lines, old, record);
+      const estimate = explain(index, old, record);
       if (record.reason !== 'newline_mismatch' && gap) record.reason = 'unverified_gap';
       if (!plan) {
         if (gap || record.reason === 'newline_mismatch') {

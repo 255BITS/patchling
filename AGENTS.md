@@ -22,6 +22,7 @@ instead of copying it.
 | --- | --- |
 | `src/applydiff.js` | Unified diffs and envelopes: parse, check operations, apply. `applyAnchored`, `planAnchored`, `applyDiff` |
 | `src/anchored.js` | Anchored matcher, labels, hunk reasons |
+| `src/line-index.js` | Row index used when a patch has many hunks |
 | `src/editblocks.js` | SEARCH/REPLACE and whole-file blocks |
 | `src/patch-syntax.js` | `PatchError`, path rules, header and whitespace rules |
 | `src/gptdiff.js` | `generateDiff`, `smartapply`, repair and its checks |
@@ -30,10 +31,11 @@ instead of copying it.
 | `src/llm.js`, `src/background.js`, `src/oauth.js` | Provider clients and sign-in |
 | `src/element.js`, `src/react.js` | Review UI |
 | `rust/src/lib.rs` | Rust API, errors, per-file loop |
-| `rust/src/unified.rs`, `rust/src/unified/anchored.rs` | Rust diffs and anchored matcher |
+| `rust/src/unified.rs`, `rust/src/unified/anchored.rs`, `rust/src/unified/source.rs` | Rust diffs, anchored matcher and row index |
 | `rust/src/blocks.rs`, `rust/src/paths.rs` | Rust edit blocks, envelopes and paths |
 | `test/fixtures/` | Cases shared by the languages |
 | `benchmark/differential.py` | Compares all three executors |
+| `benchmark/speed.py` | Times all three executors on the same patches |
 | `landing/` | patchling.app, deployed as is ([deploy guide](docs/deploy.md)) |
 
 ## Commands

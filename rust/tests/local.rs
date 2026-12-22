@@ -304,3 +304,25 @@ fn diff_fences_do_not_overwrite_a_one_word_introduction() {
     assert!(apply_diff("patch\n```diff\n--- a/f\n```", &files).is_err());
     assert!(apply_diff(&format!("f\n```\nnew\n```\n{patch}"), &files).is_err());
 }
+
+#[test]
+fn later_blocks_read_the_text_which_earlier_blocks_leave() {
+    let block =
+        |old: &str, new: &str| format!("<<<<<<< SEARCH\n{old}=======\n{new}>>>>>>> REPLACE\n");
+    let apply = |text: &str, blocks: &str| {
+        let files = Files::from([("f".into(), text.into())]);
+        Ok(apply_diff(&format!("f\n{blocks}"), &files)?["f"].clone())
+    };
+    let missing = Err(PatchError::NoMatch("f".into()));
+    let twice = block("a\n", "b\nc\n") + &block("c\n", "d\n");
+    assert_eq!(apply("a\nz\n", &twice).unwrap(), "b\nd\nz\n");
+    // Without "b" the text is "a\r\n", a single row.
+    let first = block("b\n", "");
+    assert_eq!(apply("a\rb\n\n", &first).unwrap(), "a\r\n");
+    let joined = format!("{first}{}", block("a\n\n", "x\n"));
+    assert_eq!(apply("a\rb\n\n", &joined), missing);
+    let long = "x\n".repeat(100);
+    assert_eq!(apply(&long, &block(&format!("{long}y\n"), "z\n")), missing);
+    let indented = "  x\n".repeat(100);
+    assert_eq!(apply(&indented, &block(&long, "z\n")).unwrap(), "  z\n");
+}

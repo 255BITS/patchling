@@ -4,8 +4,9 @@ Apply an edit to a snapshot of UTF-8 files. Inspect the new snapshot, run your
 checks and decide whether to keep it. The local applier has no runtime
 dependencies and makes no network requests or filesystem writes.
 
-This crate lives in the Patchling source tree. It was tested with Rust 1.96. Use a local path dependency
-pointing to this directory in your project's `Cargo.toml`.
+This crate lives in the Patchling source tree. It needs Rust 1.90, the oldest version tested. Use a local path dependency
+pointing to this directory in your project's `Cargo.toml`. The default features also build for
+`wasm32-unknown-unknown`. The `http` feature does not.
 
 ```toml
 [dependencies]
@@ -148,6 +149,23 @@ let diff = "--- a/app.ini\n+++ b/app.ini\n@@ -1,2 +1,2 @@\n host = a\n-port = 90
 let (error, hunks) = apply_or_explain(diff, &files).unwrap_err();
 assert_eq!(error.code(), "no_match");
 assert_eq!(hunks, ["app.ini hunk 1: deletion_mismatch"]);
+```
+
+`changes` applies the same rules and returns only the files to write, as a
+`BTreeMap<String, Option<String>>`. `None` is a deletion. Files that keep their
+content are left out. It avoids copying a large project.
+
+```rust
+use patchling::{changes, Files, PatchError};
+
+fn main() -> Result<(), PatchError> {
+    let files = Files::from([("a".into(), "1\n".into()), ("b".into(), "1\n".into())]);
+    let diff = "--- a/a\n+++ b/a\n@@ -1 +1 @@\n-1\n+2\n--- a/b\n+++ /dev/null\n";
+    let changed = changes(diff, &files)?;
+    assert_eq!(changed["a"].as_deref(), Some("2\n"));
+    assert_eq!(changed["b"], None);
+    Ok(())
+}
 ```
 
 This API has no provider, process or filesystem dependency. For persistent
