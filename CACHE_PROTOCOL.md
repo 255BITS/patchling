@@ -94,8 +94,8 @@ Coordination requires every writer to use the new protocol. Published npm
 overwrite newer entries. While any older writer remains active, give upgraded
 clients separate cache files, such as `.patchling-cache-node.json` and
 `.patchling-cache-python.json`, or disable disk caching. Stop all processes using
-the old file before copying it to a new path. Merging the JS fix does not upgrade
-installed npm clients.
+the old file before copying it to a new path. Upgrading one client does not
+upgrade the others.
 
 Older clients can still read the version-1 file. Network/distributed filesystems,
 cache-path aliases, and external deletion or modification of active claims are

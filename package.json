@@ -28,7 +28,8 @@
     }
   },
   "files": [
-    "src"
+    "src",
+    "docs/executor-contract.md"
   ],
   "sideEffects": [
     "./src/element.js"

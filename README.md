@@ -20,6 +20,18 @@ Turn a goal into a unified diff, inspect the proposal, then apply it to a map of
 
 This guide covers Patchling 0.3.6. Run `npm ls patchling` to check the installed version. JavaScript uses zero runtime dependencies for the core. For Node, use the version in [`.nvmrc`](.nvmrc) or a supported range from [`package.json`](package.json).
 
+### Which function to call
+
+Use the first row if you may switch languages. It gives the same files or the
+same error code in all three. [Full contract](docs/executor-contract.md)
+
+| | JavaScript | Python | Rust |
+| --- | --- | --- | --- |
+| **Portable.** Offline, all or error | `applyAnchored(diff, files)` | `apply_anchored(diff, files)` | `apply_anchored(diff, &files)` |
+| **Preview.** Same rules, per-hunk reasons | `planAnchored(diff, files)` | `plan_anchored(diff, files)` | `plan_anchored(diff, &files)` |
+| **Strict.** Offline, differs by language | `applyDiff(files, diff)` returns `{ changed, files }` | `apply_diff(directory, diff)` **writes to disk**, returns `bool` | `apply_diff(diff, &files)` returns `Result` |
+| **Smart.** Looser local repairs | `smartapply(diff, files)` calls a **paid model** if no local match | `smartapply(diff, files)` calls a **paid model** if no local match | `smartapply(diff, &files)` never calls a model |
+
 ## Try a local edit
 
 Save this as `review.mjs` after installing the package, then run `node review.mjs`. No API key is needed.
@@ -342,6 +354,9 @@ Pass an `AbortSignal` as `opts.signal` to `generateDiff`, `smartapply`, or `filt
 The builder estimates the token count of the serialized environment, including filenames, headers and separators, after applying any relevance decisions. The estimate is one token per four Unicode code points, rounded up. Allow room in your model's context window for instructions, the task and the response.
 
 ```js
+import { buildEnvironment } from 'patchling';
+
+const files = { 'greet.py': 'print("Hello")\n' };
 const environment = buildEnvironment(files, {
   tokenBudget: 32_000,
   onTokenEstimate: tokens => console.log(`Environment: ${tokens} estimated tokens`),
@@ -433,6 +448,7 @@ When you know the source budget in advance, you can skip classification of requi
 ```js
 import { filterRelevant, planSourceFilter, selectSources } from 'patchling';
 
+const files = { 'src/index.js': 'start();\n', 'src/routes.js': 'export const routes = [];\n' };
 const options = { keep: ['src/index.js'], budgetBytes: 200_000 };
 const { keepPaths, budgetExclusions } = planSourceFilter(files, options);
 const result = await filterRelevant(files, 'Update the route planner', {
@@ -447,12 +463,17 @@ The plan also reports `requiredBytes` for the pins. It checks each optional file
 
 ### `selectSources(files, decisions, { budgetBytes, keep })`
 
-Use this optional step after filtering to limit how much source text goes into generation. It works offline with chat judgments and Decisions scores. Given the original eligible text snapshot `files` and a filter `result`, you can try different budgets without another request.
+Use this optional step after filtering to limit how much source text goes into generation. It works offline with chat judgments and Decisions scores. Given the original eligible text snapshot `files` and a filter `result`, you can try different budgets without another request. The decisions below are written by hand. Normally pass `result.decisions`.
 
 ```js
 import { buildEnvironment, selectSources } from 'patchling';
 
-const selection = selectSources(files, result.decisions, {
+const files = { 'src/index.js': 'start();\n', 'src/routes.js': 'export const routes = [];\n' };
+const decisions = [
+  { path: 'src/index.js', decision: 'no' },
+  { path: 'src/routes.js', decision: 'yes', probability: 0.8 },
+];
+const selection = selectSources(files, decisions, {
   keep: ['src/index.js'], // optional, exact input paths
   budgetBytes: 200_000,
 });
@@ -476,7 +497,7 @@ A model rewrite of a nonblank file also fails if it is blank or contains less th
 
 A creation can fill an empty file. Replaying an identical creation or deleting an absent file is a no-op. A creation that would overwrite other text or a deletion hunk that leaves unmatched content fails. A header-only deletion or an explicit `*** Delete File` directive removes its target without checking old text. Review those directives before applying untrusted patches.
 
-The parser accepts Git-quoted UTF-8 paths, spaces, paired mnemonic prefixes, and ordered `Add File`, `Update File` and `Delete File` envelopes. File renames, copies and binary Git patches are unsupported. `parseDiffPerFile` can throw [`PatchError`](#patcherror) for conflicting paths or malformed sections. `applyDiff` returns the original content on failure. `smartapply` reports refused edits as `SmartApplyError`. Its `code` and `path` hold the `PatchError` values, or `null` if a model reply was rejected.
+The parser accepts Git-quoted UTF-8 paths, spaces, paired mnemonic prefixes, and ordered `Add File`, `Update File` and `Delete File` envelopes. See [what is refused](docs/executor-contract.md#accepted-formats), such as renames and binary patches. `parseDiffPerFile` can throw [`PatchError`](#patcherror) for conflicting paths or malformed sections. `applyDiff` returns the original content on failure. `smartapply` reports refused edits as `SmartApplyError`. Its `code` and `path` hold the `PatchError` values, or `null` if a model reply was rejected.
 
 `smartapply` refuses unsafe paths unless the path is already a key of `files`. It never edits inside a `.git` directory.
 
@@ -488,7 +509,7 @@ The parser accepts Git-quoted UTF-8 paths, spaces, paired mnemonic prefixes, and
 
 A missing `---` before `a/path` can be recovered when `+++ b/path` and a hunk follow. Explicitly replacing an identifier wins over a reverse rename inferred from stale context. References outside the changed lines stay untouched. Run project checks before saving the result.
 
-**Aider edit blocks.** Pass a relative path on its own line, followed by a fenced SEARCH/REPLACE block or the complete file in a code fence. Wrap paths containing spaces in backticks.
+**Aider edit blocks.** Pass a relative path on its own line, followed by a fenced SEARCH/REPLACE block or the complete file in a code fence. Wrap a path with spaces or [unusual characters](docs/executor-contract.md#path-lines) in backticks.
 
     src/config.py
     ```python
@@ -506,10 +527,16 @@ Blocks for a file run in order. SEARCH matches whole lines exactly first, then a
 Use the same options as `smartapply` to keep successful edits when another file fails.
 
 ```js
+import { smartapplyDetailed } from 'patchling';
+
+const files = { 'a.txt': 'old\n', 'b.txt': 'old\n' };
+const diff = '--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-old\n+new\n'
+  + '--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n+other\n';
 const { files: updated, results } = await smartapplyDetailed(diff, files);
 for (const { path, status, error, code } of results) {
-  if (status === 'failed') console.error(path, code, error);
+  if (status === 'failed') console.error(path, code, error); // b.txt already_exists …
 }
+console.log(updated); // { 'a.txt': 'new\n', 'b.txt': 'old\n' }
 ```
 
 Sections targeting the same file run in order, using the previous section’s output. Each path has one outcome in order of first appearance. A failed section rolls back that file. `clean` means the patch applied directly,
@@ -570,18 +597,9 @@ console.log(updated.steps); // The comment stays in place and old becomes new.
 ```
 
 Each old span must be unique, ordered and disjoint. Deletions must
-match exactly. One gap of up to three short standalone `// ` prose rows
-can be retained between exact anchors. Suspected directives and multiline
-literals prevent this recovery. A hunk counts as already satisfied only
-if its whole result occurs uniquely between nonblank context rows.
-Later sections for the same file read earlier results.
-
-A bare `@@` must identify one place. With several copies, a
-`*** End of File` line selects the copy at the end of the file. Otherwise a label such as
-`@@ class B:` that equals exactly one line of the file selects the only copy in
-the more deeply indented block below that line, or else the only copy anywhere
-below it. Several remaining copies are ambiguous. An edit that fits only above
-that line is refused.
+match exactly. The [matching rules](docs/executor-contract.md#matching) cover
+comment gaps, hunks already applied, and how a label or `*** End of File`
+selects one of several copies.
 
 `smartapply` and `smartapplyDetailed` also accept `{ anchoredContext: true }`
 for local recovery before model fallback. They can still send unresolved
@@ -615,6 +633,7 @@ numbered per path, hunks per section. Positions start at one. Each range
 is `[start, count]`. Here `Save` appears only in `staged.labels` and
 shifts the unresolved block down one row. After review, resolve the
 pending edit in the original input map and plan the same diff again.
+[All fields and reasons](docs/executor-contract.md#plans)
 
 ### `PatchError`
 
@@ -622,18 +641,17 @@ A `SyntaxError` with a stable `code`, shared with the Python and Rust
 packages. The message can change. `path` is the affected file or `null`. For
 an unresolved hunk, `reason`, `section` and `hunk` identify it.
 
-| Code | Meaning |
-| --- | --- |
-| `invalid_patch` | The proposal is malformed, unsupported or contains no edit |
-| `unsafe_path` | The path is absolute, leaves the project or enters a `.git` directory |
-| `missing_file` | The edited file is not in the map |
-| `already_exists` | A creation meets different existing text |
-| `incomplete_deletion` | A deletion does not account for the whole file |
-| `no_match` | The expected text is absent |
-| `ambiguous` | Several places or files fit |
+The codes are `invalid_patch`, `unsafe_path`, `missing_file`, `already_exists`,
+`incomplete_deletion`, `no_match` and `ambiguous`.
+[What each one means](docs/executor-contract.md#error-codes)
 
 ### Other exports
 `PatchError`, `parseDiffPerFile`, `buildEnvironment`, `filterRelevant`, `planSourceFilter`, `selectSources`, `RelevanceCache`, `createMemoryCache`, `parseRelevanceAnswer`, `isBinaryContent`, `isIgnoredPath`, `countTokens`, `formatFilterSummary`, `dumpDecisions`, `PROMPT_VERSION`, `colorCodeDiff`, `swallowReasoning`, `stripBadOutput`, `extractDiffBlocks`, `callLlm`, `resolveApiKey`, `resolveBaseUrl`, `getEnv`, `setEnv`, and the `oauth` namespace.
+
+- `applyPatchToFile(content, patch)` applies a single-file patch with the rules of `applyDiff`. It returns the new text, or `null` if refused.
+- `stripThinkTags(text)` removes `<think>` blocks from a model reply.
+- `callLlmForDiff`, `callLlmForApply` and `callLlmForApplyWithThink` are the model steps inside `generateDiff` and `smartapply`. **They always call the model.** Prefer the higher-level functions, which check the reply.
+- Defaults: `DEFAULT_MODEL`, `DEFAULT_BASE_URL`, `DEFAULT_IGNORE_PATTERNS`, `FILTER_PROMPT_VERSION` (the same value as `PROMPT_VERSION`), `DEFAULT_FILTER_MODEL`, `DEFAULT_FILTER_MAX_BYTES`, `DEFAULT_FILTER_MAX_TOKENS`, `DEFAULT_FILTER_MAX_OUTPUT_TOKENS`, `DEFAULT_FILTER_REASONING_EFFORT` and `DEFAULT_FILTER_CONCURRENCY`.
 
 ## Differences from the Python package
 

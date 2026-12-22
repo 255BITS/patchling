@@ -1,8 +1,12 @@
 /**
- * gptdiff-js — generate and apply git diffs using LLMs, in the browser.
+ * Patchling: apply patches from people or language models to a map of files.
  *
- * Public API mirrors the gptdiff Python package, scoped to generateDiff +
- * smartapply and their building blocks.
+ * Portable and offline: applyAnchored and planAnchored. The Python and Rust
+ * apply_anchored and plan_anchored give the same files or the same
+ * PatchError code. See docs/executor-contract.md.
+ * Local, JavaScript rules: applyDiff, applyPatchToFile, parseDiffPerFile.
+ * May call a paid model: generateDiff, transform, filterRelevant, and
+ * smartapply when no local match is found.
  */
 
 export { generateDiff, smartapply, smartapplyDetailed, buildEnvironment, callLlmForDiff, callLlmForApply, callLlmForApplyWithThink, SmartApplyError } from './gptdiff.js';

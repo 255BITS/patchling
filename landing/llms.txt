@@ -1,0 +1,24 @@
+# Patchling
+
+> Applies diffs and other edits from language models to a map of text files. Written in JavaScript, Python and Rust. It works offline, refuses an edit when it is unsure, and gives each refusal a code.
+
+To apply a patch, call `applyAnchored(diff, files)` in JavaScript or `apply_anchored(diff, files)` in Python and Rust. It never calls a model or writes to disk. It returns a new map, or an error with a code such as `no_match` or `ambiguous`. Use `planAnchored` or `plan_anchored` to see the reason for each hunk.
+
+`smartapply` in JavaScript and Python can call a paid model when no local match is found. Python `apply_diff` writes to disk.
+
+Install with `npm install patchling` or `python -m pip install patchling`. The Rust crate is used from source. npm versions up to 0.3.6 do not export `PatchError` or set error codes.
+
+## Docs
+
+- [Executor contract](https://github.com/255BITS/patchling/blob/main/docs/executor-contract.md): signatures in three languages, formats, matching rules, error codes and plan fields
+- [JavaScript guide](https://github.com/255BITS/patchling/blob/main/README.md): install, examples, configuration and API
+- [Rust guide](https://github.com/255BITS/patchling/blob/main/rust/README.md): local crate setup and tested examples
+- [Python API](https://github.com/255BITS/patchling-py/blob/main/docs/api.md): sync and async functions
+- [Python apply command](https://github.com/255BITS/patchling-py/blob/main/docs/patchling-apply.md): apply a saved patch from a shell
+- [Recovery guide](https://github.com/255BITS/patchling-py/blob/main/docs/recovery.md): find a mismatch and resume without a new proposal
+- [MCP server](https://github.com/255BITS/patchling-py/blob/main/mcp-server/README.md): patch tools for an agent
+
+## Optional
+
+- [Working on the code](https://github.com/255BITS/patchling/blob/main/AGENTS.md): source map, commands and rules for contributors
+- [Changelog](https://github.com/255BITS/patchling/blob/main/CHANGELOG.md): what changed in each release
