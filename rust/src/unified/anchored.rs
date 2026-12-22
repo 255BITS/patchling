@@ -1,48 +1,95 @@
 //! Anchored matching never prefers a closer coordinate over a competing hit.
-use super::{Files, Hunk, Invalid, Op, PatchError, Row};
+use super::{Files, Hunk, Op, PatchError, Row};
+use crate::{blank, SPACE};
 use std::collections::BTreeMap;
 
 /// A local preview. Keep both maps private. Only `hunks` omits the text.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct AnchoredPlan {
     /// New snapshot with complete files only. Incomplete files retain their input.
     pub files: Files,
     /// Partial previews for review. Never install these as completed files.
     pub staged: Files,
-    /// Paths still awaiting resolution.
+    /// Paths still awaiting resolution, in order of first appearance.
     pub pending: Vec<String>,
-    /// Evidence in patch order. Section numbers start at one for each path.
+    /// Evidence grouped by path in order of first appearance. Section numbers
+    /// start at one for each path.
     pub hunks: Vec<HunkDecision>,
 }
 
-/// One update hunk. Ranges use [one-based start, number of rows].
+/// One update hunk. Ranges use [one-based start, number of rows]. The status,
+/// method and reason strings match the JavaScript and Python plans.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct HunkDecision {
+    /// The target file.
     pub path: String,
+    /// The section for this path, starting at one.
     pub section: usize,
+    /// The hunk in its section, starting at one.
     pub hunk: usize,
+    /// Old and new ranges from the hunk header, if it has numbers.
     pub ranges: Option<[[usize; 2]; 2]>,
+    /// Old and new row counts, including comments retained from the file.
     pub counts: [usize; 2],
+    /// Matching source ranges. Without a match, the closest estimates. An
+    /// ambiguous hunk lists at most two sites before the edit and two after it,
+    /// unless it carries a label or an end-of-file marker.
     pub candidates: Vec<[usize; 2]>,
+    /// - `matched`: applied to the file or its staged preview.
+    /// - `satisfied`: the file already contains the result.
+    /// - `pending`: no unique match. See `reason`.
+    /// - `blocked`: not attempted, or in conflict with an earlier hunk.
     pub status: &'static str,
+    /// How a finished hunk was found: `exact`, `comment_gap` when the old rows
+    /// omit standalone comments, or `postimage` when already applied.
     pub method: Option<&'static str>,
+    /// Why a hunk is unresolved.
+    ///
+    /// - `ambiguous_match`: several places match, or are equally close.
+    /// - `no_anchor`: no nonblank old row helps to locate the hunk.
+    /// - `deletion_mismatch`: a deleted row differs from the closest place.
+    /// - `context_mismatch`: a context row differs from the closest place.
+    /// - `newline_mismatch`: only an end-of-file marker disagrees.
+    /// - `unverified_gap`: the old rows occur in order with other lines between.
+    /// - `label_mismatch`: every match is above the line which the label names.
+    /// - `overlapping_hunk`: the match starts before the end of an earlier hunk.
+    /// - `prior_section`: an earlier section for this path is unresolved.
     pub reason: Option<&'static str>,
+    /// The verified source range. Absent for an estimate.
     pub source: Option<[usize; 2]>,
+    /// The range in the result, or in the staged preview.
     pub staged: Option<[usize; 2]>,
+    /// The first source line that differs from the closest place.
     pub source_line: Option<usize>,
+    /// The first differing character on that line, starting at one.
     pub column: Option<usize>,
 }
 
 #[derive(Default)]
 pub(crate) struct Trace {
-    sections: BTreeMap<String, usize>,
+    /// Stop after the first path with a mismatch.
+    pub whole: bool,
+    // Edits seen for the current path, and whether one of them is unresolved.
+    pub section: usize,
+    pub blocked: bool,
     pub pending: Vec<String>,
     pub hunks: Vec<HunkDecision>,
 }
 
 impl Trace {
-    pub(super) fn begin(&mut self, path: &str) -> bool {
-        *self.sections.entry(path.to_owned()).or_default() += 1;
-        self.pending.iter().any(|p| p == path)
+    pub fn begin(&mut self) {
+        self.section = 0;
+        self.blocked = false;
+    }
+
+    /// The first mismatch as an error, for callers that need every hunk.
+    pub fn mismatch(&self) -> Option<PatchError> {
+        let hunk = self.hunks.iter().find(|d| d.reason.is_some())?;
+        let path = hunk.path.clone();
+        Some(match hunk.reason {
+            Some("ambiguous_match") => PatchError::Ambiguous(path),
+            _ => PatchError::NoMatch(path),
+        })
     }
 }
 
@@ -51,8 +98,8 @@ pub(super) fn allow_comments(text: &str) -> bool {
         .iter()
         .any(|token| text.contains(token))
         && !text.split(['\r', '\n']).any(|s| {
-            s.trim_end().ends_with('\\')
-                || (!s.trim_start().starts_with("//")
+            s.trim_end_matches([' ', '\t']).ends_with('\\')
+                || (!s.trim_start_matches(SPACE).starts_with("//")
                     && (s.matches('"').count() % 2 == 1 || s.matches('\'').count() % 2 == 1))
         })
 }
@@ -69,7 +116,7 @@ fn comment(line: &str) -> bool {
     {
         return false;
     }
-    let body = body.trim_end();
+    let body = body.trim_end_matches(SPACE);
     if !body.ends_with(['.', '!', '?']) && (!body.contains(' ') || body.contains(" - ")) {
         return false;
     }
@@ -164,76 +211,95 @@ fn align<'a>(
     Some(aligned)
 }
 
+type Site<'a> = (usize, Vec<Op<'a>>);
+
+fn sites<'a>(ops: &[Op<'a>], source: &[Row<'a>], gaps: bool, limit: usize) -> Vec<Site<'a>> {
+    let old = || ops.iter().filter(|op| op.kind != '+');
+    let Some(first) = old().next() else {
+        return Vec::new();
+    };
+    let size = old().count();
+    (0..source.len())
+        .filter(|&start| source[start].text == first.text)
+        .filter_map(|start| Some((start, align(ops, source, start, gaps, size)?)))
+        .take(limit)
+        .collect()
+}
+
+// None means that the hunk's label rules out every match.
 fn select<'a>(
     hunk: &Hunk<'a>,
     source: &[Row<'a>],
     path: &str,
     comments: bool,
+    cursor: usize,
     candidates: &mut Vec<[usize; 2]>,
-) -> Result<(Hunk<'a>, usize), PatchError> {
+) -> Result<Option<Hunk<'a>>, PatchError> {
     let ops = &hunk.ops;
     let old: Vec<_> = ops.iter().filter(|o| o.kind != '+').collect();
     let new: Vec<_> = ops.iter().filter(|o| o.kind != '-').collect();
-    if old.is_empty()
-        || [&old, &new]
-            .iter()
-            .any(|side| side.iter().rev().skip(1).any(|o| o.no_newline))
-    {
-        return Err(Invalid("unanchored edit or misplaced EOF marker"));
-    }
-    let bracketed = ops[0].kind == ' ' && ops[ops.len() - 1].kind == ' ';
-    let gap = comments && bracketed && old.len() >= 4 && old.iter().any(|op| op.kind == '-');
-    let postimage = bracketed
-        && !ops[0].text.trim().is_empty()
-        && !ops[ops.len() - 1].text.trim().is_empty()
-        && (new
-            .iter()
-            .any(|o| o.kind == '+' && !o.text.trim().is_empty())
-            || ops.iter().all(|o| o.kind != '+'))
-        && old
-            .iter()
-            .map(|o| (o.text, o.no_newline))
-            .ne(new.iter().map(|o| (o.text, o.no_newline)));
-    let mut found = None;
-    let mut search = |candidate: &[Op<'a>], gaps: bool, size: usize| -> Result<(), PatchError> {
-        let first = candidate
-            .iter()
-            .find(|o| o.kind != '+')
-            .ok_or(Invalid("missing old rows"))?;
-        for (start, row) in source.iter().enumerate() {
-            if row.text != first.text {
-                continue;
-            }
-            if let Some(ops) = align(candidate, source, start, gaps, size) {
-                candidates.push([start + 1, ops.iter().filter(|o| o.kind != '+').count()]);
-                if found.is_some() {
-                    return Err(PatchError::Ambiguous(path.to_owned()));
-                }
-                found = Some((
-                    Hunk {
-                        hint: Some(start),
-                        ranges: hunk.ranges,
-                        ops,
-                    },
-                    start,
-                ));
-            }
+    let mut before = 1;
+    let found = if old.is_empty() {
+        vec![(hunk.insertion(source)?, ops.clone())]
+    } else {
+        // Two sites prove an ambiguity. Without a line number, earlier edits, a
+        // label or an end-of-file marker can still pick one of several.
+        let limit = if hunk.hint.is_none() { usize::MAX } else { 2 };
+        let bracketed = ops[0].kind == ' ' && ops[ops.len() - 1].kind == ' ';
+        let gap = comments && bracketed && old.len() >= 4 && old.iter().any(|op| op.kind == '-');
+        let postimage = bracketed
+            && !blank(ops[0].text)
+            && !blank(ops[ops.len() - 1].text)
+            && (new.iter().any(|o| o.kind == '+' && !blank(o.text))
+                || ops.iter().all(|o| o.kind != '+'))
+            && old
+                .iter()
+                .map(|o| (o.text, o.no_newline))
+                .ne(new.iter().map(|o| (o.text, o.no_newline)));
+        let mut found = sites(ops, source, gap, limit);
+        before = found.len();
+        if postimage {
+            let post: Vec<_> = new
+                .iter()
+                .map(|op| Op {
+                    kind: ' ',
+                    text: op.text,
+                    no_newline: op.no_newline,
+                })
+                .collect();
+            found.extend(sites(&post, source, false, limit));
         }
-        Ok(())
+        found
     };
-    search(ops, gap, old.len())?;
-    if postimage {
-        let post: Vec<_> = new
-            .iter()
-            .map(|op| Op {
-                kind: ' ',
-                text: op.text,
-                no_newline: op.no_newline,
-            })
-            .collect();
-        search(&post, false, new.len())?;
-    }
-    found.ok_or_else(|| PatchError::NoMatch(path.to_owned()))
+    let spans: Vec<_> = found
+        .iter()
+        .map(|(start, ops)| [*start, ops.iter().filter(|o| o.kind != '+').count()])
+        .collect();
+    let one_based = |span: [usize; 2]| [span[0] + 1, span[1]];
+    let chosen = hunk.narrow(source, cursor, &spans);
+    let &[only] = &chosen[..] else {
+        if found.is_empty() {
+            return Err(PatchError::NoMatch(path.to_owned()));
+        }
+        if chosen.is_empty() {
+            return Ok(None);
+        }
+        let (before, after): (Vec<usize>, Vec<usize>) =
+            chosen.iter().copied().partition(|&i| i < before);
+        let shown = before.iter().take(2).chain(after.iter().take(2));
+        candidates.extend(shown.map(|&i| one_based(spans[i])));
+        return Err(PatchError::Ambiguous(path.to_owned()));
+    };
+    candidates.push(one_based(spans[only]));
+    let (start, ops) = found[only].clone();
+    Ok(Some(Hunk {
+        cr: false,
+        hint: Some(start),
+        ranges: hunk.ranges,
+        label: None,
+        eof: false,
+        ops,
+    }))
 }
 
 // A diagnostic estimate can never authorize a replacement.
@@ -253,7 +319,7 @@ fn explain(d: &mut HunkDecision, hunk: &Hunk<'_>, source: &[Row<'_>]) {
                 j + 1
             });
         }
-        if op.text.trim().is_empty() || positions.clone().nth(32).is_some() {
+        if blank(op.text) || positions.clone().nth(32).is_some() {
             continue;
         }
         for j in &mut positions {
@@ -301,24 +367,24 @@ fn explain(d: &mut HunkDecision, hunk: &Hunk<'_>, source: &[Row<'_>]) {
     }
 }
 
+// Every hunk is judged against the same source. The trace records mismatches
+// and marks the path as pending. Only malformed hunks fail here.
 pub(super) fn ordered<'a>(
     hunks: &[Hunk<'a>],
     source: &[Row<'a>],
     path: &str,
     comments: bool,
-    mut trace: Option<&mut Trace>,
+    trace: &mut Trace,
 ) -> Result<Vec<Hunk<'a>>, PatchError> {
     let mut checked = Vec::new();
     let mut cursor = 0;
     let mut shift = 0isize;
-    let blocked = trace
-        .as_ref()
-        .is_some_and(|t| t.pending.iter().any(|p| p == path));
+    let blocked = trace.blocked;
     let mut pending = false;
     for (i, h) in hunks.iter().enumerate() {
         let mut d = HunkDecision {
             path: path.to_owned(),
-            section: trace.as_ref().map_or(1, |t| t.sections[path]),
+            section: trace.section,
             hunk: i + 1,
             ranges: h.ranges,
             counts: [
@@ -329,24 +395,24 @@ pub(super) fn ordered<'a>(
             ..Default::default()
         };
         if blocked {
+            // Still malformed, whatever happened before it.
+            if d.counts[0] == 0 {
+                h.insertion(source)?;
+            }
             d.status = "blocked";
             d.reason = Some("prior_section");
         } else {
             let mut replacement = None;
-            match select(h, source, path, comments, &mut d.candidates) {
-                Ok((aligned, _)) => replacement = Some(aligned),
-                Err(PatchError::NoMatch(_)) if trace.is_some() => explain(&mut d, h, source),
-                Err(PatchError::Ambiguous(_)) if trace.is_some() => {
-                    d.reason = Some("ambiguous_match")
-                }
+            match select(h, source, path, comments, cursor, &mut d.candidates) {
+                Ok(Some(aligned)) => replacement = Some(aligned),
+                Ok(None) => d.reason = Some("label_mismatch"),
+                Err(PatchError::NoMatch(_)) => explain(&mut d, h, source),
+                Err(PatchError::Ambiguous(_)) => d.reason = Some("ambiguous_match"),
                 Err(error) => return Err(error),
             }
             if let &[[line, length]] = d.candidates.as_slice() {
                 let start = line - 1;
                 if start < cursor {
-                    if trace.is_none() {
-                        return Err(Invalid("crossed or overlapping hunks"));
-                    }
                     d.status = "blocked";
                     d.reason = Some("overlapping_hunk");
                 } else {
@@ -372,12 +438,11 @@ pub(super) fn ordered<'a>(
             }
         }
         pending |= d.reason.is_some();
-        if let Some(t) = &mut trace {
-            t.hunks.push(d);
-        }
+        trace.hunks.push(d);
     }
-    if let Some(t) = trace.filter(|_| pending && !blocked) {
-        t.pending.push(path.to_owned());
+    if pending && !blocked {
+        trace.blocked = true;
+        trace.pending.push(path.to_owned());
     }
     Ok(checked)
 }

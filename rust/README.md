@@ -40,14 +40,20 @@ applying them, especially whole-file replacements and explicit deletions.
 
 `Files` is a `BTreeMap<String, String>`. `apply_diff(&str, &Files)` returns
 `Result<Files, PatchError>`. Repeated edits read earlier results. One error
-discards the full proposal. The original map stays unchanged.
+discards the full proposal. The original map stays unchanged. The whole patch
+is parsed before any file is checked. A whitespace-only patch is a no-op.
 
 | Format | Behavior |
 | --- | --- |
-| Unified diff | Accepts Git and plain file headers. Counts must match the hunk. A stale line number is recoverable when the old lines match in exactly one remaining location. Insertions without context need a valid coordinate. |
-| File operations | An explicit create can fill an empty file. Recreating identical content or deleting an absent file is a no-op. Creating over different populated content fails. Deletion hunks must account for the entire original, including terminators for indexed Git patches. A standalone `+++ /dev/null` file header pair without hunks explicitly removes the target. |
-| Patch envelopes | `*** Begin Patch` accepts `Add File`, `Update File` and `Delete File` through `*** End Patch`. An add uses `+` rows. A delete has no body and removes the named file unconditionally. |
+| Unified diff | Accepts Git and plain file headers. Counts must match the hunk. A stale line number is recoverable when the old lines match in exactly one remaining location. A bare `@@` needs exactly one location too. Insertions without context need a valid coordinate or an empty file. |
+| File operations | An explicit create can fill an empty file. Recreating identical content or deleting an absent file is a no-op. Creating over different populated content fails. Deletion hunks must account for the entire original, including terminators for indexed Git patches. A standalone `+++ /dev/null` file header pair without hunks explicitly removes the target. A header dated at the Unix epoch with a `0,0` range, as written by `diff -N`, also means `/dev/null`. |
+| Patch envelopes | `*** Begin Patch` accepts `Add File`, `Update File` and `Delete File` through `*** End Patch`. An add uses `+` rows. A delete has no body and removes the named file unconditionally. If an update matches several places, `*** End of File` selects the one at the end. Otherwise a label such as `@@ class B:` that equals exactly one line of the file selects the only place in the more deeply indented block below it, or else the only place anywhere below it. An edit that fits only above that line is refused. |
 | Aider edit blocks | A filename on its own line precedes one or more SEARCH/REPLACE blocks. Exact matches take priority over a uniform indentation shift. Ambiguous matches fail. Empty SEARCH requires an absent or empty file. A path-labelled whole-file fence replaces its entire target verbatim. |
+
+Text before the first patch header is ignored, such as prose or a commit
+message. So are mail signatures, `diff -ru` separators and prose after a
+complete hunk, unless they could hold an edit. Fenced diffs are unwrapped and
+can be followed by plain text, but not by another kind of edit.
 
 A one-word introduction such as “Patch” before a diff fence is not a filename.
 To write a diff as a literal file, put its filename in backticks on the line
@@ -57,13 +63,16 @@ Use project-relative slash-separated paths. Git paths can contain spaces and
 quoted UTF-8 octal escapes. The parser recognizes paired Git mnemonic prefixes
 and preserves literal directories under `git diff --no-prefix` when the Git
 preamble repeats the same path. For standalone file headers, use the standard
-`a/` and `b/` prefixes to avoid ambiguity with a directory of the same name.
-Paths containing backslashes or `..` components are rejected.
+`a/` and `b/` prefixes. With identical headers such as `--- a/x` and `+++ a/x`,
+the target is `x`, or `a/x` if only that file exists. If both exist,
+`apply_anchored` refuses the patch.
+Paths containing backslashes, `..` or `.git` components are rejected.
 
 Untouched lines keep their endings. LF-only model hunks inherit local line
 endings. Patches with a Git index line use literal LF framing, even when
 inserting a new LF-only line into a CRLF file. Explicit carriage returns in
-an LF-framed hunk are file data.
+an LF-framed hunk are file data. If every patch line ends in CRLF, those
+endings are framing and never content.
 Use Git's `\ No newline at end of file` marker to remove a final newline.
 
 ## Replay a saved hunk offline
@@ -91,6 +100,25 @@ exact anchors. Potential directives and multiline literals rule out that
 fallback. Repeated sections see preceding edits. A unique complete
 postimage between nonblank context rows can satisfy an edit already
 present. Ambiguous, overlapping or crossed hunks fail the whole proposal.
+A line that starts with `++` is ambiguous without a Git index line. It is read
+literally only if the counts are exact and the hunk also has an ordinary `+` row.
+
+The JavaScript `applyAnchored` and Python `apply_anchored` functions follow the
+same contract and are tested against the same cases, including the error codes.
+Damaged patches outside those cases can still differ.
+Match on `PatchError`, or use `code()` and `path()`:
+
+| `code()` | Meaning |
+| --- | --- |
+| `invalid_patch` | Malformed, unsupported or without any edit. `path()` is `None`. |
+| `unsafe_path` | The target is not a safe project-relative path. |
+| `missing_file` | An edit targets an absent file. |
+| `already_exists` | A creation would replace different content. |
+| `incomplete_deletion` | A deletion does not match the entire file. |
+| `no_match` | The old lines are missing, or hunks are out of order. |
+| `ambiguous` | Several places match, or a header names two existing files. |
+
+Codes are stable. Message text can change.
 
 This API has no provider, process or filesystem dependency. For persistent
 checkpoints and validation, see the [Python CLI recovery guide](https://github.com/255BITS/patchling-py/blob/main/docs/recovery.md).
@@ -99,8 +127,10 @@ checkpoints and validation, see the [Python CLI recovery guide](https://github.c
 
 `plan_anchored` returns a snapshot with complete files and a separate
 `staged` map for incomplete files. Keep both maps private. The `hunks`
-records describe update decisions without the text. Section, hunk,
-line and column numbers start at one. A range holds a start and row count.
+records describe update decisions without the text, grouped by file in order
+of first appearance. Section, hunk, line and column numbers start at one.
+A range holds a start and row count. The `HunkDecision` documentation lists
+every status, method and reason.
 Malformed patches and conflicting file operations return an error.
 
 ```rust
@@ -149,11 +179,12 @@ fn main() -> Result<(), PatchError> {
 Recovery skips indexed Git patches, explicit carriage returns, EOF markers,
 insertions, deletions, blank-only changes and ambiguous matches. It also
 rejects a new identifier copied from stale context if it is absent from the
-file. Rust `smartapply` never calls a model or infers identifier renames.
+file. Added lines that start with `++` follow the rule for `apply_anchored`
+above. Rust `smartapply` never calls a model or infers identifier renames.
 Python and JavaScript have additional repair strategies and model fallback.
 
-The Rust API handles text edits in memory. Binary patches, renames and mode
-changes are outside this crate's scope. Handle
+The Rust API handles text edits in memory. Binary patches, renames, symbolic
+links and submodules are refused. Mode changes are ignored. Handle
 `PatchError` before writing anything back to disk.
 
 ## Score a file with OpenAI Decisions

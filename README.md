@@ -476,7 +476,9 @@ A model rewrite of a nonblank file also fails if it is blank or contains less th
 
 A creation can fill an empty file. Replaying an identical creation or deleting an absent file is a no-op. A creation that would overwrite other text or a deletion hunk that leaves unmatched content fails. A header-only deletion or an explicit `*** Delete File` directive removes its target without checking old text. Review those directives before applying untrusted patches.
 
-The parser accepts Git-quoted UTF-8 paths, spaces, paired mnemonic prefixes, and ordered `Add File`, `Update File` and `Delete File` envelopes. File renames, copies and binary Git patches are unsupported. `parseDiffPerFile` can throw `SyntaxError` for conflicting paths or malformed sections. `applyDiff` returns the original content on failure. `smartapply` reports refused edits as `SmartApplyError`.
+The parser accepts Git-quoted UTF-8 paths, spaces, paired mnemonic prefixes, and ordered `Add File`, `Update File` and `Delete File` envelopes. File renames, copies and binary Git patches are unsupported. `parseDiffPerFile` can throw [`PatchError`](#patcherror) for conflicting paths or malformed sections. `applyDiff` returns the original content on failure. `smartapply` reports refused edits as `SmartApplyError`. Its `code` and `path` hold the `PatchError` values, or `null` if a model reply was rejected.
+
+`smartapply` refuses unsafe paths unless the path is already a key of `files`. It never edits inside a `.git` directory.
 
 - `opts.model`, `opts.apiKey`, `opts.baseUrl`, `opts.maxTokens`
 - `opts.concurrency` — maximum files processed at once. Pass a positive integer. The default is 8.
@@ -505,8 +507,8 @@ Use the same options as `smartapply` to keep successful edits when another file 
 
 ```js
 const { files: updated, results } = await smartapplyDetailed(diff, files);
-for (const { path, status, error } of results) {
-  if (status === 'failed') console.error(path, error);
+for (const { path, status, error, code } of results) {
+  if (status === 'failed') console.error(path, code, error);
 }
 ```
 
@@ -515,6 +517,7 @@ Sections targeting the same file run in order, using the previous section’s ou
 the model's rewrite was accepted. A `deleted` path is omitted from `updated`.
 A `failed` path keeps its original content or stays absent if it was new.
 The `error` field holds the failure message on failure and `null` on success.
+`code` is the [`PatchError` code](#patcherror) of a patch refused locally, or `null`.
 
 HTTP 401, 402 or 403 stops new model calls in that batch. Local edits still run, and already started requests can finish. A path needing a skipped repair gets status `failed` with the reason in `error`.
 
@@ -555,7 +558,7 @@ A single blank line and a file with zero bytes remain distinct.
 Available since 0.3.6. Recover a well-formed unified hunk
 with a wrong position, wrong counts or a narrowly identified gap in its
 context. This API returns a fresh map, never calls a provider and throws
-`SyntaxError` if any edit is unsafe, ambiguous or unresolved.
+[`PatchError`](#patcherror) if any edit is unsafe, ambiguous or unresolved.
 
 ```js
 import { applyAnchored } from 'patchling';
@@ -573,6 +576,13 @@ literals prevent this recovery. A hunk counts as already satisfied only
 if its whole result occurs uniquely between nonblank context rows.
 Later sections for the same file read earlier results.
 
+A bare `@@` must identify one place. With several copies, a
+`*** End of File` line selects the copy at the end of the file. Otherwise a label such as
+`@@ class B:` that equals exactly one line of the file selects the only copy in
+the more deeply indented block below that line, or else the only copy anywhere
+below it. Several remaining copies are ambiguous. An edit that fits only above
+that line is refused.
+
 `smartapply` and `smartapplyDetailed` also accept `{ anchoredContext: true }`
 for local recovery before model fallback. They can still send unresolved
 edits to a provider. See [Rust](rust/README.md#replay-a-saved-hunk-offline)
@@ -585,7 +595,7 @@ Inspect a partial proposal offline. The `files` map updates only complete
 files. Incomplete paths appear in `pending` and retain their original
 contents in `files`. The `staged` map holds partial text for review.
 Keep both maps private. A malformed patch or conflicting file operation
-can throw `SyntaxError`.
+can throw [`PatchError`](#patcherror).
 
 ```js
 import { planAnchored } from 'patchling';
@@ -606,8 +616,24 @@ is `[start, count]`. Here `Save` appears only in `staged.labels` and
 shifts the unresolved block down one row. After review, resolve the
 pending edit in the original input map and plan the same diff again.
 
+### `PatchError`
+
+A `SyntaxError` with a stable `code`, shared with the Python and Rust
+packages. The message can change. `path` is the affected file or `null`. For
+an unresolved hunk, `reason`, `section` and `hunk` identify it.
+
+| Code | Meaning |
+| --- | --- |
+| `invalid_patch` | The proposal is malformed, unsupported or contains no edit |
+| `unsafe_path` | The path is absolute, leaves the project or enters a `.git` directory |
+| `missing_file` | The edited file is not in the map |
+| `already_exists` | A creation meets different existing text |
+| `incomplete_deletion` | A deletion does not account for the whole file |
+| `no_match` | The expected text is absent |
+| `ambiguous` | Several places or files fit |
+
 ### Other exports
-`parseDiffPerFile`, `buildEnvironment`, `filterRelevant`, `planSourceFilter`, `selectSources`, `RelevanceCache`, `createMemoryCache`, `parseRelevanceAnswer`, `isBinaryContent`, `isIgnoredPath`, `countTokens`, `formatFilterSummary`, `dumpDecisions`, `PROMPT_VERSION`, `colorCodeDiff`, `swallowReasoning`, `stripBadOutput`, `extractDiffBlocks`, `callLlm`, `resolveApiKey`, `resolveBaseUrl`, `getEnv`, `setEnv`, and the `oauth` namespace.
+`PatchError`, `parseDiffPerFile`, `buildEnvironment`, `filterRelevant`, `planSourceFilter`, `selectSources`, `RelevanceCache`, `createMemoryCache`, `parseRelevanceAnswer`, `isBinaryContent`, `isIgnoredPath`, `countTokens`, `formatFilterSummary`, `dumpDecisions`, `PROMPT_VERSION`, `colorCodeDiff`, `swallowReasoning`, `stripBadOutput`, `extractDiffBlocks`, `callLlm`, `resolveApiKey`, `resolveBaseUrl`, `getEnv`, `setEnv`, and the `oauth` namespace.
 
 ## Differences from the Python package
 

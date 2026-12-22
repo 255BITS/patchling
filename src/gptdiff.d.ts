@@ -225,12 +225,13 @@ export function smartapply(diffText: string, files: Record<string, string>, opts
 /**
  * @typedef {'clean' | 'adapted' | 'llm' | 'deleted'} SmartApplySuccessStatus
  * @typedef {{path: string, status: SmartApplySuccessStatus, error: null} |
- *           {path: string, status: 'failed', error: string}} SmartApplyFileResult
+ *           {path: string, status: 'failed', error: string, code?: import('./patch-syntax.js').PatchErrorCode}} SmartApplyFileResult
  * @typedef {{files: Record<string, string>, results: SmartApplyFileResult[]}} SmartApplyDetailedResult
  */
 /**
  * Apply every parsed file and return its outcome in diff order. Failed paths
- * retain their original contents or stay absent if they were new.
+ * retain their original contents or stay absent if they were new. A failure
+ * decided locally, without a model, also has the `code` of a PatchError.
  * @param {string} diffText
  * @param {Record<string, string>} files
  * @param {Parameters<typeof smartapply>[2]} [opts]
@@ -238,13 +239,24 @@ export function smartapply(diffText: string, files: Record<string, string>, opts
  */
 export function smartapplyDetailed(diffText: string, files: Record<string, string>, opts?: Parameters<typeof smartapply>[2]): Promise<SmartApplyDetailedResult>;
 /**
- * Thrown by {@link smartapply} when the model rewrite fails validation.
- * The Python package raises the same error. Provider and network errors
- * propagate unchanged.
+ * Thrown by {@link smartapply} when the patch is refused or the model rewrite
+ * fails validation. The Python package raises the same error. Provider and
+ * network errors propagate unchanged. `code` and `path` match PatchError for
+ * a local refusal, and are null for a rejected model rewrite.
  */
 export class SmartApplyError extends Error {
-    /** @param {string} message */
-    constructor(message: string);
+    /**
+     * @param {string} message
+     * @param {{code?: import('./patch-syntax.js').PatchErrorCode | null, path?: string | null}} [refusal]
+     */
+    constructor(message: string, { code, path }?: {
+        code?: import("./patch-syntax.js").PatchErrorCode | null;
+        path?: string | null;
+    });
+    /** @type {import('./patch-syntax.js').PatchErrorCode | null} */
+    code: import("./patch-syntax.js").PatchErrorCode | null;
+    /** @type {string | null} */
+    path: string | null;
 }
 export type SmartApplySuccessStatus = "clean" | "adapted" | "llm" | "deleted";
 export type SmartApplyFileResult = {
@@ -255,6 +267,7 @@ export type SmartApplyFileResult = {
     path: string;
     status: "failed";
     error: string;
+    code?: import("./patch-syntax.js").PatchErrorCode;
 };
 export type SmartApplyDetailedResult = {
     files: Record<string, string>;

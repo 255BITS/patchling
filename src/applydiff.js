@@ -4,16 +4,31 @@
  * plain `{ path: content }` map instead of a project directory on disk.
  */
 
-import { applyEditBlocks, isParsedEditBlock, readEditBlocks } from './editblocks.js';
+import { SEARCH, applyEditBlocks, isParsedEditBlock, readEditBlocks } from './editblocks.js';
 import { extractDiffBlocks, splitLines } from './text.js';
-import { anchorHunks, safePath } from './anchored.js';
+import { anchorHunks, narrowSites } from './anchored.js';
+import {
+  PatchError, checkArguments, escapesRoot, headerPair, lineFraming, safeMapPath, safePath, startsFile, trim, trimEnd,
+  trimStart,
+} from './patch-syntax.js';
+
+const hasOwn = (map, key) => Object.prototype.hasOwnProperty.call(map, key);
 
 // Git frames patches with LF. Indexed Git hunks write literal line endings
 // even for LF-only insertions into a CRLF file. Uniformly CRLF- or CR-framed
-// patches and LF-only model edits still use logical lines.
-const INDEX_LINE = /^index [0-9a-f]+\.\.[0-9a-f]+(?: [0-7]+)?$/m;
+// patches and LF-only model edits still use logical lines. With mixed framing
+// a CR in a body row is file data.
+const INDEX_LINE = /^index [0-9a-f]+\.\.[0-9a-f]+(?: [0-7]+)?$/;
 function hasLiteralCR(patch) {
-  return (patch.includes('\r') || INDEX_LINE.test(patch)) && /^(?:diff --git |--- |@@)[^\r\n]*\n/m.test(patch);
+  const framing = lineFraming(patch);
+  return framing === null || (framing === '\n' && hasGitIndex(patch));
+}
+
+// Only the preamble can hold the index line. Added text may look like one.
+function hasGitIndex(patch) {
+  const lines = patch.split(patch.includes('\n') ? /\r?\n/ : '\r');
+  const start = lines.findIndex(line => line.startsWith('@@'));
+  return lines.slice(0, start < 0 ? undefined : start).some(line => INDEX_LINE.test(line));
 }
 
 function contentLines(text, literalCR) {
@@ -32,15 +47,19 @@ function contentLines(text, literalCR) {
  *
  * @param {string} diffText
  * @returns {Array<[string, string]>} list of [filePath, patch] tuples
- * @throws {SyntaxError} for ambiguous Git paths, unsupported operations or malformed envelopes
+ * @throws {PatchError} for ambiguous Git paths, unsupported operations or malformed envelopes
  */
 export function parseDiffPerFile(diffText) {
-  return parsePatchGroups(diffText).map(([path, sections]) => {
+  const groups = parsePatchGroups(diffText);
+  // This list has no way to report one bad path, so edit blocks stay all or nothing.
+  if (groups.some(([path, [patch]]) => isParsedEditBlock(patch) && escapesRoot(path))) return [];
+  return groups.map(([path, sections]) => {
     if (sections.length === 1) return [path, sections[0]];
+    const eol = lineFraming(sections[0]) ?? '\n';
     // Update File envelopes carry the target outside each hunk body. Keep a
     // boundary in the public joined string so it can also be replayed directly.
     const joined = sections.map(patch => /^(?:diff --git |a\/|---?\s)/.test(patch)
-      ? patch : `--- a/${path}\n+++ b/${path}\n${patch}`).join('\n');
+      ? patch : `--- a/${path}\n+++ b/${path}\n${patch}`).join(eol);
     return [path, joined];
   });
 }
@@ -58,10 +77,10 @@ function groupSections(diffs) {
 // Git quotes path bytes with C escapes. Consecutive octal escapes form one
 // UTF-8 sequence. A replacement character could select a different file.
 function decodePath(label) {
-  if (!label || label.includes('\0')) throw new SyntaxError('Invalid Git path');
+  if (!label || label.includes('\0')) throw new PatchError('Invalid Git path');
   if (!label.startsWith('"')) return label;
   if (!/^"(?:[^"\\]|\\(?:[abtnvfr"\\]|[0-3][0-7]{2}))*"$/.test(label)) {
-    throw new SyntaxError('Invalid quoted Git path');
+    throw new PatchError('Invalid quoted Git path');
   }
   const escapes = { a: '\x07', b: '\b', t: '\t', n: '\n', v: '\v', f: '\f', r: '\r', '"': '"', '\\': '\\' };
   const path = label.slice(1, -1).replace(/(?:\\[0-3][0-7]{2})+|\\./g, escape => {
@@ -70,10 +89,10 @@ function decodePath(label) {
     try {
       return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
     } catch {
-      throw new SyntaxError('Invalid UTF-8 in quoted Git path');
+      throw new PatchError('Invalid UTF-8 in quoted Git path');
     }
   });
-  if (!path || path.includes('\0')) throw new SyntaxError('Invalid quoted Git path');
+  if (!path || path.includes('\0')) throw new PatchError('Invalid quoted Git path');
   return path;
 }
 
@@ -88,55 +107,72 @@ function gitHeader(line) {
   // Git leaves spaces unquoted. The separator for a same-path edit is in
   // the middle, even if the path contains another literal " b/".
   const mid = (names.length - 1) / 2;
-  const pair = names[mid] === ' ' ? [names.slice(0, mid), names.slice(mid + 1)] : names.trim().split(/\s+/);
-  if (pair.length !== 2) throw new SyntaxError('Ambiguous Git paths or unsupported rename');
+  const pair = names[mid] === ' ' ? [names.slice(0, mid), names.slice(mid + 1)] : trim(names).split(/[ \t\v\f]+/);
+  if (pair.length !== 2) throw new PatchError('Ambiguous Git paths or unsupported rename');
   const [from, to] = pair.map(decodePath);
   if (from[1] === '/' && to[1] === '/' && gitPrefixes.has(from[0] + to[0])
       && from.length > 2 && from.slice(2) === to.slice(2)) {
     return { path: to.slice(2), from, to };
   }
   if (from && from === to) return { path: from, from, to }; // git diff --no-prefix
-  throw new SyntaxError('Mismatched Git paths or unsupported rename');
+  throw new PatchError('Mismatched Git paths or unsupported rename');
 }
 
-function unifiedTarget(from, to, git, anchored) {
+function unifiedTarget(from, to, git, /** @type {ParseOptions} */ { anchored, lookup, ambiguous }) {
   function nameOf(match) {
-    const raw = git || match[2] ? match[1] : match[1].trimEnd();
+    const raw = git || match[2] ? match[1] : trimEnd(match[1]);
     const name = decodePath(raw);
-    if (name === '/dev/null' && raw !== name) throw new SyntaxError('Unexpected quoted /dev/null');
+    if (name === '/dev/null' && raw !== name) throw new PatchError('Unexpected quoted /dev/null');
     return name;
   }
   const source = nameOf(from), dest = nameOf(to);
   const target = dest === '/dev/null' ? source : dest;
-  if (!target || target === '/dev/null') throw new SyntaxError('Missing file path in unified diff');
+  if (!target || target === '/dev/null') throw new PatchError('Missing file path in unified diff');
   const stripPrefix = name => name.replace(/^[ab]\//, '');
   if (git) {
     const matches = (name, expected) => name === '/dev/null' || name === expected || stripPrefix(name) === git.path
       || name === git.path;
     if (!matches(source, git.from) || !matches(dest, git.to)) {
-      throw new SyntaxError('Conflicting Git and unified diff paths');
+      throw new PatchError('Conflicting Git and unified diff paths');
     }
     return git.path;
   }
+  if (source[1] === '/' && dest[1] === '/' && gitPrefixes.has(source[0] + dest[0])
+      && source.length > 2 && source.slice(2) === dest.slice(2)) return dest.slice(2);
   if (source !== '/dev/null' && dest !== '/dev/null'
       && (anchored || (/^[ab]\//.test(source) && /^[ab]\//.test(dest)))
       && stripPrefix(source) !== stripPrefix(dest)) {
-    throw new SyntaxError('Conflicting paths in file headers');
+    throw new PatchError('Conflicting paths in file headers');
   }
-  if (!stripPrefix(target)) throw new SyntaxError('Missing file path in unified diff');
+  if (!stripPrefix(target)) throw new PatchError('Missing file path in unified diff');
+  // Identical names can mean a real directory called a or b. Only the files can tell.
+  if (lookup && source === dest && stripPrefix(target) !== target && lookup(target) !== undefined) {
+    if (lookup(stripPrefix(target)) === undefined) return target;
+    ambiguous?.add(stripPrefix(target));
+  }
   return stripPrefix(target);
 }
+
+// Models often invent the hashes. Only INDEX_LINE makes a section literal.
+const METADATA = /^(?:(?:old|new|new file|deleted file) mode [0-7]+|(?:(?:dis)?similarity )?index [^\n]*)$/;
+const SPECIAL_MODE = /^(?:(?:old|new|new file|deleted file) mode|index [^ ]+) (?:120000|160000)[ \t]*$/;
+// A Git section names its operation in the metadata, and again in the header pair.
+const modeOperation = line => ({ 'new file mode ': 'create', 'deleted file mode ': 'delete' })[line.match(/^(?:new|deleted) file mode (?=[0-7]+$)/)?.[0]];
 
 // Translate envelope operations into the same sections as unified diffs.
 // Parse the entire input before applying anything, so a malformed directive
 // cannot leave a previous operation (particularly Delete File) in effect.
-function parseEnvelopes(lines) {
+function parseEnvelopes(lines, anchored) {
   /** @type {Array<[string, string]>} */
   const diffs = [];
   let inside = false, operation = null, path = null, body = [];
+  function dropBlankTail() {
+    while (body.at(-1) === '') body.pop();
+  }
   function finish() {
+    dropBlankTail();
     if (operation === 'Add') {
-      if (body.some(line => !line.startsWith('+'))) throw new SyntaxError('Expected + lines in Add File');
+      if (body.some(line => !line.startsWith('+'))) throw new PatchError('Expected + lines in Add File');
       const header = `--- /dev/null\n+++ b/${path}`;
       // In an Add File envelope each + is a required marker. Carry that
       // information through the public patch string for literal + lines.
@@ -144,141 +180,352 @@ function parseEnvelopes(lines) {
       const hunk = body.length ? `\n@@ -0,0 +1,${body.length} @@${label}\n${body.join('\n')}` : '';
       diffs.push([path, header + hunk]);
     } else if (operation === 'Delete') {
-      if (body.length) throw new SyntaxError('Unexpected Delete File contents');
+      if (body.length) throw new PatchError('Unexpected Delete File contents');
       diffs.push([path, `--- a/${path}\n+++ /dev/null`]);
     } else if (operation === 'Update') {
-      if (!body.some(line => /^[-+]/.test(line))) throw new SyntaxError('Empty Update File');
+      if (!body.some(line => /^[-+]/.test(line))) throw new PatchError('Empty Update File');
+      const first = skipBlank(body, 0);
+      if (body[first].startsWith('@@')) body.splice(0, first);
       if (!body[0].startsWith('@@')) body.unshift('@@');
-      diffs.push([path, body.join('\n')]);
+      const section = [];
+      for (let i = 0; i < body.length;) {
+        const hunk = readCountedHunk(body, i);
+        section.push(...(hunk?.rows ?? [body[i]]));
+        i = hunk?.end ?? i + 1;
+      }
+      diffs.push([path, section.join('\n')]);
     }
     operation = path = null;
     body = [];
   }
-  for (const line of lines) {
-    const marker = line.trimEnd();
+  for (const [i, line] of lines.entries()) {
+    const marker = trimEnd(line);
+    if (line === SEARCH || (!inside && (startsFile(lines, i) || line.startsWith('@@')))) {
+      throw new PatchError('Mixed envelope and other edits');
+    }
     if (marker === '*** Begin Patch') {
-      if (inside) throw new SyntaxError('Nested Begin Patch');
+      if (inside) throw new PatchError('Nested Begin Patch');
       inside = true;
     } else if (inside) {
-      const directive = /^\*\*\* (Add|Delete|Update) File:(.*)$/.exec(marker);
+      const directive = /^\*\*\* (Add|Delete|Update) File:([^\n]*)$/.exec(marker);
       if (marker === '*** End Patch') {
         finish();
         inside = false;
       } else if (directive) {
         finish();
         operation = directive[1];
-        path = directive[2].trim();
-        if (!path || /[\t\0]/.test(path)) throw new SyntaxError('Invalid file path in patch envelope');
-      } else if (marker === '*** End of File' && operation === 'Update') {
+        path = trim(directive[2]);
+        if (!path || /[\t\0]/.test(path)) throw new PatchError('Invalid file path in patch envelope');
+      } else if (marker === END_OF_FILE && operation === 'Update') {
+        if (anchored) dropBlankTail();
+        body.push(END_OF_FILE);
+      } else if (!operation && !marker) {
         continue;
       } else if (!operation || marker.startsWith('***')) {
-        throw new SyntaxError('Unexpected patch directive');
+        throw new PatchError('Unexpected patch directive');
       } else {
+        if (anchored && line.startsWith('@@')) dropBlankTail();
         // Envelope hunk labels may name a function instead of line numbers.
-        body.push(line.startsWith('@@') && !HUNK_HEADER_RE.test(line) ? '@@' : line);
+        // Write them as a Git section label, which survives a replay.
+        body.push(!line.startsWith('@@') ? line
+          : HUNK_HEADER_RE.test(line) || marker === '@@' ? marker : '@@ @@ ' + trim(line.slice(2)));
       }
     }
   }
-  if (inside) throw new SyntaxError('Missing End Patch');
-  return groupSections(diffs);
+  if (inside) throw new PatchError('Missing End Patch');
+  return diffs;
 }
 
-/** @param {string} diffText @param {boolean} [anchored] @returns {Array<[string,string[]]>} */
-export function parsePatchGroups(diffText, anchored = false) {
-  if (anchored && diffText.includes('\0')) throw new SyntaxError('Invalid patch');
-  const edits = readEditBlocks(diffText);
+const isPatchHeader = (lines, i) => /^(?:diff --git |\*\*\* Begin Patch[ \t\r\v\f]*$)/.test(lines[i])
+  || (lines[i].startsWith('--- ') && !!lines[i + 1]?.startsWith('+++ '));
+
+// A Markdown file can contain a diff fence as hunk context. Unwrap only
+// when no patch header precedes the first fence. An unindented ```diff fence is
+// no hunk row, so it still overrides a raw sketch above it.
+function unwrapFences(diffText) {
+  if (!diffText.includes('```') || /^(?:diff --git |a\/|---?\s|@@|\*\*\* Begin Patch)/.test(trimStart(diffText))) return diffText;
+  const lines = splitLines(diffText);
+  const header = lines.findIndex((_, i) => isPatchHeader(lines, i));
+  const fence = lines.findIndex(line => trimStart(line).startsWith('```'));
+  if (header >= 0 && header < fence && !/^```[ \t]*diff\b/.test(lines[fence])) return diffText;
+  const { text, rest } = labelPatchFences(diffText);
+  const blocks = extractDiffBlocks(text);
+  const body = blocks.join('\n');
+  const rows = splitLines(body);
+  const hasPatch = rows.some((line, i) => line.startsWith('@@') || isPatchHeader(rows, i));
+  if (!blocks.length || !(hasPatch || header < 0)) return diffText;
+  const outside = rest.findIndex((line, i) => line === SEARCH || isPatchHeader(rest, i));
+  if (outside >= 0 && (/^(?:<|\*)/.test(rest[outside]) || rest.some((line, i) => i > outside && line.startsWith('@@')))) {
+    throw new PatchError('Edits outside the diff fences');
+  }
+  return body;
+}
+
+// Models also wrap a patch in a bare or ```patch fence. Label these like ```diff
+// fences. `rest` holds the lines below the first of them which belong to none.
+function labelPatchFences(diffText) {
+  const lines = diffText.split('\n');
+  const rest = [];
+  let indent = null, found = false, other = false;
+  for (const [i, line] of lines.entries()) {
+    const fence = trim(line);
+    if (indent !== null) {
+      if (['```', indent + '```'].includes(trimEnd(line))) indent = null;
+      continue;
+    }
+    if (/^```[ \t]*diff$/.test(fence) || (!other && /^```[ \t]*(?:patch)?$/.test(fence) && patchBelow(lines, i + 1))) {
+      indent = line.slice(0, line.indexOf('```'));
+      lines[i] = indent + '```diff';
+      found = true;
+      other = false;
+      continue;
+    }
+    if (fence.startsWith('```')) other = !other || fence !== '```';
+    if (found) rest.push(trimEnd(line));
+  }
+  return { text: lines.join('\n'), rest };
+}
+
+function patchBelow(lines, i) {
+  while (i < lines.length && !trim(lines[i])) i++;
+  return i < lines.length && isPatchHeader(lines, i);
+}
+
+// GNU diff -N marks an absent file with the Unix epoch instead of /dev/null.
+function isEpoch(header) {
+  const stamp = /\t([0-9]{4}-[0-9]{2}-[0-9]{2}) ((?:[01][0-9]|2[0-3]):[0-9]{2}:[0-9]{2})(?:\.0+)? ([-+][0-9]{2})([0-9]{2})[ \t]*$/.exec(header);
+  return !!stamp && Date.parse(`${stamp[1]}T${stamp[2]}${stamp[3]}:${stamp[4]}`) === 0;
+}
+
+/**
+ * `lookup` returns a file's current text. It settles headers which could also be
+ * content, or name a real a/ or b/ directory. `ambiguous` collects unsettled paths.
+ * @typedef {{anchored?: boolean, lookup?: (path: string | null) => string | undefined, ambiguous?: Set<string>}} ParseOptions
+ * @param {string} diffText
+ * @param {ParseOptions} [options]
+ * @returns {Array<[string,string[]]>}
+ * @throws {PatchError} Anchored callers never get an empty list for a refused reply.
+ */
+export function parsePatchGroups(diffText, options = {}) {
+  const { anchored = false, lookup } = options;
+  if (anchored && diffText.includes('\0')) throw new PatchError('Invalid patch');
+  if (diffText.startsWith('\ufeff')) diffText = diffText.slice(1);
+  /** @type {{text: string, framing: string | null}[] | undefined} */
+  const patches = anchored ? [] : undefined;
+  const edits = readEditBlocks(diffText, false, patches);
+  if (anchored && edits?.length === 0) throw new PatchError('Incomplete, unlabelled or mixed edit formats');
   if (edits !== null) {
     // The edit-block protocol already replays all blocks for one path atomically.
     return groupSections(edits.map(({path, patch}) => [path, patch]))
       .map(([path, blocks]) => [path, [blocks.join('\n')]]);
   }
 
-  // A Markdown file can contain a diff fence as hunk context. Unwrap only
-  // when the input itself does not already start with a patch header.
-  if (diffText.includes('```') && !/^(?:diff --git |a\/|---?\s|@@|\*\*\* Begin Patch)/.test(diffText.trimStart())) {
-    const blocks = extractDiffBlocks(diffText);
-    if (blocks.length) diffText = blocks.join('\n');
-  }
+  if (!patches) return groupSections(parseSections(unwrapFences(diffText), lineFraming(diffText), options));
+  if (!patches.length) patches.push({ text: diffText, framing: lineFraming(diffText) });
+  return groupSections(patches.flatMap(({ text, framing }) => parseSections(text, framing, options)));
+}
 
-  const lines = contentLines(diffText, hasLiteralCR(diffText));
-  if (lines.some(line => line.trimEnd() === '*** Begin Patch')) return parseEnvelopes(lines);
+/** @returns {Array<[string, string]>} */
+function parseSections(diffText, framing, /** @type {ParseOptions} */ options) {
+  const { anchored = false, lookup } = options;
+  const lines = contentLines(diffText, framing === null);
+  if (lines.some(line => trimEnd(line) === '*** Begin Patch')) return parseEnvelopes(lines, anchored);
+  // An index line selects literal LF rows. Keep the original framing beside it.
+  const eol = framing && lines.some(line => INDEX_LINE.test(line)) ? framing : '\n';
+  const headerRow = i => framing === null ? (lines[i] ?? '').replace(/\r$/, '') : lines[i] ?? '';
   /** @type {Array<[string, string]>} */
   const diffs = [];
   let path = null;
   let section = [];
 
   let implicitDeletion = false;
+  let gitPreamble = null;
+  let operation = null;
+  let unplacedRows = false;
+  let indexed = false;
+  let hunks = 0;
+  let inHunk = false;
+
+  // Blank lines often separate hunks and files. They are no evidence of a blank row.
+  function dropBlankTail() {
+    if (anchored) while (section.at(-1) === '') section.pop();
+  }
 
   function finish() {
     if (path !== null) {
       if (implicitDeletion && section[1] !== '+++ /dev/null') {
         section.splice(1, 0, '+++ /dev/null');
       }
-      diffs.push([path, section.join('\n')]);
+      dropBlankTail();
+      diffs.push([path, section.join(eol)]);
     }
     section = [];
     path = null;
-    implicitDeletion = false;
+    implicitDeletion = indexed = inHunk = unplacedRows = false;
+    operation = null;
+    hunks = 0;
   }
 
-  let gitPreamble = null;
-  let inHunk = false;
+  // `new file mode` may repeat the path on both sides. Other operations must agree.
+  function checkOperationName() {
+    const kind = sectionKind(section.filter(line => !METADATA.test(line)).join('\n'));
+    if (anchored && operation && operation !== kind && !(operation === 'create' && kind === 'edit')) {
+      throw new PatchError('Git metadata disagrees with the file headers', { path });
+    }
+  }
+
+  // Git counts are exact, so an index line makes every counted row literal.
+  // Otherwise a header pair ends an overcounted hunk unless the file holds that row.
+  const targetLines = new Map();
+  const beforeHunk = i => lines[skipBlank(lines, i)]?.startsWith('@@');
+  function startsNextFile(i) {
+    if (indexed || !isPathPair(headerRow(i), headerRow(i + 1))) return false;
+    if (!beforeHunk(i + 2) && (skipBlank(lines, i + 2) < lines.length || !DELETE_HEADER.test(headerRow(i + 1)))) return false;
+    if (!targetLines.has(path)) targetLines.set(path, new Set(splitLines(lookup?.(path) ?? '')));
+    return !targetLines.get(path).has(headerRow(i).slice(1));
+  }
+
   for (let i = 0; i < lines.length; i++) {
     // A model may drop only the old header marker. Require both path
     // prefixes and a following hunk, then run the usual conflict checks.
-    const line = lines[i].startsWith('a/') && lines[i + 1]?.startsWith('+++ b/') && lines[i + 2]?.startsWith('@@')
-      ? '--- ' + lines[i] : lines[i];
-    const git = gitHeader(line);
+    const line = headerRow(i);
+    const pair = headerPair(lines, i);
+    const git = pair ? null : gitHeader(line);
     if (git !== null) {
       finish();
       path = git.path;
       gitPreamble = git;
-      inHunk = false;
     } else if (line.startsWith('@@')) {
+      if (path === null && anchored) throw new PatchError('Hunk without a file header');
+      if (unplacedRows) throw new PatchError('Patch rows without a hunk header', { path });
+      dropBlankTail();
       gitPreamble = null;
       inHunk = true;
+      hunks++;
       // Within a counted hunk even paired ---/+++ lines can be payload.
-      const end = countedHunkEnd(lines, i);
-      if (end !== null) {
-        for (; i < end; i++) section.push(lines[i]);
-        i--;
+      const hunk = readCountedHunk(lines, i, startsNextFile);
+      if (hunk) {
+        section.push(line, ...hunk.rows.slice(1));
+        i = hunk.end - 1;
         inHunk = false;
         continue;
       }
     } else {
-      if (gitPreamble && /^(?:(?:rename|copy) (?:from|to) |GIT binary patch|Binary files )/.test(line)) {
-        throw new SyntaxError('Unsupported Git rename, copy or binary patch');
+      if (line === SEARCH) throw new PatchError('Mixed edit formats', { path });
+      if (path !== null && !hunks) {
+        if (anchored && isHunk(line)) throw new PatchError('Indented hunk header', { path });
+        if (/^(?:(?:rename|copy) (?:from|to) |GIT binary patch|Binary files )/.test(line)) {
+          throw new PatchError('Unsupported Git rename, copy or binary patch', { path });
+        }
+        if (SPECIAL_MODE.test(line)) {
+          throw new PatchError('Unsupported symbolic link or submodule', { path });
+        }
+        if (isSignature(lines, i)) {
+          i = nextBoundary(lines, i, '@@') - 1;
+          gitPreamble = null;
+          continue;
+        }
+        indexed ||= INDEX_LINE.test(line);
+        const named = modeOperation(line);
+        if (anchored && named && operation && named !== operation) throw new PatchError('Conflicting Git modes', { path });
+        operation = named || operation;
+        if (named && !gitPreamble) checkOperationName();
       }
       if (gitPreamble && /^deleted file mode [0-7]+$/.test(line)) implicitDeletion = true;
-      const from = line.match(/^-{2,3}\s+([^\t]+)(\t?)/);
-      const to = lines[i + 1]?.match(/^\+{2,3}\s+([^\t]+)(\t?)/);
       // LLMs also emit bare @@ or inaccurate counts. In that case a new
       // header pair is recognizable by the hunk which follows it.
-      if (from && to && (!inHunk || lines[i + 2]?.startsWith('@@'))) {
+      if (pair && (!inHunk || beforeHunk(i + 2) || startsNextFile(i) || (anchored && section.at(-1) === ''))) {
         if (!gitPreamble) finish();
-        path = unifiedTarget(from, to, gitPreamble, anchored);
+        path = unifiedTarget(...pair, gitPreamble, options);
         implicitDeletion = false;
-        section.push(line, lines[++i]);
+        const ranges = lines[skipBlank(lines, i + 2)]?.match(HUNK_HEADER_RE) ?? [];
+        const absent = (header, start) => ranges[start] === '0' && ranges[start + 1] === '0' && isEpoch(header);
+        const [old, next] = pair.map(match => match.input);
+        section.push(absent(old, 1) ? '--- /dev/null' : old, absent(next, 3) ? '+++ /dev/null' : next);
+        checkOperationName();
+        i++;
         gitPreamble = null;
         inHunk = false;
         continue;
       }
+      if (anchored && path !== null && !hunks && /^[-+\\]/.test(line)) {
+        // A deletion without a hunk has to account for its rows itself.
+        if (gitPreamble || sectionKind(section.join('\n')) !== 'delete') throw new PatchError('Patch rows without a hunk header', { path });
+        unplacedRows = true;
+      }
     }
-    section.push(line);
+    // A CR belongs to a header, but is data in a row.
+    section.push(line.startsWith('@@') || (!hunks && !/^[-+ ]/.test(line)) ? line : lines[i]);
   }
   finish();
-  return groupSections(diffs);
+  return diffs;
 }
 
+const END_OF_FILE = '*** End of File';
 const HUNK_HEADER_RE = /^@@(?: -(\d+)(?:,(\d+))?)?(?: \+(\d+)(?:,(\d+))?)? @@/;
 
+function skipBlank(lines, i) {
+  while (lines[i] === '') i++;
+  return i;
+}
+
+const isSignature = (lines, i) => /^-- \r?$/.test(lines[i]) && /^[0-9]+\.[0-9]+/.test(lines[i + 1] ?? '');
+
+// The next line which cannot belong to text after a hunk.
+function nextBoundary(lines, i, directive = '*** ') {
+  while (i < lines.length && lines[i] !== SEARCH && !lines[i].startsWith('@@') && !lines[i].startsWith(directive)
+      && !startsFile(lines, i)) i++;
+  return i;
+}
+
+// A complete counted hunk can be followed by a mail signature, separators or
+// prose. Keep any region with +/- rows: a model may have undercounted the hunk.
+function skipTrailer(lines, i) {
+  if (isSignature(lines, i)) return nextBoundary(lines, i, '@@');
+  if (i >= lines.length || /^(?:[-+ \\]|@@)/.test(lines[i])) return i;
+  const end = nextBoundary(lines, i);
+  return lines.slice(i, end).some(line => /^(?:[-+\\]|GIT binary patch|Binary files )/.test(line)) ? i : end;
+}
+
+// `--- a/X` above `+++ b/X`, or /dev/null on exactly one side.
+function isPathPair(from, to) {
+  if (!from.startsWith('--- ') || !to.startsWith('+++ ')) return false;
+  let [old, next] = [from, to].map(line => trimEnd(line.slice(4).split('\t')[0]));
+  if (old === '/dev/null' || next === '/dev/null') return old !== next;
+  if (old.startsWith('"') && next.startsWith('"')) [old, next] = [old.slice(1), next.slice(1)];
+  return old.startsWith('a/') && next.startsWith('b/') && old.length > 2 && old.slice(2) === next.slice(2);
+}
+
 const doubledPlus = line => line.startsWith('++') && !line.startsWith('+++');
-function hasGitIndex(lines) {
-  for (const line of lines) {
-    if (line.startsWith('@@')) break;
-    if (INDEX_LINE.test(line)) return true;
-  }
-  return false;
+
+// A `++`-prefixed row may be a malformed double-plus addition (LLM emitted
+// `++foo` meaning "add foo") or a legitimate addition of a line whose content
+// itself starts with `+`. Applying either reading risks silent corruption
+// under the other. Exact counts beside an ordinary addition settle it. The
+// caller may instead trust exact counts alone.
+function literalPlus(header, rows, trustCounts = false) {
+  if (header?.[1] === undefined || header[3] === undefined) return false;
+  const count = marker => rows.filter(row => row[0] !== marker && row[0] !== '\\').length;
+  return count('+') === Number(header[2] ?? 1) && count('-') === Number(header[4] ?? 1)
+    && (trustCounts || rows.some(row => row.startsWith('+') && !doubledPlus(row)));
+}
+
+// Read one hunk header. Without line numbers, a label and an End of File row can locate it.
+function readHeader(line) {
+  const text = trim(line);
+  const match = text.match(HUNK_HEADER_RE);
+  const bare = match?.[1] === undefined && match?.[3] === undefined;
+  return { match, bare, label: bare ? trim(text.slice(match?.[0].length ?? 2)) : '' };
+}
+
+// Split off the rows below one header, without the End of File directive.
+function readRows(lines, start) {
+  let end = start + 1;
+  while (end < lines.length && !lines[end].startsWith('@@')) end++;
+  const rows = lines.slice(start + 1, end).filter(line => trimEnd(line) !== END_OF_FILE);
+  const marker = lines.slice(start + 1, end).findIndex(line => trimEnd(line) === END_OF_FILE);
+  const atEnd = marker >= 0;
+  return { rows, end, atEnd, misplacedEnd: atEnd && lines.slice(start + marker + 2, end).some(Boolean) };
 }
 
 // With zero old lines, the coordinate names the line *before* the insertion.
@@ -286,15 +533,30 @@ function hunkOffset(header) {
   return Math.max(0, Number(header[1] ?? 1) - (header[2] === '0' ? 0 : 1));
 }
 
+// Read a counted hunk with its EOF marker. `end` also skips the text below it.
+function readCountedHunk(lines, start, startsNextFile = () => false) {
+  let end = countedHunkEnd(lines, start, startsNextFile);
+  if (end === null) return null;
+  if (lines[end]?.startsWith('\\')) end++;
+  // Text below a hunk that declares no rows can be the lost rows themselves.
+  const empty = end === start + 1 && !isSignature(lines, end);
+  return { rows: lines.slice(start, end), end: empty ? end : skipTrailer(lines, end) };
+}
+
 // Return the first line after a complete unified hunk. Tolerate inaccurate
 // model-generated ranges by letting the outer parser find the next boundary.
-function countedHunkEnd(lines, start) {
+function countedHunkEnd(lines, start, startsNextFile) {
   const header = lines[start].match(HUNK_HEADER_RE);
   if (!header || header[1] === undefined || header[3] === undefined) return null;
   let old = Number(header[2] ?? 1), added = Number(header[4] ?? 1);
-  let i = start + 1;
+  let i = start + 1, nonblank = i;
   while (old || added) {
-    const prefix = lines[i++]?.[0];
+    if (startsNextFile(i)) return i;
+    if (nonblank <= i) nonblank = skipBlank(lines, i);
+    // An editor may strip the space from an empty context row.
+    const blankContext = lines[i] === '' && /^[-+ ]/.test(lines[nonblank] ?? '') && !headerPair(lines, nonblank);
+    const prefix = blankContext ? ' ' : lines[i]?.[0];
+    i++;
     if (prefix === ' ' || prefix === '-') old--;
     if (prefix === ' ' || prefix === '+') added--;
     if (![' ', '-', '+', '\\'].includes(prefix) || old < 0 || added < 0) return null;
@@ -324,193 +586,221 @@ function joinOutput(rows, unterminated, literalCR) {
  * Each hunk is located by matching its context+deletion lines against the
  * original rather than trusting the `@@` line numbers, which LLM-generated
  * diffs frequently get slightly wrong. The `@@` start line is used only as a
- * hint to disambiguate between multiple matching positions. The full block of
- * context and deletion lines must match exactly, so a hunk that does not apply
- * cleanly returns `null` instead of silently corrupting the file.
+ * hint: the matching position nearest to it wins. A bare `@@` has no hint and
+ * must match one position, or be settled by its label or End of File marker.
+ * The full block of context and deletion lines must match exactly, so a hunk
+ * that does not apply cleanly returns `null` instead of silently corrupting the file.
  *
  * @param {string} originalContent
  * @param {string} patch
  * @returns {string | null} the patched content, or null if the patch fails
  */
 export function applyPatchToFile(originalContent, patch) {
-  let sections;
   try {
-    sections = singleFileSections(patch);
+    return replayPatch(originalContent, patch);
   } catch (error) {
-    if (error instanceof SyntaxError) return null;
+    if (error instanceof PatchError) return null;
     throw error;
   }
+}
+
+/**
+ * Like applyPatchToFile, but a refusal throws and says why.
+ * @param {string} originalContent
+ * @param {string} patch
+ * @returns {string}
+ */
+export function replayPatch(originalContent, patch) {
   let content = originalContent;
-  for (const section of sections) {
-    const action = fileOperation(content, section);
-    if (action === 'conflict') return null;
+  for (const section of singleFileSections(patch, originalContent)) {
+    const action = checkOperation(content, section);
     if (action === 'delete') content = undefined;
     if (action === 'apply') content = applySinglePatch(content ?? '', section);
-    if (content === null) return null;
   }
   return content ?? '';
 }
 
-function parseHunks(patch, literalCR, anchored, operation = 'edit') {
+/**
+ * @typedef {{anchored?: boolean, trustCounts?: boolean, additionsCreate?: boolean, plan?: Parameters<typeof anchorHunks>[5]}} ReplayOptions
+ *   `trustCounts` reads `++` rows literally in every exactly counted hunk.
+ *   `additionsCreate` lets anchored additions without old rows create an absent file.
+ */
+function parseHunks(patch, literalCR, { anchored = false, trustCounts = false } = {}, operation = 'edit') {
   const patchLines = contentLines(patch, literalCR);
-  const indexed = hasGitIndex(patchLines);
+  const indexed = hasGitIndex(patch);
 
   // Parse the patch into hunks: { hint, ops: [{ kind, text }] } where kind is
   // 'context' | 'del' | 'add'.
-  let hunks = [];
+  /** @type {import('./anchored.js').Hunk[]} */
+  const hunks = [];
   let i = 0;
   while (i < patchLines.length) {
-    const line = patchLines[i];
-    if (line.replace(/^\s+/, '').startsWith('@@')) {
-      if (anchored && line !== '@@') {
-        const header = line.match(HUNK_HEADER_RE);
-        if (!header || [1, 3].some(i => {
-          const start = Number(header[i]), count = Number(header[i + 1] ?? 1);
-          return header[i]?.length > 32 || header[i + 1]?.length > 32
-            || !Number.isSafeInteger(start) || !Number.isSafeInteger(count) || (!start && count);
-        })) throw new SyntaxError('Invalid hunk header');
-      }
-      let hint;
-      let declaredNewCount = null;
-      if (line.trim() === '@@') {
-        hint = 0;
-      } else {
-        const m = line.trim().match(HUNK_HEADER_RE);
-        if (!m) return null;
-        hint = hunkOffset(m);
-        if (m[3] !== undefined) {
-          declaredNewCount = m[4] !== undefined ? parseInt(m[4], 10) : 1;
-        }
-      }
-      /** @type {Array<{kind: string, text: string, noNewline?: boolean}>} */
-      const ops = [];
+    if (!isHunk(patchLines[i])) {
       i += 1;
-      while (i < patchLines.length && !patchLines[i].startsWith('@@')) {
-        const pline = patchLines[i];
-        if (pline.startsWith('\\')) {
-          if (anchored && (pline !== '\\ No newline at end of file' || !ops.length || ops.at(-1).noNewline)) {
-            throw new SyntaxError('Invalid EOF marker');
-          }
-          // "\ No newline at end of file" marker — record it on the op it
-          // annotates (the previous body line) so the collapse rule below can
-          // recognize git's end-of-file newline-change pattern and the final
-          // assembly step knows not to append a trailing newline there.
-          if (ops.length) ops[ops.length - 1].noNewline = true;
-        } else if (pline.startsWith(' ')) {
-          ops.push({ kind: 'context', text: pline.slice(1) });
-        } else if (doubledPlus(pline) && !indexed && !line.endsWith('@@ *** Add File')) {
-          // A `++`-prefixed body line is ambiguous: it may be a malformed
-          // double-plus addition (LLM emitted `++foo` meaning "add foo") or a
-          // legitimate addition of a line whose content itself starts with
-          // `+`. Applying either reading risks silent corruption under the
-          // other, so refuse and let the caller fall back to the LLM.
-          if (anchored) throw new SyntaxError('Ambiguous addition');
-          return null;
-        } else if (pline.startsWith('-')) {
-          ops.push({ kind: 'del', text: pline.slice(1) });
-        } else if (pline.startsWith('+')) {
-          ops.push({ kind: 'add', text: pline.slice(1) });
-        } else {
-          if (anchored) throw new SyntaxError('Invalid hunk operation');
-          // Bare context line without a leading space (LLM-style).
-          ops.push({ kind: 'context', text: pline });
-        }
-        i += 1;
-      }
-
-      // Git's "last line loses its trailing newline" pattern is canonically a
-      // del/add pair with identical text plus `\ No newline` markers. Sloppy
-      // diffs write the old copy as *context* instead, leaving a trailing
-      // `+<line>` that duplicates the last context line:
-      //     ` const Retries = 3`      <- kept line
-      //     `-const Debug = true`     <- \ No newline at end of file
-      //     `+const Retries = 3`      <- \ No newline at end of file
-      // Applied literally this duplicates "const Retries = 3". When the final
-      // op is such a no-newline add restating the last context line across
-      // only deletions, and the @@ header's new-line count confirms the
-      // collapsed reading (one line fewer than the literal reading), drop the
-      // redundant add — it only re-states the kept line's newline status.
-      if (!anchored && declaredNewCount !== null && ops.length) {
-        const last = ops[ops.length - 1];
-        if (last.kind === 'add' && last.noNewline) {
-          let ctxIdx = -1;
-          for (let j = ops.length - 2; j >= 0; j--) {
-            if (ops[j].kind === 'context') {
-              ctxIdx = j;
-              break;
-            }
-            if (ops[j].kind !== 'del') break; // only deletions may intervene
-          }
-          if (ctxIdx !== -1 && ctxIdx < ops.length - 2 && ops[ctxIdx].text === last.text) {
-            const literalNewCount = ops.filter((o) => o.kind !== 'del').length;
-            if (declaredNewCount === literalNewCount - 1) ops.pop();
-          }
-        }
-      }
-
-      if (anchored && (indexed || operation !== 'edit')) {
-        const header = line.match(HUNK_HEADER_RE);
-        const old = ops.filter(o => o.kind !== 'add');
-        const next = ops.filter(o => o.kind !== 'del');
-        if (!ops.length || ops.every(o => o.kind === 'context')
-            || [old, next].some(side => side.slice(0, -1).some(op => op.noNewline))
-            || (header && Number(header[2] ?? 1) !== old.length)
-            || (header && (indexed || operation !== 'create') && Number(header[4] ?? 1) !== next.length)
-            || (operation === 'create' && old.length) || (operation === 'delete' && next.length)) {
-          throw new SyntaxError('Invalid literal file operation');
-        }
-      }
-      const declared = anchored && line.match(HUNK_HEADER_RE);
-      const ranges = declared ? [1, 3].map(i => [Number(declared[i]), Number(declared[i + 1] ?? 1)]) : null;
-      hunks.push({ hint, ops, ranges });
-    } else {
-      i += 1;
+      continue;
     }
-  }
+    const number = hunks.length + 1;
+    const invalid = message => new PatchError(message, { reason: 'malformed_hunk', hunk: number });
+    // With mixed framing a CR here belongs to the header, not to a row.
+    const line = patchLines[i].replace(/\r$/, '');
+    const { match, bare, label } = readHeader(line);
+    if (!match && trim(line) !== '@@') throw invalid('Invalid hunk header');
+    const badRange = i => {
+      const start = Number(match[i]), count = Number(match[i + 1] ?? 1);
+      return match[i]?.length > 32 || match[i + 1]?.length > 32
+        || !Number.isSafeInteger(start) || !Number.isSafeInteger(count) || (!start && count);
+    };
+    if (anchored && ((trimEnd(line) !== '@@' && !HUNK_HEADER_RE.test(line)) || (!bare && [1, 3].some(badRange)))) {
+      throw invalid('Invalid hunk header');
+    }
+    // A new file has only one insertion point, whatever its header says.
+    const hint = !match || operation === 'create' ? 0 : hunkOffset(match);
+    const declaredNewCount = match?.[3] === undefined ? null : Number(match[4] ?? 1);
+    const { rows, end, atEnd, misplacedEnd } = readRows(patchLines, i);
+    i = end;
+    if (anchored && misplacedEnd) throw invalid('Rows after End of File');
+    if (rows.some(doubledPlus) && !indexed && !line.endsWith('@@ *** Add File')
+        && !literalPlus(match, rows, trustCounts)) throw invalid('Ambiguous addition');
+    /** @type {Array<{kind: string, text: string, noNewline?: boolean}>} */
+    const ops = [];
+    let nonblank = 0;
+    for (const [row, pline] of rows.entries()) {
+      if (pline.startsWith('\\')) {
+        if (anchored && (pline !== '\\ No newline at end of file' || !ops.length || ops.at(-1).noNewline)) {
+          throw invalid('Invalid EOF marker');
+        }
+        // "\ No newline at end of file" marker — record it on the op it
+        // annotates (the previous body line) so the collapse rule below can
+        // recognize git's end-of-file newline-change pattern and the final
+        // assembly step knows not to append a trailing newline there.
+        if (ops.length) ops[ops.length - 1].noNewline = true;
+      } else if (pline.startsWith(' ')) {
+        ops.push({ kind: 'context', text: pline.slice(1) });
+      } else if (pline.startsWith('-')) {
+        ops.push({ kind: 'del', text: pline.slice(1) });
+      } else if (pline.startsWith('+')) {
+        ops.push({ kind: 'add', text: pline.slice(1) });
+      } else {
+        if (nonblank <= row) nonblank = skipBlank(rows, row);
+        // An editor may strip the space from an empty context row.
+        if (anchored && (pline || !/^[-+ ]/.test(rows[nonblank] ?? '') || headerPair(rows, nonblank))) {
+          throw invalid('Invalid hunk operation');
+        }
+        // Bare context line without a leading space (LLM-style).
+        ops.push({ kind: 'context', text: pline });
+      }
+    }
 
-  if (!hunks.length && !/^(?:diff --git |a\/|---?\s)/.test(patch)) return null;
+    // Git's "last line loses its trailing newline" pattern is canonically a
+    // del/add pair with identical text plus `\ No newline` markers. Sloppy
+    // diffs write the old copy as *context* instead, leaving a trailing
+    // `+<line>` that duplicates the last context line:
+    //     ` const Retries = 3`      <- kept line
+    //     `-const Debug = true`     <- \ No newline at end of file
+    //     `+const Retries = 3`      <- \ No newline at end of file
+    // Applied literally this duplicates "const Retries = 3". When the final
+    // op is such a no-newline add restating the last context line across
+    // only deletions, and the @@ header's new-line count confirms the
+    // collapsed reading (one line fewer than the literal reading), drop the
+    // redundant add — it only re-states the kept line's newline status.
+    if (!anchored && declaredNewCount !== null && ops.length) {
+      const last = ops[ops.length - 1];
+      if (last.kind === 'add' && last.noNewline) {
+        let ctxIdx = -1;
+        for (let j = ops.length - 2; j >= 0; j--) {
+          if (ops[j].kind === 'context') {
+            ctxIdx = j;
+            break;
+          }
+          if (ops[j].kind !== 'del') break; // only deletions may intervene
+        }
+        if (ctxIdx !== -1 && ctxIdx < ops.length - 2 && ops[ctxIdx].text === last.text) {
+          const literalNewCount = ops.filter((o) => o.kind !== 'del').length;
+          if (declaredNewCount === literalNewCount - 1) ops.pop();
+        }
+      }
+    }
+
+    // The rest of a hunk without changes can be lost. With exact counts it is only context.
+    if (ops.every(op => op.kind === 'context') && match?.[1] !== undefined && match[3] !== undefined
+        && [2, 4].some(i => Number(match[i] ?? 1) !== ops.length)) throw invalid('Truncated hunk');
+    if (anchored) {
+      const old = ops.filter(o => o.kind !== 'add');
+      const next = ops.filter(o => o.kind !== 'del');
+      if (ops.every(o => o.kind === 'context')
+          || [old, next].some(side => side.slice(0, -1).some(op => op.noNewline))) throw invalid('Invalid hunk');
+      if ((indexed || operation !== 'edit')
+          && ((match && !bare && Number(match[2] ?? 1) !== old.length)
+            || (match && !bare && (indexed || operation !== 'create') && Number(match[4] ?? 1) !== next.length)
+            || (operation === 'create' && old.length) || (operation === 'delete' && next.length))) {
+        throw invalid('Invalid literal file operation');
+      }
+    }
+    const ranges = anchored && !bare ? [1, 3].map(i => [Number(match[i]), Number(match[i + 1] ?? 1)]) : null;
+    hunks.push({ hint, ops, ranges, bare, label, atEnd });
+  }
+  if (!hunks.length && !UNIFIED_START.test(patch)) throw new PatchError('Patch without hunks');
   return hunks;
 }
 
-function applySinglePatch(originalContent, patch, anchored = false, plan = undefined) {
+/**
+ * Locate a hunk at or after `cursor` by its exact old rows.
+ * @param {import('./anchored.js').Hunk} hunk
+ * @param {string[]} lines
+ * @param {number} cursor
+ */
+function locateExact(hunk, lines, cursor) {
+  const { hint, ops, bare, atEnd } = hunk;
+  const old = ops.filter(op => op.kind !== 'add');
+  if (!ops.length) return cursor;
+  if (!old.length) {
+    // Pure-addition hunk (e.g. new file / append): anchor at the hint.
+    if (bare && lines.length) {
+      if (atEnd) return lines.length;
+      throw new PatchError('Insertion without an anchor');
+    }
+    if (hint > lines.length + 1) throw new PatchError('Insertion past the end of the file');
+    return Math.min(Math.max(hint, cursor), lines.length);
+  }
+  // Only the last line can lack a newline. A wrong marker still allows a unique site.
+  const marked = ops.some(op => op.noNewline);
+  let sites = [];
+  for (let start = cursor; start + old.length <= lines.length; start++) {
+    // With a line number the nearest site wins, so later ones cannot matter.
+    if (!bare && !marked && sites.length && start - hint >= Math.abs(sites.at(-1).start - hint)) break;
+    if (old.every((op, i) => lines[start + i] === op.text)) sites.push({ start, end: start + old.length });
+  }
+  if (!sites.length) throw new PatchError('No match for a hunk', { code: 'no_match' });
+  if (marked) {
+    const last = sites.filter(site => site.end === lines.length);
+    if (last.length) return last[0].start;
+  }
+  if (bare) sites = narrowSites(sites, hunk, lines);
+  if (!sites.length) throw new PatchError('The hunk label names a later section', { code: 'no_match' });
+  if ((bare || marked) && sites.length > 1) throw new PatchError('Ambiguous hunk', { code: 'ambiguous' });
+  return sites.reduce((best, { start }) => Math.abs(start - hint) < Math.abs(best - hint) ? start : best, sites[0].start);
+}
+
+/**
+ * @param {string} originalContent
+ * @param {string} patch
+ * @param {ReplayOptions} [options]
+ * @returns {string | null} null only for an anchored hunk without a match
+ * @throws {PatchError}
+ */
+function applySinglePatch(originalContent, patch, options = {}) {
+  const { anchored = false, plan } = options;
   const edits = readEditBlocks(patch, true);
   if (edits !== null) return applyEditBlocks(originalContent || '', edits);
-  if (anchored && originalContent.startsWith('\ufeff') && !patch.includes('\ufeff')) {
-    const text = applySinglePatch(originalContent.slice(1), patch, true, plan);
+  if (anchored && originalContent.startsWith('\ufeff') && !/[\r\n][-+ ]\ufeff/.test(patch)) {
+    const text = applySinglePatch(originalContent.slice(1), patch, options);
     return text === null ? null : '\ufeff' + text;
   }
 
   // Locate hunks by line text. Reattach each source terminator during replay.
   const literalCR = hasLiteralCR(patch);
   const originalLines = contentLines(originalContent || '', literalCR);
-  let hunks = parseHunks(patch, literalCR, anchored);
-  if (hunks === null) return null;
-
-  // The lines that must already exist in the original, in order, for a hunk.
-  const oldBlockOf = (ops) =>
-    ops.filter((o) => o.kind !== 'add').map((o) => o.text);
-
-  // Find where `block` occurs in originalLines at index >= minPos, choosing the
-  // occurrence nearest to `hint`. Returns null if there is no exact match.
-  const findBlock = (block, minPos, hint) => {
-    if (block.length === 0) {
-      // Pure-addition hunk (e.g. new file / append): anchor at the hint.
-      return Math.min(Math.max(hint, minPos), originalLines.length);
-    }
-    let best = null;
-    for (let p = minPos; p + block.length <= originalLines.length; p++) {
-      let matched = true;
-      for (let j = 0; j < block.length; j++) {
-        if (originalLines[p + j] !== block[j]) {
-          matched = false;
-          break;
-        }
-      }
-      if (!matched) continue;
-      if (best === null || Math.abs(p - hint) < Math.abs(best - hint)) best = p;
-    }
-    return best;
-  };
+  let hunks = parseHunks(patch, literalCR, options, sectionKind(patch));
 
   // Track whether the final line pushed to `newLines` should be left without a
   // trailing newline in the reassembled output. This is true either because
@@ -520,7 +810,7 @@ function applySinglePatch(originalContent, patch, anchored = false, plan = undef
   const originalNoTrailingNewline =
     !!originalContent && !(literalCR ? originalContent.endsWith('\n') : /[\r\n]$/.test(originalContent));
   if (anchored) {
-    hunks = anchorHunks(originalContent, originalLines, hunks, originalNoTrailingNewline, literalCR, plan);
+    hunks = anchorHunks(originalContent, originalLines, hunks, originalNoTrailingNewline, literalCR || hasGitIndex(patch), plan);
     if (!hunks) return null;
   }
   let endsWithoutNewline = false;
@@ -535,9 +825,7 @@ function applySinglePatch(originalContent, patch, anchored = false, plan = undef
   };
 
   for (const hunk of hunks) {
-    const block = oldBlockOf(hunk.ops);
-    const pos = anchored ? hunk.hint : findBlock(block, cursor, hunk.hint);
-    if (pos === null) return null;
+    const pos = anchored ? hunk.hint : locateExact(hunk, originalLines, cursor);
 
     // Copy untouched lines between the previous hunk and this one.
     for (let k = cursor; k < pos; k++) pushOriginal(k);
@@ -578,10 +866,10 @@ function applySinglePatch(originalContent, patch, anchored = false, plan = undef
 
 // parseDiffPerFile exposes one joined string per path. Low-level consumers
 // can pass that string back to the single-file APIs without losing boundaries.
-function singleFileSections(patch) {
-  if (!/^(?:diff --git |---?\s|a\/|\*\*\* Begin Patch)/.test(patch)) return [patch];
-  const groups = parsePatchGroups(patch);
-  if (groups.length > 1) throw new SyntaxError('Expected a single-file patch');
+function singleFileSections(patch, content = undefined) {
+  if (!/^\ufeff?(?:diff --git |---?\s|a\/|\*\*\* Begin Patch)/.test(patch)) return [patch];
+  const groups = parsePatchGroups(patch, { lookup: () => content });
+  if (groups.length > 1) throw new PatchError('Expected a single-file patch');
   return groups[0]?.[1] ?? [patch];
 }
 
@@ -593,32 +881,68 @@ export function isDeletionPatch(patch) {
   return sectionKind(singleFileSections(patch).at(-1)) === 'delete';
 }
 
-const DELETE_HEADER = /^\+{2,3}[ \t]+\/dev\/null(?:\t.*| *)$/;
+const UNIFIED_START = /^(?:diff --git |a\/|---?[ \t])/;
+const isHunk = line => /^[ \t]*@@/.test(line);
+const hasHunk = patch => contentLines(patch, hasLiteralCR(patch)).some(isHunk);
+const hasRows = (patch, row = /^[-+ ]/) => {
+  const lines = splitLines(patch);
+  return lines.slice(lines.findIndex(isHunk)).some(line => row.test(line));
+};
+const DELETE_HEADER = /^\+{2,3}[ \t\v\f]+\/dev\/null(?:\t[^\n]*|[ \r\v\f]*)$/;
+const CREATE_HEADER = /^-{2,3}[ \t\v\f]+\/dev\/null(?:\t[^\n]*|[ \r\v\f]*)$/;
 
 function sectionKind(patch) {
   if (isParsedEditBlock(patch) || readEditBlocks(patch, true) !== null) return 'edit';
   let create = false;
-  for (const line of splitLines(patch)) {
+  for (const line of contentLines(patch, hasLiteralCR(patch))) {
     if (line.startsWith('@@')) break;
     if (DELETE_HEADER.test(line)) return 'delete';
-    if (/^-{2,3}[ \t]+\/dev\/null(?:\t.*| *)$/.test(line) || /^new file mode [0-7]+$/.test(line)) create = true;
+    if (CREATE_HEADER.test(line) || /^new file mode [0-7]+$/.test(line)) create = true;
   }
   return create ? 'create' : 'edit';
 }
 
-function matchesDeletion(original, patch) {
+// Rows without a hunk header would be ignored, so the edit they describe would be lost.
+function checkHunkless(patch, kind) {
+  if (kind === 'delete') return;
+  const lines = contentLines(patch, hasLiteralCR(patch));
+  const hunk = lines.findIndex(isHunk);
+  if (hunk >= 0) lines.length = hunk;
+  const pair = lines.findIndex((_, i) => headerPair(lines, i));
+  if (pair >= 0) lines.splice(pair, 2);
+  const leftover = lines.filter(line => trim(line) && !/^(?:diff --git |a\/.* b\/)/.test(line) && !METADATA.test(line));
+  // Above a hunk, a misspelled header such as "++++ b/x" is no lost row.
+  const row = hunk < 0 ? /^[-+\\]/ : /^(?:\+(?!\+)|-(?!-)|\\)/;
+  if (kind === 'create' && hunk < 0 ? leftover.length : leftover.some(line => row.test(line))) {
+    throw new PatchError('Patch rows without a hunk header');
+  }
+}
+
+// A new file has no old rows. Text without a + would be lost.
+function checkCreation(patch) {
+  const lines = contentLines(patch, hasLiteralCR(patch));
+  for (let i = lines.findIndex(isHunk); i >= 0 && i < lines.length;) {
+    const { rows, end } = readRows(lines, i);
+    if (rows.some(trim) && !rows.some(row => row.startsWith('+'))) throw new PatchError('New file without added rows');
+    i = end;
+  }
+}
+
+function matchesDeletion(original, patch, options) {
   const lines = contentLines(patch, hasLiteralCR(patch));
   const start = lines.findIndex(line => line.startsWith('@@'));
   if (start < 0) {
     // A metadata-only Git deletion describes an empty file. A standalone
     // /dev/null header is an explicit delete command only without a body.
     if (lines.some(line => /^deleted file mode [0-7]+$/.test(line))) return original === '';
-    return lines.slice(lines.findIndex(line => DELETE_HEADER.test(line)) + 1).every(line => !line.trim());
+    return lines.slice(lines.findIndex(line => DELETE_HEADER.test(line)) + 1).every(line => !trim(line));
   }
-  if (applySinglePatch(original, patch) !== '') return false;
+  if (replayOrNull(original, patch, options) !== '') return false;
+  if (options.anchored && lines.at(-1).startsWith('\\')
+      && (hasLiteralCR(patch) ? /\n$/ : /[\r\n]$/).test(original)) return false;
   // A Git index line signals a literal patch. In contrast to a model edit,
   // reject a stale deletion even if only the file's terminator changed.
-  if (!hasGitIndex(lines)) return true;
+  if (!hasGitIndex(patch)) return true;
   const removed = [];
   for (let i = start; i < lines.length; i++) {
     const line = lines[i];
@@ -628,7 +952,17 @@ function matchesDeletion(original, patch) {
       removed[removed.length - 1] = removed.at(-1).slice(0, -1);
     } else return false;
   }
-  return removed.join('') === original;
+  // A converted patch no longer records which line ending the file had.
+  return removed.join('') === (hasLiteralCR(patch) ? original : original.replace(/\r\n?/g, '\n'));
+}
+
+function replayOrNull(original, patch, options) {
+  try {
+    return applySinglePatch(original, patch, { trustCounts: options.trustCounts });
+  } catch (error) {
+    if (error instanceof PatchError) return null;
+    throw error;
+  }
 }
 
 /**
@@ -637,42 +971,84 @@ function matchesDeletion(original, patch) {
  * hunks must account for every line, including any local additions.
  * @param {string | undefined} original Absent paths are already deleted.
  * @param {string} patch
- * @returns {'apply' | 'keep' | 'delete' | 'conflict'}
+ * @param {ReplayOptions} [options]
+ * @returns {'apply' | 'keep' | 'delete'}
+ * @throws {PatchError}
  */
-export function fileOperation(original, patch, anchored = false) {
+export function checkOperation(original, patch, options = {}) {
+  const edits = isParsedEditBlock(patch) ? readEditBlocks(patch, true) : null;
+  if (edits) {
+    const search = edits[0]?.search;
+    if (original === undefined && search?.length) throw new PatchError('Missing file', { code: 'missing_file' });
+    if (original && search?.length === 0) {
+      throw new PatchError('Creation conflicts with current contents', { code: 'already_exists' });
+    }
+    return 'apply';
+  }
   const kind = sectionKind(patch);
-  if (anchored && kind !== 'edit' && parseHunks(patch, hasLiteralCR(patch), true, kind) === null) {
-    throw new SyntaxError('Invalid literal file operation');
-  }
+  checkSection(patch, options, kind !== 'create' && original !== undefined && !hasRows(patch, /^[-+]/));
   if (kind === 'delete') {
-    return original === undefined || matchesDeletion(original, patch) ? 'delete' : 'conflict';
+    if (original === undefined || matchesDeletion(original, patch, options)) return 'delete';
+    throw new PatchError('Deletion conflicts with current contents', { code: 'incomplete_deletion' });
   }
-  if (kind === 'create' && original) {
-    return applySinglePatch('', patch) === original ? 'keep' : 'conflict';
+  if (kind === 'create') {
+    if (!original) return 'apply';
+    if (replayOrNull('', patch, options) === original) return 'keep';
+    throw new PatchError('Creation conflicts with current contents', { code: 'already_exists' });
   }
-  return 'apply';
+  const hunkless = UNIFIED_START.test(patch) && !hasHunk(patch);
+  if (original === undefined && (hunkless || !hasRows(patch)
+      || (options.anchored && !(options.additionsCreate && !hasRows(patch, /^[- ]/))))) {
+    throw new PatchError('Missing file', { code: 'missing_file' });
+  }
+  if (!hunkless) return 'apply';
+  // A bare header pair is a truncated edit. Git writes one only with metadata.
+  if (options.anchored && !patch.startsWith('diff --git ')) throw new PatchError('Header without hunks');
+  return 'keep';
+}
+
+// Judge the section's own syntax, without reading the file.
+function checkSection(patch, options, truncated = false) {
+  if (isParsedEditBlock(patch)) return;
+  const kind = sectionKind(patch);
+  checkHunkless(patch, kind);
+  if (kind === 'create') checkCreation(patch);
+  if (hasHunk(patch) && (options.anchored || truncated)) parseHunks(patch, hasLiteralCR(patch), options, kind);
+}
+
+/**
+ * @param {string | undefined} original
+ * @param {string} patch
+ * @returns {'apply' | 'keep' | 'delete' | 'conflict'} checkOperation, with every refusal as 'conflict'
+ */
+export function fileOperation(original, patch) {
+  try {
+    return checkOperation(original, patch);
+  } catch (error) {
+    if (error instanceof PatchError) return 'conflict';
+    throw error;
+  }
 }
 
 /** @param {string} source @param {string} patch @returns {string | null} */
 export function anchoredUpdate(source, patch) {
-  return sectionKind(patch) === 'edit' ? applySinglePatch(source, patch, true) : null;
+  return sectionKind(patch) === 'edit' ? applySinglePatch(source, patch, { anchored: true }) : null;
 }
 
 /**
  * Apply a proposal offline using unique, ordered anchors, exact deletions,
  * narrowly recognized comment gaps and complete postimages. No model calls.
+ *
+ * The same inputs give the same map, or an error with the same `code`, in the
+ * Python and Rust `apply_anchored`.
  * @param {string} diffText
  * @param {Record<string, string>} files
  * @returns {Record<string, string>} A new map. The input is never mutated.
- * @throws {SyntaxError} on a malformed, unsafe, ambiguous or unresolved edit
+ * @throws {PatchError} on a malformed, unsafe, ambiguous or unresolved edit
  */
 export function applyAnchored(diffText, files) {
-  const plan = planAnchored(diffText, files);
-  if (plan.pending.length) {
-    const d = plan.hunks.find(d => d.reason);
-    throw new SyntaxError(d.path + ' section ' + d.section + ' hunk ' + d.hunk + ': ' + d.reason);
-  }
-  return plan.files;
+  checkArguments('applyAnchored', diffText, files);
+  return buildPlan(diffText, files, true).files;
 }
 
 /**
@@ -685,38 +1061,78 @@ export function applyAnchored(diffText, files) {
  * @param {string} diffText
  * @param {Record<string, string>} files
  * @returns {AnchoredPlan}
- * @throws {SyntaxError} on malformed input, unsafe paths or file operation conflicts
+ * @throws {PatchError} on malformed input, unsafe paths or file operation conflicts
  */
 export function planAnchored(diffText, files) {
+  checkArguments('planAnchored', diffText, files);
+  return buildPlan(diffText, files, false);
+}
+
+/** @param {Record<string, string>} files @returns {(path: string | null) => string | undefined} */
+export const fileLookup = files => path => {
+  const text = hasOwn(files, path) ? files[path] : undefined;
+  if (text !== undefined && typeof text !== 'string') {
+    throw new TypeError(`The content of ${JSON.stringify(path)} must be a string`);
+  }
+  return text;
+};
+
+// Name the file and section of any refusal raised by `check`.
+function inSection(path, section, check) {
+  try {
+    return check();
+  } catch (error) {
+    if (error instanceof PatchError) {
+      error.path ??= path;
+      error.section ??= section;
+    }
+    throw error;
+  }
+}
+
+/** @returns {PatchError} */
+function pendingError({ path, section, hunk, reason }) {
+  const code = reason === 'ambiguous_match' ? 'ambiguous' : reason === 'malformed_hunk' ? 'invalid_patch' : 'no_match';
+  return new PatchError(`${path} section ${section} hunk ${hunk}: ${reason}`, { code, path, reason, section, hunk });
+}
+
+/** @returns {AnchoredPlan} With `complete`, throw for the first path which stays pending. */
+function buildPlan(diffText, files, complete) {
   const result = new Map(Object.entries(files));
   const staged = new Map();
   /** @type {import('./anchored.js').HunkDecision[]} */
   const hunks = [];
-  const groups = parsePatchGroups(diffText, true);
-  if (diffText.trim() && !groups.length) throw new SyntaxError('Invalid patch');
+  const ambiguous = new Set();
+  const anchored = { anchored: true };
+  const lookup = fileLookup(files);
+  const groups = parsePatchGroups(diffText, { ...anchored, lookup, ambiguous });
+  if (!groups.length && trim(diffText.replace(/^\ufeff/, ''))) throw new PatchError('No edits found');
+  // A malformed later section fails the whole patch before any file is read.
   for (const [path, sections] of groups) {
-    if (!safePath(path)) throw new SyntaxError('Unsafe patch path');
-    const initial = result.get(path);
+    for (const [index, patch] of sections.entries()) inSection(path, index + 1, () => checkSection(patch, anchored));
+  }
+  for (const [path, sections] of groups) {
+    if (!safePath(path)) throw new PatchError('Unsafe patch path', { code: 'unsafe_path', path });
+    if (ambiguous.has(path)) throw new PatchError('Header names two existing files', { code: 'ambiguous', path });
+    const initial = lookup(path);
+    const first = hunks.length;
     let blocked = false;
     for (const [index, patch] of sections.entries()) {
-      const source = result.get(path);
-      const update = sectionKind(patch) === 'edit';
-      if (blocked && !update) {
-        parseHunks(patch, hasLiteralCR(patch), true, sectionKind(patch));
-        continue;
-      }
-      const action = fileOperation(source, patch, true);
-      if (action === 'conflict') throw new SyntaxError('File operation conflict');
-      if (action === 'delete') result.delete(path);
-      if (action !== 'apply') continue;
-      if (update && source === undefined && !isParsedEditBlock(patch)) throw new SyntaxError('Missing file');
-      const first = hunks.length;
-      const text = applySinglePatch(source ?? '', patch, update, { path, section: index + 1, blocked, hunks });
-      if (text === null) throw new SyntaxError('No unique ordered match');
-      if (!blocked) result.set(path, text);
-      if (hunks.slice(first).some(d => d.reason)) blocked = true;
+      inSection(path, index + 1, () => {
+        const update = sectionKind(patch) === 'edit';
+        if (blocked && !update) return;
+        const source = result.get(path);
+        const action = checkOperation(source, patch, anchored);
+        if (action === 'delete') result.delete(path);
+        if (action !== 'apply') return;
+        const plan = { path, section: index + 1, blocked, hunks };
+        const text = applySinglePatch(source ?? '', patch, { anchored: update, plan });
+        if (!blocked) result.set(path, text);
+        blocked = hunks.slice(first).some(d => d.reason);
+      });
     }
     if (blocked) {
+      if (complete) throw pendingError(hunks.slice(first).find(d => d.reason));
       staged.set(path, result.get(path));
       if (initial === undefined) result.delete(path);
       else result.set(path, initial);
@@ -735,40 +1151,34 @@ export function planAnchored(diffText, files) {
  *   `files` is a new map; on failure it equals the input (no partial changes).
  */
 export function applyDiff(files, diffText) {
-  let filePatches;
-  try {
-    filePatches = parsePatchGroups(diffText);
-  } catch (error) {
-    if (error instanceof SyntaxError) return { changed: false, files: { ...files } };
-    throw error;
-  }
-  if (!filePatches.length) {
-    return { changed: false, files: { ...files } };
-  }
-
+  checkArguments('applyDiff(files, diffText)', diffText, files);
   const original = { ...files };
   const working = Object.assign(Object.create(null), files);
-
-  for (const [filePath, sections] of filePatches) {
-    for (const patch of sections) {
-      const action = fileOperation(working[filePath], patch);
-      if (action === 'conflict') return { changed: false, files: original };
-      if (action === 'keep') continue;
-      if (action === 'delete') {
-        delete working[filePath];
-        continue;
+  // Exact counts are trusted here, as in the other runtimes' strict appliers.
+  const strict = { trustCounts: true };
+  const lookup = fileLookup(files);
+  let filePatches;
+  try {
+    filePatches = parsePatchGroups(diffText, { lookup });
+    for (const [filePath, sections] of filePatches) {
+      lookup(filePath);
+      if (!safeMapPath(filePath, hasOwn(files, filePath))) return { changed: false, files: original };
+      for (const patch of sections) {
+        const action = checkOperation(working[filePath], patch, strict);
+        if (action === 'delete') delete working[filePath];
+        if (action === 'apply') working[filePath] = applySinglePatch(working[filePath] ?? '', patch, strict);
       }
-      const result = applySinglePatch(working[filePath] ?? '', patch);
-      if (result === null) return { changed: false, files: original };
-      working[filePath] = result;
     }
+  } catch (error) {
+    if (error instanceof PatchError) return { changed: false, files: original };
+    throw error;
   }
 
   // Verify that at least one file actually changed.
   let anyChange = false;
   for (const [path] of filePatches) {
-    const had = Object.prototype.hasOwnProperty.call(original, path);
-    const has = Object.prototype.hasOwnProperty.call(working, path);
+    const had = hasOwn(original, path);
+    const has = hasOwn(working, path);
     if (had !== has || (has && original[path] !== working[path])) {
       anyChange = true;
       break;
@@ -791,40 +1201,34 @@ export function applyDiff(files, diffText) {
  * a later intent check can still see the `+`/`-` lines.
  *
  * @param {string} patch
- * @returns {Array<{ hint: number, ops: Array<{ kind: string, text: string }> }> | null}
+ * @returns {Array<{ hint: number, ops: Array<{ kind: string, text: string }>, bare?: boolean, label?: string, atEnd?: boolean }> | null}
  */
 export function parsePatchHunks(patch) {
   const patchLines = contentLines(patch || '', hasLiteralCR(patch || ''));
-  const indexed = hasGitIndex(patchLines);
-  /** @type {Array<{ hint: number, ops: Array<{ kind: string, text: string }> }>} */
+  const indexed = hasGitIndex(patch || '');
+  /** @type {ReturnType<typeof parsePatchHunks>} */
   const hunks = [];
   let i = 0;
   while (i < patchLines.length) {
     const line = patchLines[i];
-    if (!line.replace(/^\s+/, '').startsWith('@@')) {
+    if (!isHunk(line)) {
       i += 1;
       continue;
     }
-    let hint = 0;
-    const trimmed = line.trim();
-    if (trimmed !== '@@') {
-      const m = trimmed.match(HUNK_HEADER_RE);
-      if (m) hint = hunkOffset(m);
-    }
+    const { match, bare, label } = readHeader(line);
+    const { rows, end, atEnd } = readRows(patchLines, i);
+    i = end;
+    if (rows.some(doubledPlus) && !indexed && !line.endsWith('@@ *** Add File') && !literalPlus(match, rows)) return null;
     /** @type {Array<{ kind: string, text: string }>} */
     const ops = [];
-    i += 1;
-    while (i < patchLines.length && !patchLines[i].startsWith('@@')) {
-      const pline = patchLines[i];
-      i += 1;
+    for (const pline of rows) {
       if (pline.startsWith('\\')) continue;
-      if (doubledPlus(pline) && !indexed && !line.endsWith('@@ *** Add File')) return null;
       if (pline.startsWith('-')) ops.push({ kind: 'del', text: pline.slice(1) });
       else if (pline.startsWith('+')) ops.push({ kind: 'add', text: pline.slice(1) });
       else if (pline.startsWith(' ')) ops.push({ kind: 'context', text: pline.slice(1) });
       else ops.push({ kind: 'context', text: pline });
     }
-    hunks.push({ hint, ops });
+    hunks.push({ hint: match ? hunkOffset(match) : 0, ops, bare, label, atEnd });
   }
   return hunks;
 }
@@ -1250,7 +1654,7 @@ function betterAlignment(candidate, best, hint) {
  * @param {Array<{ kind: string, text: string }>} ops
  * @param {string[]} fileLines
  * @param {number} cursor
- * @param {number} hint
+ * @param {{ hint: number, bare?: boolean, label?: string, atEnd?: boolean }} hunk
  * @returns {{
  *   skip: boolean,
  *   start: number,
@@ -1262,7 +1666,8 @@ function betterAlignment(candidate, best, hint) {
  *   adapted: boolean,
  * } | null}
  */
-function locateHunk(ops, fileLines, cursor, hint) {
+function locateHunk(ops, fileLines, cursor, hunk) {
+  const { hint, bare, atEnd } = hunk;
   const nDel = ops.reduce((n, op) => n + (op.kind === 'del' ? 1 : 0), 0);
   const nAdd = ops.reduce((n, op) => n + (op.kind === 'add' ? 1 : 0), 0);
   const nCtx = ops.reduce((n, op) => n + (op.kind === 'context' ? 1 : 0), 0);
@@ -1280,7 +1685,8 @@ function locateHunk(ops, fileLines, cursor, hint) {
   }
   // Pure insertion with no context: the hunk header is the only anchor.
   if (nDel === 0 && nCtx === 0) {
-    const at = Math.min(Math.max(hint, cursor), fileLines.length);
+    if ((bare && fileLines.length && !atEnd) || hint > fileLines.length + 1) return null;
+    const at = atEnd && bare ? fileLines.length : Math.min(Math.max(hint, cursor), fileLines.length);
     const added = ops.filter((op) => op.kind === 'add').map((op) => op.text);
     return {
       skip: false,
@@ -1296,6 +1702,8 @@ function locateHunk(ops, fileLines, cursor, hint) {
 
   /** @type {{ start: number, end: number, replacement: LocatedLine[], matchedContext: number, delta: number } | null} */
   let best = null;
+  // Equally good sites of a hunk without a line number cannot be told apart by distance.
+  let tied = [];
   for (const delta of candidateDeltas(ops, fileLines)) {
     /** @type {number[]} */
     const starts = [];
@@ -1321,11 +1729,21 @@ function locateHunk(ops, fileLines, cursor, hint) {
         matchedContext: found.matchedContext,
         delta,
       };
-      if (!best || betterAlignment(candidate, best, hint)) best = candidate;
+      if (bare && best && (delta === 0) === (best.delta === 0) && candidate.matchedContext === best.matchedContext) {
+        tied.push(candidate);
+      } else if (!best || betterAlignment(candidate, best, hint)) {
+        best = candidate;
+        tied = [best];
+      }
     }
   }
 
   if (!best) return null;
+  if (bare) {
+    const sites = narrowSites(tied, hunk, fileLines);
+    if (sites.length !== 1) return null;
+    best = sites[0];
+  }
   // A pure insertion whose context matched nothing has no safe anchor.
   if (nDel === 0 && best.matchedContext === 0 && nCtx > 0) return null;
   const adapted = adaptHunkAdditions(best, ops, fileLines);
@@ -1360,7 +1778,7 @@ function adaptHunkAdditions(best, ops, fileLines) {
  *
  * @param {string} originalContent
  * @param {string[]} originalLines
- * @param {Array<{ hint: number, ops: Array<{ kind: string, text: string }> }>} hunks
+ * @param {NonNullable<ReturnType<typeof parsePatchHunks>>} hunks
  * @returns {{ content: string, shifted: boolean, relocated: boolean, adapted: boolean } | null}
  */
 function walkIntent(originalContent, originalLines, hunks, literalCR) {
@@ -1380,7 +1798,7 @@ function walkIntent(originalContent, originalLines, hunks, literalCR) {
   };
 
   for (const hunk of hunks) {
-    const located = locateHunk(hunk.ops, originalLines, cursor, hunk.hint);
+    const located = locateHunk(hunk.ops, originalLines, cursor, hunk);
     if (!located) return null;
     if (located.skip) continue;
     if (located.delta) shifted = true;
@@ -1609,10 +2027,11 @@ function anchorAdditions(lines, ops, cursor) {
  * Locate one contiguous +/- edit, using surrounding context only to break
  * ties between deletion sites. Never copy stale context into the file.
  * @param {string[]} lines
- * @param {Array<{kind: string, text: string}>} ops
+ * @param {{ops: Array<{kind: string, text: string}>, bare?: boolean, label?: string, atEnd?: boolean}} hunk
  * @param {number} cursor
  */
-function anchorReplacement(lines, ops, cursor) {
+function anchorReplacement(lines, hunk, cursor) {
+  const { ops } = hunk;
   const first = ops.findIndex(op => op.kind !== 'context');
   let last = ops.length - 1;
   while (ops[last].kind === 'context') last--;
@@ -1655,6 +2074,9 @@ function anchorReplacement(lines, ops, cursor) {
     start = candidates[scores.indexOf(best)];
   }
   const end = start + removed.length;
+  // The context must not contradict the label.
+  const sites = candidates.map(i => ({ start: i, end: i + removed.length }));
+  if (hunk.bare && !narrowSites(sites, hunk, lines).some(site => site.start === start)) return null;
   let oldPrefix = leadingWhitespace(removed[0]);
   let newPrefix = leadingWhitespace(lines[start]);
   while (oldPrefix && newPrefix && oldPrefix.at(-1) === newPrefix.at(-1)) {
@@ -1696,13 +2118,14 @@ export function applyChangesOnly(original, patch) {
   const pieces = [];
   let cursor = 0;
   let hasOps = false;
-  for (const { ops } of hunks) {
+  for (const hunk of hunks) {
+    const { ops } = hunk;
     if (ops.length) hasOps = true;
     let edit;
-    if (ops.some(op => op.kind === 'del')) edit = anchorReplacement(lines, ops, cursor);
+    if (ops.some(op => op.kind === 'del')) edit = anchorReplacement(lines, hunk, cursor);
     else if (ops.some(op => op.kind === 'add')) edit = anchorAdditions(lines, ops, cursor);
     else continue;
-    if (!edit) return null;
+    if (!edit || (hunk.bare && !narrowSites([edit], hunk, lines).length)) return null;
     for (let i = cursor; i < edit.start; i++) pieces.push(lines[i] + ending(i));
     for (const line of edit.replacement) pieces.push(line.text + ending(line.source));
     cursor = edit.end;

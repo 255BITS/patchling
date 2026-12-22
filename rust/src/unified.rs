@@ -1,8 +1,12 @@
+use crate::blocks::SEARCH;
 use crate::PatchError::{self, Invalid};
-use crate::{append, paths, rows, Files, Mode, Row};
+use crate::{append, blank, paths, rows, Edit, Files, Mode, Row, Section, SPACE};
 
 pub(crate) mod anchored;
 use anchored::Trace;
+
+const BEGIN: &str = "*** Begin Patch";
+const END_OF_FILE: &str = "*** End of File";
 
 #[derive(Clone, Copy, PartialEq)]
 enum Change {
@@ -11,99 +15,70 @@ enum Change {
     Delete,
 }
 
-struct Section {
-    path: String,
+/// The operation and hunks of one section.
+pub struct Patch<'a> {
     change: Change,
-    literal: bool,
+    hunks: Vec<Hunk<'a>>,
+    /// A Git index line. Its counts and line endings are exact.
+    indexed: bool,
+    /// Uniform CRLF or CR framing, where a carriage return is never content.
+    logical: bool,
+    /// A header holds a carriage return.
+    cr: bool,
+    /// Git metadata names the operation.
+    git_mode: bool,
+    /// The section starts without "diff --git".
+    bare: bool,
+    /// Lines after a deletion header without a hunk.
+    leftover: bool,
+    /// Identical headers name two existing files.
+    pub ambiguous: bool,
 }
 
 pub fn apply(
-    diff: &str,
+    patch: &Patch<'_>,
+    path: &str,
     files: &mut Files,
     mode: Mode,
     mut trace: Option<&mut Trace>,
 ) -> Result<(), PatchError> {
-    if mode == Mode::Anchored && !diff.contains('\n') && diff.contains('\r') {
-        return apply(&diff.replace('\r', "\n"), files, mode, trace);
+    if let Some(t) = &mut trace {
+        t.section += 1;
     }
-    let crlf = diff
-        .split_once('\n')
-        .is_some_and(|(first, _)| first.ends_with('\r'));
-    let lines: Vec<_> = diff
-        .split_terminator('\n')
-        .map(|s| {
-            if crlf {
-                s.strip_suffix('\r').unwrap_or(s)
-            } else {
-                s
-            }
-        })
-        .collect();
-    let mut input = &lines[..];
-    if input.first() == Some(&"*** Begin Patch") {
-        return envelopes(input, files, mode, trace);
+    let blocked = trace.as_ref().is_some_and(|t| t.blocked);
+    match patch.change {
+        Change::Update => update(files, path, patch, mode, trace),
+        _ if blocked => Ok(()),
+        Change::Create => create(files, path, replay("", patch, path, Mode::Exact, None)?),
+        Change::Delete => delete(files, path, patch),
     }
-    while !input.is_empty() {
-        let Section {
-            path,
-            change,
-            literal,
-        } = section(&mut input)?;
-        let mut hunks = Vec::new();
-        while input.first().is_some_and(|s| s.starts_with("@@")) {
-            let recount = mode == Mode::Anchored && change != Change::Delete && !literal;
-            hunks.push(Hunk::read(&mut input, recount, change == Change::Create)?);
-        }
-        let replay_mode = match (literal, mode) {
-            (true, Mode::Anchored) => Mode::AnchoredLiteral,
-            (true, _) => Mode::Literal,
-            (false, mode) => mode,
-        };
-        let blocked = trace.as_deref_mut().is_some_and(|t| t.begin(&path));
-        match change {
-            Change::Update => update(files, &path, &hunks, replay_mode, trace.as_deref_mut())?,
-            _ if blocked => (),
-            Change::Create => create(files, &path, replay("", &hunks, &path, Mode::Exact, None)?)?,
-            Change::Delete => delete(files, &path, &hunks, literal)?,
-        }
-        while input.first() == Some(&"") {
-            input = &input[1..];
-        }
-    }
-    Ok(())
 }
 
-fn delete(
-    files: &mut Files,
-    path: &str,
-    hunks: &[Hunk<'_>],
-    literal: bool,
-) -> Result<(), PatchError> {
-    let removed = hunks.iter().flat_map(|h| &h.ops);
-    let incomplete = || PatchError::IncompleteDeletion(path.to_owned());
-    if removed.clone().any(|op| op.kind != '-') {
-        return Err(incomplete());
-    }
+fn delete(files: &mut Files, path: &str, patch: &Patch<'_>) -> Result<(), PatchError> {
     let Some(original) = files.get(path) else {
         return Ok(());
     };
-    if literal {
+    let complete = if patch.hunks.is_empty() {
+        // Git writes metadata alone only for an empty file. A bare /dev/null
+        // header is an explicit command to remove the target.
+        if patch.git_mode {
+            original.is_empty()
+        } else {
+            !patch.leftover
+        }
+    } else {
         // Indexed Git patches spell out every removed byte. A changed
         // terminator counts as a local edit, including a missing final LF.
-        let mut rest = original.as_str();
-        for op in removed {
-            rest = rest.strip_prefix(op.text).ok_or_else(incomplete)?;
-            if !op.no_newline {
-                rest = rest.strip_prefix('\n').ok_or_else(incomplete)?;
-            } else if !rest.is_empty() {
-                return Err(incomplete());
-            }
-        }
-        if !rest.is_empty() {
-            return Err(incomplete());
-        }
-    } else if !hunks.is_empty() && !replay(original, hunks, path, Mode::Exact, None)?.is_empty() {
-        return Err(incomplete());
+        let source = rows(original, patch.literal_cr());
+        source.len() == patch.ops().count()
+            && source.iter().zip(patch.ops()).all(|(row, op)| {
+                let unterminated = row.end.is_empty();
+                row.text == op.text
+                    && (unterminated == op.no_newline || (unterminated && !patch.indexed))
+            })
+    };
+    if !complete {
+        return Err(PatchError::IncompleteDeletion(path.to_owned()));
     }
     files.remove(path);
     Ok(())
@@ -123,93 +98,315 @@ fn create(files: &mut Files, path: &str, text: String) -> Result<(), PatchError>
 fn update(
     files: &mut Files,
     path: &str,
-    hunks: &[Hunk<'_>],
+    patch: &Patch<'_>,
     mode: Mode,
     trace: Option<&mut Trace>,
 ) -> Result<(), PatchError> {
-    if hunks.is_empty() {
-        return Err(Invalid("update without hunks"));
-    }
     let original = files
         .get_mut(path)
         .ok_or_else(|| PatchError::MissingFile(path.to_owned()))?;
-    *original = replay(original, hunks, path, mode, trace)?;
+    if !patch.hunks.is_empty() {
+        *original = replay(original, patch, path, mode, trace)?;
+    } else if mode == Mode::Anchored && patch.bare {
+        // A header pair promises an edit, so the proposal may be truncated.
+        return Err(Invalid("update without hunks"));
+    }
     Ok(())
 }
 
-fn envelopes(
-    mut input: &[&str],
-    files: &mut Files,
-    mode: Mode,
-    mut trace: Option<&mut Trace>,
-) -> Result<(), PatchError> {
-    while !input.is_empty() {
-        if take(&mut input)? != "*** Begin Patch" {
-            return Err(Invalid("expected Begin Patch"));
-        }
-        if input.first() == Some(&"*** End Patch") {
-            return Err(Invalid("empty envelope"));
-        }
-        loop {
-            let directive = take(&mut input)?;
-            if directive == "*** End Patch" {
-                break;
-            }
-            let (op, path) = directive
-                .split_once(" File:")
-                .ok_or(Invalid("expected File directive"))?;
-            let path = path.trim();
-            paths::validate(path)?;
-            let count = input.iter().take_while(|s| !s.starts_with("*** ")).count();
-            let (body, rest) = input.split_at(count);
-            input = rest;
-            let blocked = trace.as_deref_mut().is_some_and(|t| t.begin(path));
-            match op {
-                "*** Add" => {
-                    let mut text = String::new();
-                    for line in body {
-                        text.push_str(
-                            line.strip_prefix('+')
-                                .ok_or(Invalid("expected + in Add File"))?,
-                        );
-                        text.push('\n');
-                    }
-                    if !blocked {
-                        create(files, path, text)?;
-                    }
-                }
-                "*** Delete" if body.is_empty() => {
-                    if !blocked {
-                        files.remove(path);
-                    }
-                }
-                "*** Update" => {
-                    let mut normalized = Vec::new();
-                    if !body.first().is_some_and(|s| s.starts_with("@@")) {
-                        normalized.push("@@");
-                    }
-                    for line in body {
-                        normalized.push(if line.starts_with("@@ ") && !line.starts_with("@@ -") {
-                            "@@"
-                        } else {
-                            line
-                        });
-                    }
-                    let mut remaining = &normalized[..];
-                    let mut hunks = Vec::new();
-                    while !remaining.is_empty() {
-                        hunks.push(Hunk::read(&mut remaining, mode == Mode::Anchored, false)?);
-                    }
-                    update(files, path, &hunks, mode, trace.as_deref_mut())?;
-                    if input.first() == Some(&"*** End of File") {
-                        take(&mut input)?;
-                    }
-                }
-                _ => return Err(Invalid("unexpected directive or Delete File body")),
-            }
-        }
+// Mixed framing: a header can end in CR while CRs in body rows are file data.
+fn head(line: &str) -> &str {
+    line.strip_suffix('\r').unwrap_or(line)
+}
+
+/// Whether a file section or an envelope starts here.
+pub fn starts(lines: &[&str]) -> bool {
+    is_header(lines)
+        || lines
+            .first()
+            .is_some_and(|s| s.trim_end_matches(SPACE) == BEGIN)
+}
+
+// The name after a --- or +++ marker, which a model can write as -- or ++.
+fn side<'a>(line: &'a str, marker: &str) -> Option<&'a str> {
+    let rest = line.strip_prefix(marker)?;
+    let name = rest.strip_prefix(&marker[..1]).unwrap_or(rest);
+    let value = name.trim_start_matches([' ', '\t', '\x0b', '\x0c']);
+    (value.len() < name.len() && !value.is_empty()).then_some(value)
+}
+
+// The names of a header pair. The old marker may be lost before "a/x", if the
+// new side and a hunk follow.
+fn pair<'a>(lines: &[&'a str]) -> Option<(&'a str, &'a str)> {
+    let [old, new, rest @ ..] = lines else {
+        return None;
+    };
+    let (old, new) = (head(old), head(new));
+    let lost = old.starts_with("a/")
+        && new.starts_with("+++ b/")
+        && rest.first().is_some_and(|s| s.starts_with("@@"));
+    let old = if lost { old } else { side(old, "--")? };
+    Some((old, side(new, "++")?))
+}
+
+fn is_pair(lines: &[&str]) -> bool {
+    pair(lines).is_some()
+}
+
+// The names of a Git header. A model can drop the command before "a/x b/x".
+fn git_names<'a>(lines: &[&'a str]) -> Option<&'a str> {
+    let line = head(lines.first()?);
+    line.strip_prefix("diff --git ").or_else(|| {
+        (line.starts_with("a/") && line.contains(" b/") && !is_pair(lines)).then_some(line)
+    })
+}
+
+fn is_header(lines: &[&str]) -> bool {
+    git_names(lines).is_some() || is_pair(lines)
+}
+
+/// Whether text after a raw patch holds a fenced patch or a SEARCH block.
+pub fn hides_edit(lines: &[&str], fence: impl Fn(&str) -> bool) -> bool {
+    let fenced = (0..lines.len()).find(|&i| fence(lines[i]));
+    lines.contains(&SEARCH)
+        || fenced.is_some_and(|start| (start + 1..lines.len()).any(|i| starts(&lines[i..])))
+}
+
+fn is_row(line: &str) -> bool {
+    line.starts_with([' ', '+', '-'])
+}
+
+fn skip_blank<'a, 'b>(mut lines: &'b [&'a str]) -> &'b [&'a str] {
+    while lines.first() == Some(&"") {
+        lines = &lines[1..];
     }
-    Ok(())
+    lines
+}
+
+// A hunk row can look like "--- a/x" too. Only the usual spelling of a file
+// header with its hunk, or a hunkless deletion at the end, starts a section.
+fn is_path_pair(lines: &[&str]) -> bool {
+    let [old, new, rest @ ..] = lines else {
+        return false;
+    };
+    let (Some(old), Some(new)) = (
+        head(old).strip_prefix("--- "),
+        head(new).strip_prefix("+++ "),
+    ) else {
+        return false;
+    };
+    let [old, new] = [old, new].map(|s| {
+        let name = s.split_once('\t').map_or(s, |(name, _)| name);
+        name.trim_end_matches(SPACE)
+    });
+    let shaped = if old == "/dev/null" || new == "/dev/null" {
+        old != new
+    } else {
+        let quoted = old.strip_prefix('"').zip(new.strip_prefix('"'));
+        let (old, new) = quoted.unwrap_or((old, new));
+        old.strip_prefix("a/")
+            .is_some_and(|x| !x.is_empty() && new.strip_prefix("b/") == Some(x))
+    };
+    shaped
+        && match skip_blank(rest).first() {
+            Some(line) => line.starts_with("@@"),
+            None => new == "/dev/null",
+        }
+}
+
+fn edge(lines: &[&str]) -> bool {
+    lines[0].starts_with("@@") || is_header(lines)
+}
+
+// The length of a git format-patch signature and any mail after it.
+fn signature(lines: &[&str]) -> Option<usize> {
+    let [first, version, ..] = lines else {
+        return None;
+    };
+    let digit = |c: char| c.is_ascii_digit();
+    let minor = version.trim_start_matches(digit).strip_prefix('.')?;
+    (head(first) == "-- " && version.starts_with(digit) && minor.starts_with(digit)).then(|| {
+        (1..lines.len())
+            .find(|&i| edge(&lines[i..]) || starts(&lines[i..]) || lines[i] == SEARCH)
+            .unwrap_or(lines.len())
+    })
+}
+
+// Count the lines after a complete section or hunk that belong to no file: a
+// signature, commit metadata or prose. None means that they could hold an edit.
+fn trailing(lines: &[&str]) -> Option<usize> {
+    let first = *lines.first()?;
+    if let Some(end) = signature(lines) {
+        return Some(end);
+    }
+    if is_row(first) && !edge(lines) {
+        return None;
+    }
+    let end = (0..lines.len())
+        .find(|&i| edge(&lines[i..]) || lines[i].starts_with("*** "))
+        .unwrap_or(lines.len());
+    let payload = |s: &&str| {
+        s.starts_with(['+', '-', '\\'])
+            || s.starts_with("GIT binary patch")
+            || s.starts_with("Binary files ")
+            || *s == SEARCH
+    };
+    (!lines[..end].iter().any(payload)).then_some(end)
+}
+
+/// Parse a patch. The line endings of all of `reply`, which contains it, decide
+/// whether a carriage return belongs to a line ending.
+pub fn parse<'a>(
+    text: &'a str,
+    reply: &str,
+    files: &Files,
+    mode: Mode,
+) -> Result<Vec<Section<'a>>, PatchError> {
+    let count = |end: &str| reply.matches(end).count();
+    let cr = count("\n") == 0 && count("\r") > 0;
+    let crlf = count("\r\n") > 0 && [count("\n"), count("\r")] == [count("\r\n"); 2];
+    let lines: Vec<_> = text
+        .split_terminator(if cr { '\r' } else { '\n' })
+        .map(|s| if crlf { head(s) } else { s })
+        .collect();
+    let first = (0..lines.len())
+        .find(|&i| starts(&lines[i..]))
+        .ok_or(Invalid("no edits found"))?;
+    if lines[..first].iter().any(|s| s.starts_with("@@")) {
+        return Err(Invalid("hunk without a file header"));
+    }
+    if lines[..first].iter().any(|s| head(s) == SEARCH) {
+        return Err(Invalid("mixed edit formats"));
+    }
+    let mut input = &lines[first..];
+    let logical = cr || crlf;
+    if !is_header(input) {
+        return envelopes(input, mode, logical);
+    }
+    let mut sections = Vec::new();
+    while !input.is_empty() {
+        sections.push(section(&mut input, files, mode, logical)?);
+    }
+    Ok(sections)
+}
+
+fn envelopes<'a>(
+    mut input: &[&'a str],
+    mode: Mode,
+    logical: bool,
+) -> Result<Vec<Section<'a>>, PatchError> {
+    let mut sections = Vec::new();
+    let mut inside = false;
+    while !input.is_empty() {
+        let mixed = is_header(input);
+        let directive = take(&mut input)?.trim_end_matches(SPACE);
+        if !inside {
+            // Prose may surround an envelope, but never another kind of edit.
+            if directive == BEGIN {
+                inside = true;
+            } else if mixed || directive.starts_with("@@") || directive == SEARCH {
+                return Err(Invalid("mixed envelope and other edits"));
+            }
+            continue;
+        }
+        if directive == "*** End Patch" {
+            inside = false;
+            continue;
+        }
+        if directive.is_empty() {
+            continue;
+        }
+        let (op, path) = directive
+            .split_once(" File:")
+            .ok_or(Invalid("expected File directive"))?;
+        let path = path.trim_matches(SPACE);
+        if path.is_empty() || path.contains('\t') {
+            return Err(Invalid("invalid envelope path"));
+        }
+        let mut count = input
+            .iter()
+            .take_while(|s| !s.starts_with("***") || s.trim_end_matches(SPACE) == END_OF_FILE)
+            .count();
+        let rest = &input[count..];
+        while count > 0 && input[count - 1].is_empty() {
+            count -= 1;
+        }
+        let mut body = &input[..count];
+        input = rest;
+        let (change, hunks) = match op {
+            "*** Add" => {
+                let ops = body
+                    .iter()
+                    .map(|line| {
+                        let text = line.strip_prefix('+');
+                        Ok(Op {
+                            kind: '+',
+                            text: text.ok_or(Invalid("expected + in Add File"))?,
+                            no_newline: false,
+                        })
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                let hunk = Hunk {
+                    hint: Some(0),
+                    ranges: None,
+                    label: None,
+                    cr: false,
+                    eof: false,
+                    ops,
+                };
+                (Change::Create, vec![hunk])
+            }
+            "*** Delete" if body.is_empty() => (Change::Delete, Vec::new()),
+            "*** Update" => {
+                let scope = Scope {
+                    change: Change::Update,
+                    mode,
+                    indexed: false,
+                    envelope: true,
+                    source: None,
+                };
+                let mut hunks = Vec::new();
+                if skip_blank(body)
+                    .first()
+                    .is_some_and(|s| s.starts_with("@@"))
+                {
+                    body = skip_blank(body);
+                }
+                loop {
+                    hunks.push(Hunk::read(&mut body, &scope)?);
+                    body = skip_blank(body);
+                    match body.first() {
+                        None => break,
+                        Some(line) if line.starts_with("@@") => {}
+                        _ => return Err(Invalid("bad hunk header")),
+                    }
+                }
+                (Change::Update, hunks)
+            }
+            _ => return Err(Invalid("unexpected directive or Delete File body")),
+        };
+        sections.push(Section {
+            path: path.to_owned(),
+            edit: Edit::Unified(Patch {
+                change,
+                hunks,
+                indexed: false,
+                logical,
+                cr: false,
+                git_mode: false,
+                bare: false,
+                leftover: false,
+                ambiguous: false,
+            }),
+        });
+    }
+    if inside {
+        return Err(Invalid("truncated patch"));
+    }
+    if sections.is_empty() {
+        return Err(Invalid("empty envelope"));
+    }
+    Ok(sections)
 }
 
 fn take<'a>(lines: &mut &[&'a str]) -> Result<&'a str, PatchError> {
@@ -218,70 +415,224 @@ fn take<'a>(lines: &mut &[&'a str]) -> Result<&'a str, PatchError> {
     Ok(line)
 }
 
-fn section(lines: &mut &[&str]) -> Result<Section, PatchError> {
-    let mut git = None;
-    let mut mode = None;
-    let mut indexed = false;
-    if let Some(value) = lines.first().and_then(|s| s.strip_prefix("diff --git ")) {
-        let git_path = paths::git(value)?;
-        take(lines)?;
-        if let Some(meta) = lines.first() {
-            mode = match *meta {
-                "new file mode 100644" | "new file mode 100755" => Some(Change::Create),
-                "deleted file mode 100644" | "deleted file mode 100755" => Some(Change::Delete),
-                _ => None,
-            };
-            if mode.is_some() {
-                take(lines)?;
-            }
-        }
-        if let Some(index) = lines.first().and_then(|s| s.strip_prefix("index ")) {
-            let hashes = index.split(' ').next().unwrap_or_default();
-            let hex = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_hexdigit());
-            if !hashes
-                .split_once("..")
-                .is_some_and(|(old, new)| hex(old) && hex(new))
-            {
-                return Err(Invalid("malformed Git index"));
-            }
-            indexed = true;
-            take(lines)?;
-        }
-        // Git emits only metadata for empty-file additions and deletions.
-        if lines.is_empty() || lines[0].starts_with("diff --git ") {
-            return Ok(Section {
-                path: git_path.path,
-                change: mode.ok_or(Invalid("Git section without changes"))?,
-                literal: true,
-            });
-        }
-        git = Some(git_path);
+enum Metadata {
+    Operation(Change),
+    /// Real hashes, so the counts and line endings are exact.
+    Index,
+    Other,
+    Unknown,
+}
+
+// Classify an extended header of a Git section.
+fn metadata(line: &str) -> Result<Metadata, PatchError> {
+    let unsupported = [
+        "rename from ",
+        "rename to ",
+        "copy from ",
+        "copy to ",
+        "GIT binary patch",
+        "Binary files ",
+    ];
+    if unsupported.iter().any(|s| line.starts_with(s)) {
+        return Err(Invalid("unsupported rename, copy or binary patch"));
     }
-    let old = take(lines)?
-        .strip_prefix("--- ")
-        .ok_or(Invalid("expected --- header"))?;
-    let new = take(lines)?
-        .strip_prefix("+++ ")
-        .ok_or(Invalid("expected +++ header"))?;
-    let old = paths::header(old)?;
-    let new = paths::header(new)?;
-    let change = match (&old, &new) {
-        (None, Some(_)) => Change::Create,
-        (Some(_), None) => Change::Delete,
-        (Some(_), Some(_)) => Change::Update,
-        _ => return Err(Invalid("missing path")),
+    // Symbolic links and submodules hold a target, not text to edit.
+    let special = |mode: &str| {
+        let mode = mode.trim_end_matches([' ', '\t']);
+        matches!(mode, "120000" | "160000")
+            .then_some(Invalid("unsupported symbolic link or submodule"))
+            .map_or(Ok(()), Err)
     };
-    if mode.is_some_and(|m| m != change) {
-        return Err(Invalid("Git metadata disagrees with file headers"));
+    let octal = |mode: &str| !mode.is_empty() && mode.bytes().all(|b| (b'0'..=b'7').contains(&b));
+    let modes = [
+        ("new file mode ", Metadata::Operation(Change::Create)),
+        ("deleted file mode ", Metadata::Operation(Change::Delete)),
+        ("old mode ", Metadata::Other),
+        ("new mode ", Metadata::Other),
+    ];
+    for (prefix, kind) in modes {
+        if let Some(mode) = line.strip_prefix(prefix) {
+            special(mode)?;
+            return Ok(if octal(mode) { kind } else { Metadata::Unknown });
+        }
     }
-    let literal =
-        indexed || (mode.is_some() && !lines.first().is_some_and(|s| s.starts_with("@@")));
-    let path = paths::resolve(old.as_deref(), new.as_deref(), git)?;
+    if let Some(index) = line.strip_prefix("index ") {
+        let (hashes, mode) = index.split_once(' ').unwrap_or((index, "100644"));
+        special(mode)?;
+        // Models often invent the hashes.
+        let hash =
+            |s: &str| !s.is_empty() && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        let real = hashes
+            .split_once("..")
+            .is_some_and(|(old, new)| hash(old) && hash(new));
+        return Ok(if real && octal(mode) {
+            Metadata::Index
+        } else {
+            Metadata::Other
+        });
+    }
+    let similarity = ["similarity index ", "dissimilarity index "];
+    Ok(if similarity.iter().any(|s| line.starts_with(s)) {
+        Metadata::Other
+    } else {
+        Metadata::Unknown
+    })
+}
+
+/// The lines around a file's headers, above its first hunk.
+#[derive(Default)]
+struct Preamble<'a> {
+    change: Option<Change>,
+    indexed: bool,
+    /// Text which is no metadata. Only changed rows in it matter.
+    text: Vec<&'a str>,
+}
+
+impl<'a> Preamble<'a> {
+    // Read to the next header or hunk. Return whether any line was not blank.
+    fn read(&mut self, lines: &mut &[&'a str]) -> Result<bool, PatchError> {
+        let mut filled = false;
+        while !lines.is_empty() && !edge(lines) && signature(lines).is_none() {
+            let line = head(take(lines)?);
+            filled |= !blank(line);
+            match metadata(line)? {
+                Metadata::Operation(change) => {
+                    if self.change.is_some_and(|c| c != change) {
+                        return Err(Invalid("conflicting Git modes"));
+                    }
+                    self.change = Some(change);
+                }
+                Metadata::Index => self.indexed = true,
+                Metadata::Other => {}
+                Metadata::Unknown => self.text.push(line),
+            }
+        }
+        Ok(filled)
+    }
+
+    fn rows(&self) -> bool {
+        self.text.iter().any(|s| s.starts_with(['+', '-', '\\']))
+    }
+}
+
+fn section<'a>(
+    lines: &mut &[&'a str],
+    files: &Files,
+    mode: Mode,
+    logical: bool,
+) -> Result<Section<'a>, PatchError> {
+    let start = *lines;
+    let mut git = None;
+    let mut preamble = Preamble::default();
+    let mut leftover = false;
+    let bare = !lines[0].starts_with("diff --git ");
+    if let Some(value) = git_names(lines) {
+        git = Some(paths::git(value)?);
+        take(lines)?;
+        preamble.read(lines)?;
+        if preamble.rows() {
+            return Err(Invalid("rows without a hunk header"));
+        }
+    }
+    let mut change = Change::Update;
+    let mut names = (None, None);
+    if let Some((old, new)) = pair(lines) {
+        *lines = &lines[2..];
+        let is_git = git.is_some();
+        names = (paths::header(old, is_git)?, paths::header(new, is_git)?);
+        // An empty side dated at the epoch is how diff -N spells /dev/null.
+        let ranges = skip_blank(lines).first().and_then(|s| hunk_ranges(s));
+        let dated = |value, i: usize| {
+            paths::epoch(value) && ranges.is_some_and(|(r, _)| r[i] == Some("0,0"))
+        };
+        let absent = [
+            names.0.is_none() || dated(old, 0),
+            names.1.is_none() || dated(new, 1),
+        ];
+        change = match absent {
+            [true, false] => Change::Create,
+            [false, true] => Change::Delete,
+            [false, false] => Change::Update,
+            [true, true] => return Err(Invalid("missing path")),
+        };
+        leftover = preamble.read(lines)?;
+        // "new file mode" may repeat the path on both sides. Otherwise they must agree.
+        if preamble
+            .change
+            .is_some_and(|c| c != change && (c, change) != (Change::Create, Change::Update))
+        {
+            return Err(Invalid("Git metadata disagrees with file headers"));
+        }
+    }
+    change = preamble.change.unwrap_or(change);
+    let indexed = preamble.indexed;
+    *lines = &lines[signature(lines).unwrap_or(0)..];
+    let (path, ambiguous) = paths::resolve(names.0.as_deref(), names.1.as_deref(), git, files)?;
+    let hunkless = !lines.first().is_some_and(|s| s.starts_with("@@"));
+    let indented = |s: &&str| s.trim_start_matches([' ', '\t']).starts_with("@@");
+    // A deletion without a hunk has to account for its rows itself.
+    if (preamble.rows() && !(hunkless && change == Change::Delete))
+        || (hunkless && change == Change::Create && preamble.text.iter().any(|s| !blank(s)))
+        || preamble
+            .text
+            .iter()
+            .any(|s| indented(s) || *s == SEARCH || starts(&[s]))
+    {
+        return Err(Invalid("rows without a hunk header"));
+    }
+    let cr = start[..start.len() - lines.len()]
+        .iter()
+        .any(|s| head(s).contains('\r'));
+    let mut hunks = Vec::new();
+    let scope = Scope {
+        change,
+        mode,
+        indexed,
+        envelope: false,
+        source: files.get(&path).map(String::as_str),
+    };
+    loop {
+        let next = skip_blank(lines);
+        if !next.first().is_some_and(|s| s.starts_with("@@")) {
+            break;
+        }
+        *lines = next;
+        hunks.push(Hunk::read(lines, &scope)?);
+    }
+    *lines = skip_blank(lines);
+    if !lines.is_empty() && !is_header(lines) {
+        return Err(Invalid("expected --- header"));
+    }
     Ok(Section {
         path,
-        change,
-        literal,
+        edit: Edit::Unified(Patch {
+            change,
+            hunks,
+            indexed,
+            logical,
+            cr,
+            git_mode: preamble.change.is_some(),
+            bare,
+            leftover,
+            ambiguous,
+        }),
     })
+}
+
+impl Patch<'_> {
+    fn ops(&self) -> impl Iterator<Item = &Op<'_>> {
+        self.hunks.iter().flat_map(|h| &h.ops)
+    }
+
+    // Git's index line marks even an LF-only insertion as literal file data.
+    // Without it, let model patches inherit each source line's terminator.
+    fn literal_cr(&self) -> bool {
+        !self.logical
+            && (self.indexed
+                || self.cr
+                || self.hunks.iter().any(|h| h.cr)
+                || self.ops().any(|op| op.text.contains('\r')))
+    }
 }
 
 #[derive(Clone)]
@@ -291,9 +642,25 @@ struct Op<'a> {
     no_newline: bool,
 }
 
+/// What a hunk needs to know about its section.
+struct Scope<'a> {
+    change: Change,
+    mode: Mode,
+    indexed: bool,
+    envelope: bool,
+    source: Option<&'a str>,
+}
+
 struct Hunk<'a> {
+    /// The declared position, or None for a hunk without line numbers.
     hint: Option<usize>,
     ranges: Option<[[usize; 2]; 2]>,
+    /// A source line above the edit, as in "@@ class B:".
+    label: Option<&'a str>,
+    /// The header holds a carriage return.
+    cr: bool,
+    /// The edit ends at the last line of the file.
+    eof: bool,
     ops: Vec<Op<'a>>,
 }
 
@@ -313,95 +680,211 @@ fn range(raw: &str) -> Result<(usize, usize), PatchError> {
     Ok((index, count))
 }
 
+// The ranges of "@@ -1,2 +1,2 @@ heading" and the heading. Either range can be missing.
+fn hunk_ranges(header: &str) -> Option<([Option<&str>; 2], &str)> {
+    let mut rest = header.strip_prefix("@@")?;
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let mut side = |marker: &str| {
+        let Some(range) = rest.strip_prefix(marker) else {
+            return Some(None);
+        };
+        let (range, _) = range.split_once(' ')?;
+        rest = &rest[marker.len() + range.len()..];
+        let (start, count) = range.split_once(',').unwrap_or((range, "1"));
+        (digits(start) && digits(count)).then_some(Some(range))
+    };
+    let ranges = [side(" -")?, side(" +")?];
+    Some((ranges, rest.strip_prefix(" @@")?))
+}
+
+fn doubled(op: &Op<'_>) -> bool {
+    op.kind == '+' && op.text.starts_with('+') && !op.text.starts_with("++")
+}
+
+// An editor can strip the space of a blank context row. `end` remembers the
+// next nonblank row, so that a long blank run is scanned once.
+fn blank_context(lines: &[&str], i: usize, end: &mut usize) -> bool {
+    if !lines[i].is_empty() {
+        return false;
+    }
+    if *end <= i {
+        *end = lines.len() - skip_blank(&lines[i..]).len();
+    }
+    let next = &lines[*end..];
+    next.first().is_some_and(|s| is_row(s)) && !is_pair(next)
+}
+
+impl Scope<'_> {
+    fn ends_hunk(&self, lines: &[&str]) -> bool {
+        if self.indexed || self.envelope || !is_path_pair(lines) {
+            return false;
+        }
+        let deleted = head(&lines[0][1..]);
+        !self
+            .source
+            .is_some_and(|s| s.split(['\r', '\n']).any(|line| line == deleted))
+    }
+
+    // The end of a hunk whose rows match both declared counts exactly.
+    fn counted(&self, lines: &[&str], mut open: [usize; 2]) -> Option<usize> {
+        let mut i = 0;
+        let mut nonblank = 0;
+        while open != [0, 0] {
+            let rest = &lines[i..];
+            let row = *rest.first()?;
+            if self.ends_hunk(rest) {
+                return None;
+            }
+            let sides = match row.as_bytes().first() {
+                Some(b'\\') => [0, 0],
+                Some(b'-') => [1, 0],
+                Some(b'+') => [0, 1],
+                Some(b' ') => [1, 1],
+                _ if blank_context(lines, i, &mut nonblank) => [1, 1],
+                _ => return None,
+            };
+            open = [
+                open[0].checked_sub(sides[0])?,
+                open[1].checked_sub(sides[1])?,
+            ];
+            i += 1;
+        }
+        Some(i + usize::from(lines.get(i).is_some_and(|s| s.starts_with('\\'))))
+    }
+
+    // The next boundary after missing or inaccurate counts. A header pair is
+    // recognizable by the hunk which follows it, or by complete counts above.
+    fn lenient(&self, lines: &[&str], complete: Option<usize>) -> usize {
+        let section = |rest: &[&str]| {
+            !self.envelope
+                && (git_names(rest).is_some()
+                    || is_pair(rest)
+                        && (complete.is_some()
+                            || skip_blank(&rest[2..])
+                                .first()
+                                .is_some_and(|s| s.starts_with("@@"))
+                            || self.ends_hunk(rest)))
+        };
+        let mut nonblank = 0;
+        (complete.unwrap_or(0)..lines.len())
+            .find(|&i| {
+                let rest = &lines[i..];
+                let blank_row = self.mode == Mode::Anchored;
+                section(rest)
+                    || rest[0].starts_with("@@")
+                    || rest[0].starts_with("***")
+                    || rest[0].is_empty() && !(blank_row && blank_context(lines, i, &mut nonblank))
+            })
+            .unwrap_or(lines.len())
+    }
+}
+
 impl<'a> Hunk<'a> {
-    fn read(lines: &mut &[&'a str], recount: bool, create: bool) -> Result<Self, PatchError> {
-        let header = take(lines)?;
+    fn read(lines: &mut &[&'a str], scope: &Scope<'_>) -> Result<Self, PatchError> {
+        let anchored = scope.mode == Mode::Anchored;
+        // Counts are evidence in strict modes, Git patches and deletions.
+        let recount = anchored && scope.change != Change::Delete && !scope.indexed;
         let mut hint = None;
         let mut ranges = None;
-        let mut counts = None;
-        if header != "@@" {
-            let (old, new) = header
-                .strip_prefix("@@ -")
-                .and_then(|s| s.split_once(" @@"))
-                .and_then(|(ranges, _)| ranges.split_once(" +"))
-                .ok_or(Invalid("bad hunk header"))?;
-            if recount
-                && [old, new]
-                    .iter()
-                    .flat_map(|side| side.split(','))
-                    .any(|value| value.parse::<u64>().is_ok_and(|n| n > (1_u64 << 53) - 1))
-            {
-                return Err(Invalid("hunk range exceeds portable precision"));
+        let mut label = None;
+        let mut declared = None;
+        let mut cr = false;
+        // The first hunk of an Update File body can omit its header.
+        if !scope.envelope || lines.first().is_some_and(|s| s.starts_with("@@")) {
+            let line = take(lines)?;
+            let header = line.trim_end_matches(SPACE);
+            cr = head(line).contains('\r');
+            match hunk_ranges(header) {
+                Some(([Some(old), Some(new)], _)) => {
+                    if anchored
+                        && [old, new]
+                            .iter()
+                            .flat_map(|side| side.split(','))
+                            .any(|value| value.parse::<u64>().is_ok_and(|n| n > (1_u64 << 53) - 1))
+                    {
+                        return Err(Invalid("hunk range exceeds portable precision"));
+                    }
+                    let (index, removed) = range(old)?;
+                    let (new_index, added) = range(new)?;
+                    ranges = Some([
+                        [index + usize::from(removed > 0), removed],
+                        [new_index + usize::from(added > 0), added],
+                    ]);
+                    hint = Some(index);
+                    declared = Some([removed, added]);
+                }
+                Some(([None, None], heading)) => label = Some(heading),
+                None if header == "@@" || scope.envelope => {
+                    let text = header[2..].trim_matches(SPACE);
+                    cr = text.contains('\r');
+                    label = Some(text);
+                }
+                _ => return Err(Invalid("bad hunk header")),
             }
-            let (index, removed) = range(old)?;
-            let (new_index, added) = range(new)?;
-            ranges = Some([
-                [index + usize::from(removed > 0), removed],
-                [new_index + usize::from(added > 0), added],
-            ]);
-            if recount && create && removed != 0 {
-                return Err(Invalid("new file with an old range"));
-            }
-            hint = Some(index);
-            if !recount {
-                counts = Some((removed, added));
-            }
+            label = label
+                .map(|s| s.trim_matches(SPACE))
+                .filter(|s| !s.is_empty());
         }
 
-        let mut ops = Vec::new();
-        let mut seen = [0, 0];
-        loop {
-            // Counted hunks can contain literal --- and +++ rows. In a bare @@
-            // hunk the next header pair is only a boundary before another @@.
-            if recount
-                && matches!(lines, [a, b, ..] if a.starts_with("--- ") && b.starts_with("+++ "))
-                && ranges.is_some_and(|[old, new]| seen == [old[1], new[1]])
-            {
-                break;
-            }
-            match counts {
-                Some((0, 0)) => break,
-                None if lines.is_empty()
-                    || lines[0].starts_with("@@")
-                    || lines[0].starts_with("diff --git ")
-                    || lines[0].is_empty()
-                    || matches!(lines, [a, b, h, ..] if a.starts_with("--- ") && b.starts_with("+++ ") && h.starts_with("@@")) =>
-                {
-                    break
+        let complete = declared.and_then(|open| scope.counted(lines, open));
+        let junk = complete.and_then(|end| match &lines[end..] {
+            [] => Some(0),
+            rest => trailing(rest),
+        });
+        let end = match complete {
+            Some(end) if junk.is_some() || !recount => end,
+            None if declared.is_some() && !recount => return Err(Invalid("hunk count mismatch")),
+            _ => scope.lenient(lines, complete),
+        };
+        let mut body = &lines[..end];
+        while anchored && body.last() == Some(&"") {
+            body = &body[..body.len() - 1];
+        }
+        if body.len() < end && !recount {
+            return Err(Invalid("hunk ends in a stripped blank row"));
+        }
+        let ops = operations(body)?;
+        *lines = &lines[end + junk.unwrap_or(0)..];
+        let next = skip_blank(lines);
+        let eof = next
+            .first()
+            .is_some_and(|s| s.trim_end_matches(SPACE) == END_OF_FILE);
+        if eof {
+            *lines = &next[1..];
+        }
+
+        let count = |other: char| ops.iter().filter(|op| op.kind != other).count();
+        match scope.change {
+            Change::Create => {
+                if count('+') > 0 || declared.is_some_and(|[old, _]| old > 0) {
+                    return Err(Invalid("new file with old rows"));
                 }
-                _ => {}
+                // There is one insertion point, whatever the old start says.
+                hint = Some(0);
             }
-            let row = take(lines)?;
-            if recount && row.starts_with("++") && !row.starts_with("+++") {
-                return Err(Invalid("ambiguous addition"));
+            Change::Delete if count('-') > 0 => {
+                return Err(Invalid("deletion with new rows"));
             }
-            let kind = match row.as_bytes().first() {
-                Some(&prefix @ (b' ' | b'+' | b'-')) => char::from(prefix),
-                _ => return Err(Invalid("expected a hunk row")),
-            };
-            if let Some((old, new)) = &mut counts {
-                let error = Invalid("hunk count mismatch");
-                *old = old
-                    .checked_sub(usize::from(kind != '+'))
-                    .ok_or(error.clone())?;
-                *new = new.checked_sub(usize::from(kind != '-')).ok_or(error)?;
-            }
-            let no_newline = lines.first() == Some(&"\\ No newline at end of file");
-            seen[0] += usize::from(kind != '+');
-            seen[1] += usize::from(kind != '-');
-            if no_newline {
-                take(lines)?;
-            }
-            ops.push(Op {
-                kind,
-                text: &row[1..],
-                no_newline,
-            });
+            _ => {}
         }
-        if !ops.iter().any(|op| op.kind != ' ') {
-            return Err(Invalid("hunk without changes"));
+        // "++x" can mean a doubled marker or a line that starts with "+".
+        // Exact counts and an ordinary addition favor the literal reading.
+        if scope.mode != Mode::Exact
+            && !scope.indexed
+            && ops.iter().any(doubled)
+            && (declared != Some([count('+'), count('-')])
+                || ops.iter().all(|op| op.kind != '+' || doubled(op)))
+        {
+            return Err(Invalid("ambiguous addition"));
         }
-        Ok(Self { hint, ranges, ops })
+        Ok(Self {
+            hint,
+            ranges,
+            label,
+            cr,
+            eof,
+            ops,
+        })
     }
 
     // Retry only a single -...+... replacement, never a sequence of edits.
@@ -454,19 +937,84 @@ impl<'a> Hunk<'a> {
         let mut replacement = Self {
             hint: None,
             ranges: None,
+            label: None,
+            cr: false,
+            eof: false,
             ops: edit.to_vec(),
         };
         let start = replacement.locate(source, 0, path)?;
+        // The hunk's label still has to allow this place.
+        if self.narrow(source, 0, &[[start, removed]]).is_empty() {
+            return Err(missing());
+        }
         if source[start + removed - 1].end.is_empty() {
             replacement.ops[last - first].no_newline = true;
         }
         Ok((replacement, start))
     }
 
+    // Without a line number only sites after earlier edits compete. Prefer the
+    // last line for an end-of-file marker. Otherwise use a label which names
+    // exactly one line of the file. It selects the only site in the more deeply
+    // indented block below that line. Failing that, return all sites below it.
+    fn narrow(&self, source: &[Row<'_>], cursor: usize, sites: &[[usize; 2]]) -> Vec<usize> {
+        let all: Vec<_> = (0..sites.len()).collect();
+        if self.hint.is_some() {
+            return all;
+        }
+        let keep = |from: &[usize], test: &dyn Fn(&[usize; 2]) -> bool| {
+            let kept: Vec<_> = from.iter().copied().filter(|&i| test(&sites[i])).collect();
+            (!kept.is_empty()).then_some(kept)
+        };
+        let ahead = keep(&all, &|[start, _]| *start >= cursor).unwrap_or(all);
+        if self.eof {
+            if let Some(last) = keep(&ahead, &|[start, length]| start + length == source.len()) {
+                return last;
+            }
+        }
+        let line = self.label.and_then(|label| {
+            let mut named =
+                (0..source.len()).filter(|&i| source[i].text.trim_matches(SPACE) == label);
+            named.next().filter(|_| named.next().is_none())
+        });
+        let Some(line) = line else {
+            return ahead;
+        };
+        let below = keep(&ahead, &|[start, length]| start + length > line).unwrap_or_default();
+        if below.len() < 2 {
+            return below;
+        }
+        let indent = |i: usize| {
+            let text = source[i].text;
+            text.len() - text.trim_start_matches(SPACE).len()
+        };
+        let end = (line + 1..source.len())
+            .find(|&i| !blank(source[i].text) && indent(i) <= indent(line))
+            .unwrap_or(source.len());
+        keep(&below, &|[start, length]| {
+            *start > line && start + length <= end
+        })
+        .filter(|inside| inside.len() == 1)
+        .unwrap_or(below)
+    }
+
+    // An insertion without old rows and line numbers fits an empty file or
+    // goes after the last line.
+    fn insertion(&self, source: &[Row<'_>]) -> Result<usize, PatchError> {
+        if self.hint.is_none() && (self.eof || source.is_empty()) {
+            Ok(source.len())
+        } else {
+            Err(Invalid("insertion without an anchor"))
+        }
+    }
+
     fn locate(&self, source: &[Row<'_>], cursor: usize, path: &str) -> Result<usize, PatchError> {
         let original: Vec<_> = self.ops.iter().filter(|op| op.kind != '+').collect();
         let missing = || PatchError::NoMatch(path.to_owned());
         if original.is_empty() {
+            if self.hint.is_none() {
+                return self.insertion(source);
+            }
             // An insertion without anchor lines must have a valid coordinate.
             return self
                 .hint
@@ -491,41 +1039,76 @@ impl<'a> Hunk<'a> {
         let mut candidates = source[cursor..]
             .windows(original.len())
             .enumerate()
-            .filter(|(_, rows)| matches(rows));
-        let (offset, _) = candidates.next().ok_or_else(missing)?;
-        if candidates.next().is_some() {
-            return Err(PatchError::Ambiguous(path.to_owned()));
+            .filter(|(_, rows)| matches(rows))
+            .map(|(i, rows)| [cursor + i, rows.len()]);
+        let first = candidates.next().ok_or_else(missing)?;
+        // Without evidence a second site already proves the ambiguity.
+        let limit = if self.eof || self.label.is_some() {
+            usize::MAX
+        } else {
+            1
+        };
+        let sites: Vec<_> = [first].into_iter().chain(candidates.take(limit)).collect();
+        match self.narrow(source, cursor, &sites)[..] {
+            [] => Err(missing()),
+            [only] => Ok(sites[only][0]),
+            _ => Err(PatchError::Ambiguous(path.to_owned())),
         }
-        Ok(cursor + offset)
     }
+}
+
+fn operations<'a>(rows: &[&'a str]) -> Result<Vec<Op<'a>>, PatchError> {
+    let mut ops: Vec<Op<'a>> = Vec::with_capacity(rows.len());
+    for row in rows {
+        let (kind, text) = match row.as_bytes().first() {
+            Some(&prefix @ (b' ' | b'+' | b'-')) => (char::from(prefix), &row[1..]),
+            Some(b'\\') => {
+                let last = ops
+                    .last_mut()
+                    .filter(|op| !op.no_newline && *row == "\\ No newline at end of file")
+                    .ok_or(Invalid("bad end-of-file marker"))?;
+                last.no_newline = true;
+                continue;
+            }
+            None => (' ', *row),
+            _ => return Err(Invalid("expected a hunk row")),
+        };
+        ops.push(Op {
+            kind,
+            text,
+            no_newline: false,
+        });
+    }
+    if ops.iter().all(|op| op.kind == ' ') {
+        return Err(Invalid("hunk without changes"));
+    }
+    for other in ['+', '-'] {
+        let mut side = ops.iter().rev().filter(|op| op.kind != other).skip(1);
+        if side.any(|op| op.no_newline) {
+            return Err(Invalid("misplaced end-of-file marker"));
+        }
+    }
+    Ok(ops)
 }
 
 fn replay(
     original: &str,
-    hunks: &[Hunk<'_>],
+    patch: &Patch<'_>,
     path: &str,
     mode: Mode,
     trace: Option<&mut Trace>,
 ) -> Result<String, PatchError> {
-    // Git's index line marks even an LF-only insertion as literal file data.
-    // Without it, let model patches inherit each source line's terminator.
-    let anchored = matches!(mode, Mode::Anchored | Mode::AnchoredLiteral);
-    let literal_cr = matches!(mode, Mode::Literal | Mode::AnchoredLiteral)
-        || hunks
-            .iter()
-            .flat_map(|h| &h.ops)
-            .any(|op| op.text.contains('\r'));
+    let hunks = &patch.hunks[..];
+    let anchored = mode == Mode::Anchored;
+    let literal_cr = patch.literal_cr();
     let keep_bom = anchored
         && original.starts_with('\u{feff}')
-        && !hunks
-            .iter()
-            .flat_map(|h| &h.ops)
-            .any(|op| op.text.starts_with('\u{feff}'));
+        && !patch.ops().any(|op| op.text.starts_with('\u{feff}'));
     let original = if keep_bom { &original[3..] } else { original };
     let source = rows(original, literal_cr);
-    let comments = mode == Mode::Anchored && !literal_cr && anchored::allow_comments(original);
+    let comments = anchored && !patch.indexed && !literal_cr && anchored::allow_comments(original);
     let ordered;
-    let hunks = if anchored {
+    let hunks = if let Some(trace) = trace {
         ordered = anchored::ordered(hunks, &source, path, comments, trace)?;
         &ordered[..]
     } else {
@@ -547,7 +1130,10 @@ fn replay(
             match hunk.locate(&source, cursor, path) {
                 Ok(start) => (hunk, start),
                 Err(PatchError::NoMatch(_))
-                    if mode == Mode::Recover && hunks.len() == 1 && !literal_cr =>
+                    if mode == Mode::Recover
+                        && hunks.len() == 1
+                        && !patch.indexed
+                        && !literal_cr =>
                 {
                     let (replacement, start) = hunk.recover(&source, path)?;
                     recovered = replacement;
@@ -584,7 +1170,10 @@ fn replay(
                         .map(|r| r.end)
                         .filter(|s| !s.is_empty())
                         .unwrap_or(fallback_end);
-                    if !result.is_empty() && !result.ends_with(['\n', '\r']) {
+                    if !(result.is_empty()
+                        || result.ends_with('\n')
+                        || !literal_cr && result.ends_with('\r'))
+                    {
                         result.push_str(end);
                     }
                     result.push_str(op.text);

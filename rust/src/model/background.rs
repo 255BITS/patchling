@@ -9,9 +9,12 @@ const READ_LIMIT: Duration = Duration::from_secs(60);
 /// windows select Standard processing and require an eligible model.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum CompletionWindow {
+    /// The default processing, for up to 30 minutes.
     #[default]
     Soonest,
+    /// Completion within two hours.
     TwoHours,
+    /// Completion within eight hours.
     EightHours,
 }
 

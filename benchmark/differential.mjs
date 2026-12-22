@@ -1,8 +1,8 @@
-// Batch on stdin so both runtimes always receive the same cases.
+// Batch on stdin so every runtime always receives the same cases.
 import { readFileSync } from 'node:fs';
-import { smartapplyDetailed, SmartApplyError } from '../src/index.js';
+import { applyAnchored, PatchError, planAnchored, smartapplyDetailed, SmartApplyError } from '../src/index.js';
 
-async function run({ name, original, diff, refused }) {
+async function smart({ name, original, diff, refused }) {
   const fallback = [];
   const stop = 'differential test reached the model';
   try {
@@ -26,8 +26,22 @@ async function run({ name, original, diff, refused }) {
   }
 }
 
+function anchored(run) {
+  try {
+    return run();
+  } catch (error) {
+    if (error instanceof PatchError) return { code: error.code, path: error.path };
+    throw error;
+  }
+}
+
 const results = [];
 for (const example of JSON.parse(readFileSync(0, 'utf8'))) {
-  results.push(await run(example));
+  const { original, diff } = example;
+  results.push({
+    ...(example.smart && { smart: await smart(example) }),
+    applied: anchored(() => ({ files: applyAnchored(diff, original) })),
+    planned: anchored(() => planAnchored(diff, original)),
+  });
 }
 process.stdout.write(JSON.stringify(results));

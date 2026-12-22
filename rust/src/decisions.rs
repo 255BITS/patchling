@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 use std::fmt;
 use std::time::Duration;
 
+/// Keep a file at or above this probability.
 pub const DEFAULT_THRESHOLD: f64 = 0.1;
 const ENDPOINT: &str = "https://api.openai.com/v1/decisions";
 const QUESTION: &str = concat!(
@@ -16,12 +17,17 @@ const QUESTION: &str = concat!(
 );
 
 /// Errors exclude credentials, file contents and response bodies.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DecisionError {
+    /// The API key is empty.
     MissingKey,
+    /// The task or the path is blank.
     InvalidInput,
+    /// The request failed before a response arrived.
     Transport,
+    /// The endpoint returned this error status.
     Http(u16),
+    /// The response is not JSON.
     InvalidResponse,
 }
 
@@ -41,7 +47,9 @@ impl std::error::Error for DecisionError {}
 /// A refusal or a malformed predicate leaves the probability unknown.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FileScore {
+    /// The chance that the file is relevant, or None without a usable answer.
     pub probability: Option<f64>,
+    /// Billed input tokens, if reported.
     pub input_tokens: Option<u64>,
 }
 
@@ -97,6 +105,7 @@ pub struct OpenAIRelevance<'a> {
 }
 
 impl<'a> OpenAIRelevance<'a> {
+    /// Create a client with a server-side OpenAI key.
     pub fn new(api_key: &'a str) -> Result<Self, DecisionError> {
         let key = api_key.trim();
         if key.is_empty() {

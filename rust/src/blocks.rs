@@ -1,39 +1,38 @@
-//! Path-labelled Aider edits. Resolve a SEARCH against the original whole
-//! lines first. Only allow indentation drift when there is no exact match.
+//! Find the edits in a model reply, and apply path-labelled Aider edits.
+//! Resolve a SEARCH against the original whole lines first. Only allow
+//! indentation drift when there is no exact match.
 
 use crate::PatchError::{self, Invalid};
-use crate::{append, paths, rows, Files, Mode, Row};
+use crate::{append, blank, rows, unified, Edit, Files, Mode, Row, Section, SPACE};
 
-const SEARCH: &str = "<<<<<<< SEARCH";
+pub(crate) const SEARCH: &str = "<<<<<<< SEARCH";
 const DIVIDER: &str = "=======";
 const REPLACE: &str = ">>>>>>> REPLACE";
 
-fn label(name: &str) -> Result<&str, PatchError> {
-    let name = if let Some(quoted) = name.strip_prefix('`') {
-        quoted
-            .strip_suffix('`')
-            .ok_or(Invalid("unclosed filename"))?
-    } else if name
-        .chars()
-        .all(|c| c.is_alphanumeric() || "_./@+-".contains(c))
-    {
-        name
-    } else {
-        return Err(Invalid("expected a filename"));
-    };
-    paths::validate(name)?;
-    Ok(name)
+// A filename occupies its own line. Backticks allow spaces in paths.
+fn filename(line: &str) -> Option<&str> {
+    if let Some(quoted) = line.strip_prefix('`') {
+        return quoted.strip_suffix('`').filter(|name| {
+            !name.is_empty() && !name.contains(|c: char| c == '`' || c.is_ascii_control())
+        });
+    }
+    let plain = |c: char| c.is_alphanumeric() || "_./@+-".contains(c);
+    (!line.is_empty() && line.chars().all(plain)).then_some(line)
 }
 
 fn fence(s: &str) -> Option<(&str, &str)> {
-    let marker = match s.as_bytes().first()? {
-        b'`' => '`',
-        b'~' => '~',
-        _ => return None,
-    };
+    let marker = s.chars().next().filter(|c| matches!(c, '`' | '~'))?;
     let info = s.trim_start_matches(marker);
     let width = s.len() - info.len();
-    (width >= 3).then(|| (&s[..width], info.trim()))
+    (width >= 3 && !info.contains(['`', '~'])).then(|| (&s[..width], info.trim_matches(SPACE)))
+}
+
+fn is_sentence(line: &str) -> bool {
+    line.contains(' ') && line.ends_with(['.', ':', '!']) && line.starts_with(char::is_alphanumeric)
+}
+
+fn is_marker(row: &Row<'_>) -> bool {
+    matches!(row.text, SEARCH | DIVIDER | REPLACE)
 }
 
 fn render(lines: &[Row<'_>]) -> String {
@@ -43,142 +42,201 @@ fn render(lines: &[Row<'_>]) -> String {
 }
 
 fn skip_empty<'a, 'b>(mut lines: &'a [Row<'b>]) -> &'a [Row<'b>] {
-    while lines.first().is_some_and(|row| row.text.trim().is_empty()) {
+    while lines.first().is_some_and(|row| blank(row.text)) {
         lines = &lines[1..];
     }
     lines
 }
 
-pub fn apply(
-    patch: &str,
-    files: &mut Files,
-    mode: Mode,
-    trace: Option<&mut crate::unified::anchored::Trace>,
-) -> Result<(), PatchError> {
-    let rows = rows(patch, false);
-    let mut input = &rows[..];
-    // A short explanatory sentence can introduce a labelled code block.
-    if let Some(first) = input.first() {
-        if first.text.contains(' ')
-            && first.text.ends_with(['.', ':', '!'])
-            && first.text.starts_with(char::is_alphanumeric)
-            && input.len() > 1
+/// Split a reply into edits. Text around them is ignored, but a reply that
+/// mixes formats or leaves the target of an edit open is refused.
+pub fn parse<'a>(text: &'a str, files: &Files, mode: Mode) -> Result<Vec<Section<'a>>, PatchError> {
+    let rows = rows(text, false);
+    let lines: Vec<_> = rows.iter().map(|row| row.text).collect();
+    // Byte positions keep the exact text of a fence, whatever its line endings.
+    let mut offsets = vec![0];
+    for row in &rows {
+        offsets.push(offsets[offsets.len() - 1] + row.text.len() + row.end.len());
+    }
+    let mut sections: Vec<Section<'a>> = Vec::new();
+    let mut diffs = false;
+    let mut example = false;
+    let mut label_like = false;
+    let mut unplaced = false;
+    let mut lost = false;
+    // Without these, a ======= line is ordinary prose around a raw patch.
+    if ![SEARCH, "```", "~~~"].iter().any(|s| text.contains(s)) {
+        return unified::parse(text, text, files, mode);
+    }
+    let mut i = 0;
+    while i < rows.len() {
+        let line = rows[i].text;
+        if line.starts_with("@@") {
+            return Err(Invalid("hunk without a file header"));
+        }
+        if unified::starts(&lines[i..]) {
+            if !sections.is_empty() || unified::hides_edit(&lines[i + 1..], |s| fence(s).is_some())
+            {
+                return Err(Invalid("mixed edit formats"));
+            }
+            return unified::parse(&text[offsets[i]..], text, files, mode);
+        }
+        let marker = is_marker(&rows[i]);
+        let opening = fence(line);
+        if !marker && opening.is_none() {
+            label_like |= !blank(line) && !is_sentence(line);
+            i += 1;
+            continue;
+        }
+        if diffs && marker {
+            return Err(Invalid("mixed edit formats"));
+        }
+        let previous = i.checked_sub(1).map_or("", |j| rows[j].text);
+        let label = filename(previous);
+        // Consecutive blocks for one file need a single label.
+        let inherited = rows[..i]
+            .iter()
+            .rfind(|row| !blank(row.text))
+            .filter(|row| row.text == REPLACE)
+            .and_then(|_| sections.last())
+            .map(|section| section.path.clone());
+        let Some((close, info)) = opening else {
+            let path = inherited.or(label.map(str::to_owned));
+            let mut input = &rows[i..];
+            sections.push(search(&mut input, path)?);
+            i = rows.len() - input.len();
+            continue;
+        };
+
+        let body_at = i + 1;
+        let end = rows[body_at..]
+            .iter()
+            .position(|row| row.text.trim_end_matches(SPACE) == close);
+        let closed = end.is_some();
+        let end = end.map_or(rows.len(), |n| body_at + n);
+        let quoted = previous.starts_with('`');
+        let diff = matches!(info, "diff" | "patch") && !(quoted && label.is_some());
+        let raw = &text[offsets[body_at]..offsets[end]];
+        let mut body = &rows[body_at..end];
+        i = end + 1;
+
+        // Some agents put the path after the language, or use it as the info.
+        let named = match info.split_once(SPACE) {
+            Some((_, name)) => Some(name.trim_matches(SPACE)),
+            None => info.contains(['.', '/']).then_some(info),
+        };
+        let mut path = label;
+        if let Some(named) = named {
+            let name = filename(named);
+            if label.is_some() && label != name {
+                return Err(Invalid("conflicting filenames"));
+            }
+            path = name;
+        }
+
+        // A one-word introduction such as "Patch" looks like a filename.
+        // Give explicit diff fences priority. Backticks around the filename
+        // still allow writing a patch itself as a literal whole file.
+        let patch = (body_at..end).any(|j| unified::starts(&lines[j..end]));
+        let bare = info.is_empty() && label.is_none();
+        if (diff && (patch || body.iter().any(|row| row.text.starts_with("@@")))) || (bare && patch)
         {
-            input = skip_empty(&input[1..]);
+            if !diffs && !sections.is_empty() {
+                return Err(Invalid("mixed edit formats"));
+            }
+            diffs = true;
+            sections.extend(unified::parse(raw, raw, files, mode)?);
+            continue;
         }
-    }
-    let first_block = input.len();
-    while let Some(first) = input.first() {
-        let standalone = input.len() == first_block;
-        let mut path = None;
-        if fence(first.text).is_none() {
-            path = Some(label(first.text)?);
-            input = &input[1..];
+        if diffs || (diff && label.is_some()) {
+            return Err(Invalid("mixed diff and whole-file blocks"));
         }
-        let line = input.first().ok_or(Invalid("missing file edit"))?.text;
-        if let Some((close, info)) = fence(line) {
-            let close_at = input[1..]
-                .iter()
-                .position(|s| s.text.trim_end() == close)
-                .ok_or(Invalid("unclosed code fence"))?
-                + 1;
-            let mut body = &input[1..close_at];
-            input = &input[close_at + 1..];
-            // A one-word introduction such as "Patch" looks like a filename.
-            // Give explicit diff fences priority. Backticks around the filename
-            // still allow writing a patch itself as a literal whole file.
-            if matches!(info, "diff" | "patch") && (path.is_none() || !first.text.starts_with('`'))
-            {
-                if !standalone || !skip_empty(input).is_empty() {
-                    return Err(Invalid("mixed diff and whole-file blocks"));
-                }
-                let body = skip_empty(body);
-                if body.is_empty() {
-                    return Err(Invalid("empty diff fence"));
-                }
-                return crate::unified::apply(&render(body), files, mode, trace);
+
+        let content = skip_empty(body);
+        if path.is_none() && content.get(1).is_some_and(|row| row.text == SEARCH) {
+            path = filename(content[0].text);
+            body = &content[usize::from(path.is_some())..];
+        }
+        let mut blocks = skip_empty(body);
+        if !closed && (path.is_some() || blocks.first().is_some_and(is_marker)) {
+            return Err(Invalid("unclosed code fence"));
+        }
+        if blocks.first().is_some_and(|row| row.text == SEARCH) {
+            let path = path.map(str::to_owned).or(inherited);
+            while !blocks.is_empty() {
+                sections.push(search(&mut blocks, path.clone())?);
+                blocks = skip_empty(blocks);
             }
-            let header = info
-                .split_once(' ')
-                .map(|(_, p)| p.trim())
-                .or_else(|| info.contains(['.', '/']).then_some(info));
-            if let Some(header) = header {
-                let name = label(header)?;
-                if path.is_some_and(|p| p != name) {
-                    return Err(Invalid("conflicting filenames"));
-                }
-                path = Some(name);
-            }
-            if path.is_none() && body.get(1).is_some_and(|row| row.text == SEARCH) {
-                path = Some(label(body[0].text)?);
-                body = &body[1..];
-            }
-            let mut remaining = skip_empty(body);
-            // An unlabelled code example by itself has no target to edit.
-            if path.is_none()
-                && standalone
-                && input.is_empty()
-                && !body
-                    .iter()
-                    .any(|row| matches!(row.text, SEARCH | DIVIDER | REPLACE))
-            {
-                return Ok(());
-            }
-            let name = path.ok_or(Invalid("missing filename"))?;
-            if remaining.first().is_some_and(|row| row.text == SEARCH) {
-                searches(&mut remaining, name, files)?;
-                if !remaining.is_empty() {
-                    return Err(Invalid("unexpected content after SEARCH"));
-                }
-            } else {
-                files.insert(name.to_owned(), render(body));
-            }
+        } else if let Some(path) = path {
+            sections.push(Section {
+                path: path.to_owned(),
+                edit: Edit::Whole(raw),
+            });
+        } else if !sections.is_empty() {
+            return Err(Invalid("missing filename"));
         } else {
-            searches(&mut input, path.ok_or(Invalid("missing filename"))?, files)?;
+            // A code example, which one sentence may introduce, is harmless.
+            // Other text above it could name its target, and a SEARCH block
+            // in it is a lost edit.
+            let harmless = !diff && named.is_none() && !label_like && !body.iter().any(is_marker);
+            example |= harmless;
+            unplaced |= !harmless;
+            lost |= body.iter().any(|row| row.text == SEARCH);
         }
-        input = skip_empty(input);
     }
-    Ok(())
+    if lost {
+        return Err(Invalid("missing filename"));
+    }
+    if sections.is_empty() && (mode == Mode::Anchored || unplaced || !example) {
+        return Err(Invalid("no edits found"));
+    }
+    Ok(sections)
 }
 
-fn until<'a, 'b>(input: &mut &'a [Row<'b>], marker: &str) -> Result<&'a [Row<'b>], PatchError> {
-    let Some(i) = input
-        .iter()
-        .position(|r| matches!(r.text, SEARCH | DIVIDER | REPLACE))
-    else {
+fn search<'b>(input: &mut &[Row<'b>], path: Option<String>) -> Result<Section<'b>, PatchError> {
+    until(input, SEARCH)?;
+    let path = path.ok_or(Invalid("missing filename"))?;
+    let search = until(input, DIVIDER)?;
+    let replacement = until(input, REPLACE)?;
+    Ok(Section {
+        path,
+        edit: Edit::Search {
+            search,
+            replacement,
+        },
+    })
+}
+
+fn until<'b>(input: &mut &[Row<'b>], marker: &str) -> Result<Vec<Row<'b>>, PatchError> {
+    let Some(i) = input.iter().position(is_marker) else {
         return Err(Invalid("incomplete SEARCH/REPLACE"));
     };
-    if input[i].text != marker {
+    if input[i].text != marker || (marker == SEARCH && i > 0) {
         return Err(Invalid("unexpected SEARCH/REPLACE marker"));
     }
-    let body = &input[..i];
+    let body = input[..i].to_vec();
     *input = &input[i + 1..];
     Ok(body)
 }
 
-fn searches(input: &mut &[Row<'_>], name: &str, files: &mut Files) -> Result<(), PatchError> {
-    loop {
-        if input.first().map(|row| row.text) != Some(SEARCH) {
-            return Err(Invalid("expected SEARCH"));
+pub fn apply(
+    path: &str,
+    search: &[Row<'_>],
+    replacement: &[Row<'_>],
+    files: &mut Files,
+) -> Result<(), PatchError> {
+    let original = files.get(path);
+    let output = if search.is_empty() {
+        if original.is_some_and(|text| !text.is_empty()) {
+            return Err(PatchError::AlreadyExists(path.to_owned()));
         }
-        *input = &input[1..];
-        let search = until(input, DIVIDER)?;
-        let replacement = until(input, REPLACE)?;
-        let original = files.get(name).map(String::as_str).unwrap_or_default();
-        let output = if search.is_empty() {
-            if !original.is_empty() {
-                return Err(PatchError::AlreadyExists(name.to_owned()));
-            }
-            render(replacement)
-        } else {
-            replace(name, &rows(original, false), search, replacement)?
-        };
-        files.insert(name.to_owned(), output);
-        *input = skip_empty(input);
-        if input.first().map(|row| row.text) != Some(SEARCH) {
-            return Ok(());
-        }
-    }
+        render(replacement)
+    } else {
+        let original = original.ok_or_else(|| PatchError::MissingFile(path.to_owned()))?;
+        replace(path, &rows(original, false), search, replacement)?
+    };
+    files.insert(path.to_owned(), output);
+    Ok(())
 }
 
 fn trim(s: &str) -> &str {

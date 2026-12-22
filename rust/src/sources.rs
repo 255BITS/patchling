@@ -20,12 +20,19 @@ pub enum SourceDecision {
 /// An invalid selection. Diagnostics never contain project text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SelectionError {
+    /// The byte budget is zero.
     ZeroBudget,
+    /// A path is not in the project or has two decisions.
     InvalidPath,
+    /// An optional file has no decision.
     MissingDecision,
+    /// A probability is not between zero and one.
     InvalidProbability,
+    /// A pinned path is excluded by policy.
     ExcludedPin,
+    /// The required files alone need this many bytes.
     RequiredBytes(usize),
+    /// No relevant file fits the budget.
     NoFit,
 }
 
@@ -47,7 +54,9 @@ impl std::error::Error for SelectionError {}
 
 /// Use this snapshot with [`build_environment`](crate::model::build_environment).
 /// Apply any resulting edits to the complete original snapshot.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Selection {
+    /// The selected files with their complete text.
     pub files: Files,
     /// UTF-8 bytes including each file header and one LF per file, as in the Python CLI.
     pub source_bytes: usize,
@@ -73,7 +82,7 @@ fn required_paths<'a>(
 }
 
 /// Classification work for one caller-approved snapshot and source budget.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct FilterPlan<'a> {
     /// Score these paths in order. Each could fit beside the pins.
     pub candidates: Vec<&'a str>,

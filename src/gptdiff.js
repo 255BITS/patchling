@@ -7,12 +7,13 @@
  */
 
 import { mapLimit, throwIfAborted, withSignal } from './async.js';
-import { safePath } from './anchored.js';
 import {
   anchoredUpdate,
   parsePatchGroups,
   applyPatchToFile,
-  fileOperation,
+  checkOperation,
+  fileLookup,
+  replayPatch,
   applyAdaptedIdentifiers,
   applyChangesOnly,
   diffOutputViolatesIntent,
@@ -30,6 +31,7 @@ import {
   resolveBaseUrl,
 } from './llm.js';
 import { isParsedEditBlock, readEditBlocks } from './editblocks.js';
+import { PatchError, checkArguments, safeMapPath, safePath } from './patch-syntax.js';
 import { diffToolPrompt, applySystemPrompt, applyRegionPrompt, applyReminder, modelUserPrompt } from './prompts.js';
 import { repairWithWindows } from './repair-window.js';
 import { getEnv, DEFAULT_MODEL } from './env.js';
@@ -37,15 +39,40 @@ import { backgroundClient } from './background.js';
 import { countTokens } from './filter.js';
 
 /**
- * Thrown by {@link smartapply} when the model rewrite fails validation.
- * The Python package raises the same error. Provider and network errors
- * propagate unchanged.
+ * Thrown by {@link smartapply} when the patch is refused or the model rewrite
+ * fails validation. The Python package raises the same error. Provider and
+ * network errors propagate unchanged. `code` and `path` match PatchError for
+ * a local refusal, and are null for a rejected model rewrite.
  */
 export class SmartApplyError extends Error {
-  /** @param {string} message */
-  constructor(message) {
+  /**
+   * @param {string} message
+   * @param {{code?: import('./patch-syntax.js').PatchErrorCode | null, path?: string | null}} [refusal]
+   */
+  constructor(message, { code = null, path = null } = {}) {
     super(message);
     this.name = 'SmartApplyError';
+    /** @type {import('./patch-syntax.js').PatchErrorCode | null} */
+    this.code = code;
+    /** @type {string | null} */
+    this.path = path;
+  }
+}
+
+/**
+ * Run a local step, and report its PatchError as a SmartApplyError. Never wrap a model call.
+ * @template T
+ * @param {string | null} path
+ * @param {(error: PatchError) => string} message
+ * @param {() => T} step
+ * @returns {T}
+ */
+function refusing(path, message, step) {
+  try {
+    return step();
+  } catch (error) {
+    if (!(error instanceof PatchError)) throw error;
+    throw new SmartApplyError(message(error), { code: error.code, path: path ?? error.path });
   }
 }
 
@@ -412,13 +439,14 @@ export async function smartapply(diffText, files, opts = {}) {
 /**
  * @typedef {'clean' | 'adapted' | 'llm' | 'deleted'} SmartApplySuccessStatus
  * @typedef {{path: string, status: SmartApplySuccessStatus, error: null} |
- *           {path: string, status: 'failed', error: string}} SmartApplyFileResult
+ *           {path: string, status: 'failed', error: string, code?: import('./patch-syntax.js').PatchErrorCode}} SmartApplyFileResult
  * @typedef {{files: Record<string, string>, results: SmartApplyFileResult[]}} SmartApplyDetailedResult
  */
 
 /**
  * Apply every parsed file and return its outcome in diff order. Failed paths
- * retain their original contents or stay absent if they were new.
+ * retain their original contents or stay absent if they were new. A failure
+ * decided locally, without a model, also has the `code` of a PatchError.
  * @param {string} diffText
  * @param {Record<string, string>} files
  * @param {Parameters<typeof smartapply>[2]} [opts]
@@ -430,22 +458,22 @@ export async function smartapplyDetailed(diffText, files, opts = {}) {
 
 /** @returns {Promise<SmartApplyDetailedResult>} */
 async function runSmartapply(diffText, files, opts, detailed) {
+  checkArguments('smartapply(diffText, files)', diffText, files ?? {});
   const model = resolveModel(opts.model);
   throwIfAborted(opts.signal);
   const concurrency = opts.concurrency === undefined ? 8 : opts.concurrency;
   if (!Number.isInteger(concurrency) || concurrency < 1) {
     throw new RangeError('concurrency must be a positive integer');
   }
-  let parsedDiffs;
-  try {
-    parsedDiffs = parsePatchGroups(diffText, opts.anchoredContext);
-  } catch (error) {
-    if (error instanceof SyntaxError) throw new SmartApplyError('smartapply: ' + error.message);
-    throw error;
-  }
+  /** @type {Set<string>} */
+  const ambiguous = new Set();
+  const known = fileLookup(files ?? {});
+  const parsedDiffs = refusing(null, error => 'smartapply: ' + error.message,
+    () => parsePatchGroups(diffText, { anchored: opts.anchoredContext, lookup: known, ambiguous }));
   if (!parsedDiffs.length && readEditBlocks(diffText) !== null) {
-    throw new SmartApplyError('smartapply: incomplete or unlabelled edit block');
+    throw new SmartApplyError('smartapply: incomplete or unlabelled edit block', { code: 'invalid_patch' });
   }
+  for (const [path] of parsedDiffs) known(path); // Refuse contents that are not text.
   const result = new Map(Object.entries(files ?? {}));
 
   // Stop in-flight streams if a sibling fails the whole operation. Injected
@@ -465,11 +493,17 @@ async function runSmartapply(diffText, files, opts, detailed) {
 
   /** @returns {Promise<SmartApplySuccessStatus>} */
   async function applyFile(path, patch) {
-    if (opts.anchoredContext && !safePath(path)) throw new SmartApplyError('Unsafe patch path');
-    const action = fileOperation(result.get(path), patch, opts.anchoredContext);
-    if (action === 'conflict') {
-      throw new SmartApplyError(`smartapply: creation or deletion conflicts with current contents of ${JSON.stringify(path)}`);
+    const name = JSON.stringify(path);
+    if (!(opts.anchoredContext ? safePath(path) : safeMapPath(path, known(path) !== undefined))) {
+      throw new SmartApplyError(`Unsafe patch path ${name}`, { code: 'unsafe_path', path });
     }
+    if (opts.anchoredContext && ambiguous.has(path)) {
+      throw new SmartApplyError(`${name}: header names two existing files`, { code: 'ambiguous', path });
+    }
+    const action = refusing(path, error => ['already_exists', 'incomplete_deletion'].includes(error.code)
+      ? `smartapply: creation or deletion conflicts with current contents of ${name}`
+      : `${path}: ${error.message}`,
+      () => checkOperation(result.get(path), patch, { anchored: opts.anchoredContext, additionsCreate: true }));
     if (action === 'keep') return 'clean';
     if (action === 'delete') {
       result.delete(path);
@@ -478,21 +512,14 @@ async function runSmartapply(diffText, files, opts, detailed) {
     const original = result.get(path) ?? '';
     // Both runtimes try strict context, then renames, then anchored +/- edits.
     const block = isParsedEditBlock(patch);
-    const clean = (!opts.forceLlm || block) ? applyPatchToFile(original, patch) : null;
-    if (block && clean === null) {
-      throw new SmartApplyError(`smartapply: SEARCH did not identify a unique target in ${path}`);
-    }
+    const clean = block
+      ? refusing(path, error => `smartapply: ${error.message} in ${path}`, () => replayPatch(original, patch))
+      : opts.forceLlm ? null : applyPatchToFile(original, patch);
     if (!opts.forceLlm) {
       // Check for competing spans and complete postimages before a legacy
       // matcher can choose a nearby copy or duplicate an insertion.
       if (opts.anchoredContext && !block && result.has(path)) {
-        let anchored;
-        try {
-          anchored = anchoredUpdate(original, patch);
-        } catch (error) {
-          if (!(error instanceof SyntaxError)) throw error;
-          throw new SmartApplyError(path + ': ' + error.message);
-        }
+        const anchored = refusing(path, error => path + ': ' + error.message, () => anchoredUpdate(original, patch));
         if (anchored !== null) {
           result.set(path, anchored);
           return anchored === clean ? 'clean' : 'adapted';
@@ -566,7 +593,8 @@ async function runSmartapply(diffText, files, opts, detailed) {
       if (original === undefined) result.delete(path);
       else result.set(path, original);
       const error = reason instanceof Error ? reason.message : String(reason);
-      results[index] = { path, status: 'failed', error };
+      const code = reason instanceof SmartApplyError ? reason.code : null;
+      results[index] = { path, status: 'failed', error, ...(code && { code }) };
     }
   }).catch(error => {
     batch.abort();

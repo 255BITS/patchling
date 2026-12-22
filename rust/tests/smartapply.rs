@@ -68,3 +68,16 @@ fn stale_recovery_cannot_bypass_patch_checks() {
     assert!(smartapply("--- /dev/null\n+++ b/f\n@@ -0,0 +1 @@\n+new\n", &files).is_err());
     assert_eq!(files, project("current\ntarget\nkeep\nnext\n"));
 }
+
+#[test]
+fn doubled_additions_need_an_ordinary_one() {
+    let files = project("a\n");
+    let doubled = "--- a/f\n+++ b/f\n@@ -1 +1,2 @@\n a\n++x\n";
+    assert_eq!(
+        smartapply(doubled, &files).unwrap_err().code(),
+        "invalid_patch"
+    );
+    assert_eq!(apply_diff(doubled, &files).unwrap(), project("a\n+x\n"));
+    let mixed = "--- a/f\n+++ b/f\n@@ -1 +1,3 @@\n a\n++x\n+y\n";
+    assert_eq!(smartapply(mixed, &files).unwrap(), project("a\n+x\ny\n"));
+}
