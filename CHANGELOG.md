@@ -10,6 +10,7 @@
 - Invented index hashes, `new file mode` above ordinary `--- a/x` headers and notes above the first hunk no longer stop an otherwise valid patch.
 - Symbolic link and submodule patches are refused. So are paths into a `.git` directory.
 - `benchmark/differential.py` compares the JavaScript, Python and Rust executors on every fixture and on generated patches.
+- Added one reference for the [executor contract](docs/executor-contract.md) and a table of matching functions in the three languages. The npm package includes the reference. Every JavaScript example in the README now runs on its own.
 
 ## [0.3.6] — 2026-12-16
 

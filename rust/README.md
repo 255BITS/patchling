@@ -12,6 +12,19 @@ pointing to this directory in your project's `Cargo.toml`.
 patchling = { path = "../patchling/rust" }
 ```
 
+## Which function to call
+
+Use `apply_anchored` or `plan_anchored` if you may switch languages. The
+JavaScript and Python versions give the same files or the same error code.
+[Full contract](../docs/executor-contract.md)
+
+| | JavaScript | Python | Rust |
+| --- | --- | --- | --- |
+| **Portable.** Offline, all or error | `applyAnchored(diff, files)` | `apply_anchored(diff, files)` | `apply_anchored(diff, &files)` |
+| **Preview.** Same rules, per-hunk reasons | `planAnchored(diff, files)` | `plan_anchored(diff, files)` | `plan_anchored(diff, &files)` |
+| **Strict.** Offline, differs by language | `applyDiff(files, diff)` returns `{ changed, files }` | `apply_diff(directory, diff)` **writes to disk**, returns `bool` | `apply_diff(diff, &files)` returns `Result` |
+| **Smart.** Looser local repairs | `smartapply(diff, files)` calls a **paid model** if no local match | `smartapply(diff, files)` calls a **paid model** if no local match | `smartapply(diff, &files)` never calls a model |
+
 ## Try it without a key
 
 From this directory, run `cargo run --example apply`. The [example](examples/apply.rs)
@@ -103,22 +116,39 @@ present. Ambiguous, overlapping or crossed hunks fail the whole proposal.
 A line that starts with `++` is ambiguous without a Git index line. It is read
 literally only if the counts are exact and the hunk also has an ordinary `+` row.
 
-The JavaScript `applyAnchored` and Python `apply_anchored` functions follow the
-same contract and are tested against the same cases, including the error codes.
-Damaged patches outside those cases can still differ.
-Match on `PatchError`, or use `code()` and `path()`:
+Match on `PatchError`, or use `code()` and `path()`. A malformed patch has no
+path. The [contract](../docs/executor-contract.md#error-codes) explains each
+code and all matching rules.
 
-| `code()` | Meaning |
-| --- | --- |
-| `invalid_patch` | Malformed, unsupported or without any edit. `path()` is `None`. |
-| `unsafe_path` | The target is not a safe project-relative path. |
-| `missing_file` | An edit targets an absent file. |
-| `already_exists` | A creation would replace different content. |
-| `incomplete_deletion` | A deletion does not match the entire file. |
-| `no_match` | The old lines are missing, or hunks are out of order. |
-| `ambiguous` | Several places match, or a header names two existing files. |
+The error does not say which hunk failed. Ask `plan_anchored` for that:
 
-Codes are stable. Message text can change.
+```rust
+use patchling::{apply_anchored, plan_anchored, Files, PatchError};
+
+/// The updated files, or the error and one line for each hunk that does not fit.
+fn apply_or_explain(diff: &str, files: &Files) -> Result<Files, (PatchError, Vec<String>)> {
+    apply_anchored(diff, files).map_err(|error| {
+        let mut hunks = Vec::new();
+        if matches!(error, PatchError::NoMatch(_) | PatchError::Ambiguous(_)) {
+            // A SEARCH block, or a problem in a later file, refuses the plan too.
+            if let Ok(plan) = plan_anchored(diff, files) {
+                for hunk in plan.hunks {
+                    if let Some(reason) = hunk.reason {
+                        hunks.push(format!("{} hunk {}: {reason}", hunk.path, hunk.hunk));
+                    }
+                }
+            }
+        }
+        (error, hunks)
+    })
+}
+
+let files = Files::from([("app.ini".into(), "host = a\nport = 80\n".into())]);
+let diff = "--- a/app.ini\n+++ b/app.ini\n@@ -1,2 +1,2 @@\n host = a\n-port = 90\n+port = 8080\n";
+let (error, hunks) = apply_or_explain(diff, &files).unwrap_err();
+assert_eq!(error.code(), "no_match");
+assert_eq!(hunks, ["app.ini hunk 1: deletion_mismatch"]);
+```
 
 This API has no provider, process or filesystem dependency. For persistent
 checkpoints and validation, see the [Python CLI recovery guide](https://github.com/255BITS/patchling-py/blob/main/docs/recovery.md).
@@ -183,9 +213,9 @@ file. Added lines that start with `++` follow the rule for `apply_anchored`
 above. Rust `smartapply` never calls a model or infers identifier renames.
 Python and JavaScript have additional repair strategies and model fallback.
 
-The Rust API handles text edits in memory. Binary patches, renames, symbolic
-links and submodules are refused. Mode changes are ignored. Handle
-`PatchError` before writing anything back to disk.
+The Rust API handles text edits in memory. The contract lists
+[what is refused](../docs/executor-contract.md#accepted-formats), such as
+renames. Handle `PatchError` before writing anything back to disk.
 
 ## Score a file with OpenAI Decisions
 

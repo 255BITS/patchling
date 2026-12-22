@@ -32,6 +32,9 @@ that directory. The page loads `browser-settings.js`,
 The files in `landing/lib/` mirror the corresponding files in `src/`.
 Generation and patch application use the published version pinned on esm.sh.
 
+`landing/llms.txt` is served at <https://patchling.app/llms.txt>. It lists the
+documentation for coding agents. `test/docs.test.js` checks its links to this repository.
+
 Python docs are published by the patchling-py GitHub Pages workflow at
 <https://gptdiff.255labs.xyz/>. The `landing/_redirects` file sends
 `/py` and `/docs`, including their subpaths, to the corresponding pages
