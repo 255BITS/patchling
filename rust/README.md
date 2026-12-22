@@ -60,9 +60,9 @@ is parsed before any file is checked. A whitespace-only patch is a no-op.
 | Format | Behavior |
 | --- | --- |
 | Unified diff | Accepts Git and plain file headers. Counts must match the hunk. A stale line number is recoverable when the old lines match in exactly one remaining location. A bare `@@` needs exactly one location too. Insertions without context need a valid coordinate or an empty file. |
-| File operations | An explicit create can fill an empty file. Recreating identical content or deleting an absent file is a no-op. Creating over different populated content fails. Deletion hunks must account for the entire original, including terminators for indexed Git patches. A standalone `+++ /dev/null` file header pair without hunks explicitly removes the target. A header dated at the Unix epoch with a `0,0` range, as written by `diff -N`, also means `/dev/null`. |
+| File operations | An explicit create can fill an empty file. Recreating identical content or deleting an absent file is a no-op. Creating over different populated content fails. Deletion hunks must account for the entire original, including terminators for indexed Git patches. A standalone `+++ /dev/null` file header pair without hunks explicitly removes the target. Below a `diff --git` line it removes only an empty file. A header dated at the Unix epoch with a `0,0` range, as written by `diff -N`, also means `/dev/null`. |
 | Patch envelopes | `*** Begin Patch` accepts `Add File`, `Update File` and `Delete File` through `*** End Patch`. An add uses `+` rows. A delete has no body and removes the named file unconditionally. If an update matches several places, `*** End of File` selects the one at the end. Otherwise a label such as `@@ class B:` that equals exactly one line of the file selects the only place in the more deeply indented block below it, or else the only place anywhere below it. An edit that fits only above that line is refused. |
-| Aider edit blocks | A filename on its own line precedes one or more SEARCH/REPLACE blocks. Exact matches take priority over a uniform indentation shift. Ambiguous matches fail. Empty SEARCH requires an absent or empty file. A path-labelled whole-file fence replaces its entire target verbatim. |
+| Aider edit blocks | A filename on its own line precedes one or more SEARCH/REPLACE blocks. Put a name with spaces in backticks. `app/[id]/page.tsx` needs none. Exact matches take priority over a uniform indentation shift. Ambiguous matches fail. Empty SEARCH requires an absent or empty file. A path-labelled whole-file fence replaces its entire target verbatim. |
 
 Text before the first patch header is ignored, such as prose or a commit
 message. So are mail signatures, `diff -ru` separators and prose after a
@@ -113,7 +113,8 @@ single gap of up to three short standalone `// ` prose comments between
 exact anchors. Potential directives and multiline literals rule out that
 fallback. Repeated sections see preceding edits. A unique complete
 postimage between nonblank context rows can satisfy an edit already
-present. Ambiguous, overlapping or crossed hunks fail the whole proposal.
+present. An insertion with context on one side, or any other result that still
+holds its old lines, is ambiguous if it is already there. Ambiguous, overlapping or crossed hunks fail the whole proposal.
 A line that starts with `++` is ambiguous without a Git index line. It is read
 literally only if the counts are exact and the hunk also has an ordinary `+` row.
 

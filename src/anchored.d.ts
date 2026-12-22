@@ -1,9 +1,25 @@
 /**
+ * The changed part of a site, without the context rows around it. In a site of
+ * the finished edit, the last added rows count as the point they were added at.
+ * @param {Operation[]} ops
+ * @param {{start: number, end: number}} site
+ * @param {boolean} [finished]
+ */
+export function changedRows(ops: Operation[], { start, end }: {
+    start: number;
+    end: number;
+}, finished?: boolean): {
+    from: number;
+    to: number;
+};
+/**
  * Narrow the sites of a hunk without line numbers. An End of File marker
  * prefers the last line. Otherwise a label found on exactly one line of the
- * file selects the only site in the more deeply indented block below it.
- * Failing that, every site below the label remains.
- * @template {{start: number, end: number}} Site
+ * file keeps the sites whose changes, `from` to `to`, are in the more deeply
+ * indented block below it, or those which hold the label line itself. A lone
+ * site below that block is refused. Several stay, so that the hunk is
+ * ambiguous. Without such a block every site below the label remains.
+ * @template {{start: number, end: number, from?: number, to?: number}} Site
  * @param {Site[]} sites
  * @param {{label?: string, atEnd?: boolean}} hunk
  * @param {LineIndex} index
@@ -12,6 +28,8 @@
 export function narrowSites<Site extends {
     start: number;
     end: number;
+    from?: number;
+    to?: number;
 }>(sites: Site[], { label, atEnd }: {
     label?: string;
     atEnd?: boolean;

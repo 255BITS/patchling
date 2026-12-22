@@ -181,6 +181,16 @@ fn a_label_finds_an_edit_that_is_already_present() {
 }
 
 #[test]
+fn a_repeated_labelled_patch_never_edits_the_next_block() {
+    let diff = "*** Begin Patch\n*** Update File: f\n@@ class A:\n- 1\n+ 2\n*** End Patch\n";
+    let once = plan("class A:\n 1\nclass B:\n 1\n", diff).unwrap();
+    assert_eq!(once.files["f"], "class A:\n 2\nclass B:\n 1\n");
+    let again = plan(&once.files["f"], diff).unwrap();
+    assert_eq!(again.hunks[0].reason, Some("label_mismatch"));
+    assert_eq!(again.files["f"], once.files["f"]);
+}
+
+#[test]
 fn text_that_could_hold_an_edit_is_never_dropped() {
     let hunk = "--- a/f\n+++ b/f\n@@ -1 +1 @@\n-1\n+2\n";
     for extra in [

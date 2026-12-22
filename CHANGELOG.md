@@ -3,11 +3,21 @@
 ## Unreleased
 
 - Local refusals carry a stable `code` and `path`. `applyAnchored` and `planAnchored` throw the exported `PatchError`. Detailed file results and Rust's `PatchError` report the same codes as the Python package, checked by a common test fixture.
-- Unnumbered hunks no longer pick the first of several copies. A `*** End of File` line or a `@@` label can select one. A label must single out one copy, in the indented block below it or anywhere below it. Otherwise the edit is ambiguous. A label that contradicts the only match is refused.
+- Unnumbered hunks no longer pick the first of several copies. A `*** End of File` line or a `@@` label can select one. A label must single out one copy in the indented block below it. Only the changed lines have to be in that block, not the context around them. If no indented block follows, as in an INI file, it must single out one copy anywhere below it. Otherwise the edit is refused. Applying the same labelled patch twice therefore no longer edits the next class.
 - Every applier refuses a new file whose hunk has text but no `+` rows. `smartapply` used to create an empty file.
 - Mail signatures, `diff -ru` separators and commit text around a patch are no longer read as edits. GNU epoch timestamps mark created and deleted files.
 - `smartapply` with `anchoredContext` refuses a reply without a readable edit instead of returning the files unchanged. All appliers refuse an edit left outside the diff fences, a raw patch mixed with SEARCH/REPLACE blocks and a hunk cut off before its changes.
 - Invented index hashes, `new file mode` above ordinary `--- a/x` headers and notes above the first hunk no longer stop an otherwise valid patch.
+- Paths such as `app/[id]/page.tsx` work above code fences and SEARCH blocks without backticks. If the line above an unused fence looks like a path that cannot be read, such as `app/my page.tsx`, a reply with other edits is refused. That file used to be skipped without an error. A whole file next to a patch is refused too.
+- Anchored matching refuses an insertion with context on one side, or with blank lines at its ends, if the lines are already there. It used to add them again. The same goes for a replacement that keeps its old lines.
+- Anchored matching accepts a Git diff that adds text to an existing empty file.
+- A code fence without a path below a whole-file or SEARCH/REPLACE block is refused by every function. JavaScript and Python used to cut a Markdown file off at the end of its first inner fence.
+- A deletion without hunks below a `diff --git` line removes only an empty file.
+- `smartapply` with `anchoredContext` refuses an ambiguous hunk, as in Python. It used to continue with looser matchers or a model call.
+- The three runtimes agree on a second `+++ /dev/null` line, text after a tab in a `diff --git` line, several byte order marks, a delete character in a path and a patch in a nested `` ```python `` fence.
+- JavaScript ignores a carriage return at the end of a line between a file header and its first hunk even if that line starts with a space, as Python and Rust do. It used to refuse the hunk for a CRLF file.
+- Anchored matching refuses a `diff --git` section that holds neither a hunk nor Git metadata, only other text.
+- Rust reads an `index` line that ends in two carriage returns like JavaScript and Python.
 - Symbolic link and submodule patches are refused. So are paths into a `.git` directory.
 - JavaScript and Rust matching stays fast with stale context, many hunks, SEARCH/REPLACE blocks and repetitive files. A large hunk with a stale row no longer overflows the call stack before the repair request. In JavaScript, a context line over 1024 characters, not counting spaces, must now match the file exactly apart from whitespace and trailing semicolons. It can no longer teach a rename or place an insertion through similarity.
 - Rust adds `changes`, which returns only the files an edit writes or deletes. The crate declares Rust 1.90 as its minimum version.

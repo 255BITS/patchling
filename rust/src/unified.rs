@@ -62,9 +62,9 @@ fn delete(files: &mut Work<'_>, path: &str, patch: &Patch<'_>) -> Result<(), Pat
         return Ok(());
     };
     let complete = if patch.hunks.is_empty() {
-        // Git writes metadata alone only for an empty file. A bare /dev/null
-        // header is an explicit command to remove the target.
-        if patch.git_mode {
+        // Git omits the hunks only for an empty file. A bare /dev/null header
+        // is an explicit command to remove the target.
+        if patch.git_mode || !patch.bare {
             original.is_empty()
         } else {
             !patch.leftover
@@ -398,7 +398,7 @@ fn envelopes<'a>(
                 logical,
                 cr: false,
                 git_mode: false,
-                bare: false,
+                bare: true,
                 leftover: false,
                 ambiguous: false,
             }),
@@ -461,8 +461,10 @@ fn metadata(line: &str) -> Result<Metadata, PatchError> {
         }
     }
     if let Some(index) = line.strip_prefix("index ") {
+        special(index.split_once(' ').map_or("", |(_, mode)| mode))?;
+        // Mixed framing can leave a second carriage return.
+        let index = head(index);
         let (hashes, mode) = index.split_once(' ').unwrap_or((index, "100644"));
-        special(mode)?;
         // Models often invent the hashes.
         let hash =
             |s: &str| !s.is_empty() && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
@@ -512,6 +514,18 @@ impl<'a> Preamble<'a> {
             }
         }
         Ok(filled)
+    }
+
+    // Without a hunk Git writes only metadata. Any other line can be a lost edit.
+    fn foreign(&self) -> bool {
+        let known = [
+            "old mode ",
+            "new mode ",
+            "new file mode ",
+            "deleted file mode ",
+        ];
+        let known = |s: &str| known.iter().any(|name| s.starts_with(name));
+        self.text.iter().any(|s| !blank(s) && !known(s))
     }
 
     fn rows(&self) -> bool {
@@ -577,6 +591,7 @@ fn section<'a>(
     // A deletion without a hunk has to account for its rows itself.
     if (preamble.rows() && !(hunkless && change == Change::Delete))
         || (hunkless && change == Change::Create && preamble.text.iter().any(|s| !blank(s)))
+        || (hunkless && mode == Mode::Anchored && !bare && preamble.foreign())
         || preamble
             .text
             .iter()
@@ -950,7 +965,10 @@ impl<'a> Hunk<'a> {
         };
         let start = replacement.locate(source, 0, path)?;
         // The hunk's label still has to allow this place.
-        if self.narrow(source, 0, &[[start, removed]]).is_empty() {
+        if self
+            .narrow(source, 0, &[[start, removed]], |_| [start, start + removed])
+            .is_empty()
+        {
             return Err(missing());
         }
         if source[start + removed - 1].end.is_empty() {
@@ -961,9 +979,18 @@ impl<'a> Hunk<'a> {
 
     // Without a line number only sites after earlier edits compete. Prefer the
     // last line for an end-of-file marker. Otherwise use a label which names
-    // exactly one line of the file. It selects the only site in the more deeply
-    // indented block below that line. Failing that, return all sites below it.
-    fn narrow(&self, source: &Source<'_>, cursor: usize, sites: &[[usize; 2]]) -> Vec<usize> {
+    // exactly one line of the file. It keeps the sites whose changed rows are in
+    // the more deeply indented block below that line, or those which hold the
+    // line itself. A lone site below that block is refused. Several stay, so
+    // that the hunk is ambiguous. Without such a block every site below the
+    // label remains.
+    fn narrow(
+        &self,
+        source: &Source<'_>,
+        cursor: usize,
+        sites: &[[usize; 2]],
+        changed: impl Fn(usize) -> [usize; 2],
+    ) -> Vec<usize> {
         let all: Vec<_> = (0..sites.len()).collect();
         if self.hint.is_some() {
             return all;
@@ -982,27 +1009,42 @@ impl<'a> Hunk<'a> {
             return ahead;
         };
         let below = keep(&ahead, &|[start, length]| start + length > line).unwrap_or_default();
-        if below.len() < 2 {
+        if below.is_empty() {
             return below;
         }
         let indent = |i: usize| {
             let text = source[i].text;
             text.len() - text.trim_start_matches(SPACE).len()
         };
-        let end = (line + 1..source.len())
-            .find(|&i| !blank(source[i].text) && indent(i) <= indent(line))
-            .unwrap_or(source.len());
-        keep(&below, &|[start, length]| {
-            *start > line && start + length <= end
-        })
-        .filter(|inside| inside.len() == 1)
-        .unwrap_or(below)
+        let mut rows = (line + 1..source.len()).filter(|&i| !blank(source[i].text));
+        let deeper = |i: &usize| indent(*i) > indent(line);
+        let Some(end) = rows
+            .next()
+            .filter(deeper)
+            .map(|_| rows.find(|i| !deeper(i)).unwrap_or(source.len()))
+        else {
+            return below;
+        };
+        let inside: Vec<_> = below
+            .iter()
+            .copied()
+            .filter(|&i| {
+                let [from, to] = changed(i);
+                sites[i][0] <= line || (from > line && to <= end)
+            })
+            .collect();
+        if inside.is_empty() && below.len() > 1 {
+            below
+        } else {
+            inside
+        }
     }
 
-    // An insertion without old rows and line numbers fits an empty file or
+    // An insertion without old rows fits an empty file, or without line numbers
     // goes after the last line.
     fn insertion(&self, source: &[Row<'_>]) -> Result<usize, PatchError> {
-        if self.hint.is_none() && (self.eof || source.is_empty()) {
+        let numbered = self.ranges.is_some_and(|[old, _]| old[0] > 0);
+        if (self.hint.is_none() && self.eof) || (source.is_empty() && !numbered) {
             Ok(source.len())
         } else {
             Err(Invalid("insertion without an anchor"))
@@ -1051,12 +1093,24 @@ impl<'a> Hunk<'a> {
             1
         };
         let sites: Vec<_> = [first].into_iter().chain(candidates.take(limit)).collect();
-        match self.narrow(source, cursor, &sites)[..] {
+        let [above, below] = outer_context(&self.ops);
+        let changed = |i: usize| {
+            let [start, length] = sites[i];
+            [start + above, start + length - below]
+        };
+        match self.narrow(source, cursor, &sites, changed)[..] {
             [] => Err(missing()),
             [only] => Ok(sites[only][0]),
             _ => Err(PatchError::Ambiguous(path.to_owned())),
         }
     }
+}
+
+// The number of context rows above the first and below the last change.
+fn outer_context(ops: &[Op<'_>]) -> [usize; 2] {
+    let above = ops.iter().take_while(|op| op.kind == ' ').count();
+    let below = ops[above..].iter().rev().take_while(|op| op.kind == ' ');
+    [above, below.count()]
 }
 
 fn operations<'a>(rows: &[&'a str]) -> Result<Vec<Op<'a>>, PatchError> {

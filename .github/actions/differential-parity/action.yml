@@ -18,11 +18,9 @@ runs:
         rustup default stable
         cargo build --release --locked --example conformance --manifest-path js/rust/Cargo.toml
     - name: Compare all three executors and the smartapply fallback
-      if: ${{ hashFiles('python/tests/fixtures/executor-contract.json') != '' }}
       run: python js/benchmark/differential.py
       shell: bash
     - name: Check the executor contract on both checkouts
-      if: ${{ hashFiles('python/tests/fixtures/executor-contract.json') != '' }}
       shell: bash
       run: |
         cmp js/test/fixtures/executor-contract.json python/tests/fixtures/executor-contract.json
@@ -30,7 +28,6 @@ runs:
         cargo test --locked --test contract --manifest-path js/rust/Cargo.toml
         python -m pytest -q python/tests/test_executor_contract.py
     - name: Check the anchored matcher contract on both checkouts
-      if: ${{ hashFiles('python/tests/fixtures/anchored-recovery.json') != '' }}
       shell: bash
       run: |
         cmp js/test/fixtures/anchored-recovery.json python/tests/fixtures/anchored-recovery.json
@@ -41,6 +38,7 @@ runs:
       run: |
         cmp js/src/parity/prompts.json python/patchling/parity/prompts.json
         diff -r js/test/fixtures/parity python/tests/fixtures/parity
+        cmp js/CACHE_PROTOCOL.md python/CACHE_PROTOCOL.md
         node --test js/test/portable-patches.test.js js/test/parity_fixtures.test.js js/test/relevance_parity.test.js js/test/prompt_contract.test.js
         python -m pytest -q python/tests/test_relevance.py python/tests/test_prompt_contract.py -k 'parity or vendored_relevance_fixture or prompt_contract'
     - name: Check cross-runtime cache reuse and concurrent writers

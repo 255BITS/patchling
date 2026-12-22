@@ -6,7 +6,7 @@
 
 import { SEARCH, applyEditBlocks, isParsedEditBlock, readEditBlocks } from './editblocks.js';
 import { extractDiffBlocks, splitLines } from './text.js';
-import { anchorHunks, narrowSites } from './anchored.js';
+import { anchorHunks, changedRows, narrowSites } from './anchored.js';
 import { LineIndex, blockSites, indexedSites, worthIndexing } from './line-index.js';
 import {
   PatchError, checkArguments, escapesRoot, headerPair, lineFraming, safeMapPath, safePath, startsFile, trim, trimEnd,
@@ -156,6 +156,7 @@ function unifiedTarget(from, to, git, /** @type {ParseOptions} */ { anchored, lo
 
 // Models often invent the hashes. Only INDEX_LINE makes a section literal.
 const METADATA = /^(?:(?:old|new|new file|deleted file) mode [0-7]+|(?:(?:dis)?similarity )?index [^\n]*)$/;
+const METADATA_NAME = /^(?:(?:old|new|new file|deleted file) mode|(?:(?:dis)?similarity )?index) /;
 const SPECIAL_MODE = /^(?:(?:old|new|new file|deleted file) mode|index [^ ]+) (?:120000|160000)[ \t]*$/;
 // A Git section names its operation in the metadata, and again in the header pair.
 const modeOperation = line => ({ 'new file mode ': 'create', 'deleted file mode ': 'delete' })[line.match(/^(?:new|deleted) file mode (?=[0-7]+$)/)?.[0]];
@@ -426,7 +427,7 @@ function parseSections(diffText, framing, /** @type {ParseOptions} */ options) {
           gitPreamble = null;
           continue;
         }
-        indexed ||= INDEX_LINE.test(line);
+        indexed ||= INDEX_LINE.test(line.replace(/\r$/, ''));
         const named = modeOperation(line);
         if (anchored && named && operation && named !== operation) throw new PatchError('Conflicting Git modes', { path });
         operation = named || operation;
@@ -456,7 +457,7 @@ function parseSections(diffText, framing, /** @type {ParseOptions} */ options) {
       }
     }
     // A CR belongs to a header, but is data in a row.
-    section.push(line.startsWith('@@') || (!hunks && !/^[-+ ]/.test(line)) ? line : lines[i]);
+    section.push(line.startsWith('@@') || (!hunks && !/^[-+]/.test(line)) ? line : lines[i]);
   }
   finish();
   return diffs;
@@ -784,8 +785,8 @@ function locateExact(hunk, index, cursor, indexed) {
     const last = sites.filter(site => site.end === lines.length);
     if (last.length) return last[0].start;
   }
-  if (bare) sites = narrowSites(sites, hunk, index);
-  if (!sites.length) throw new PatchError('The hunk label names a later section', { code: 'no_match' });
+  if (bare) sites = narrowSites(sites.map(site => ({ ...site, ...changedRows(ops, site) })), hunk, index);
+  if (!sites.length) throw new PatchError('The hunk label rules out every match', { code: 'no_match', reason: 'label_mismatch' });
   if ((bare || marked) && sites.length > 1) throw new PatchError('Ambiguous hunk', { code: 'ambiguous' });
   return sites.reduce((best, { start }) => Math.abs(start - hint) < Math.abs(best - hint) ? start : best, sites[0].start);
 }
@@ -801,9 +802,10 @@ function applySinglePatch(originalContent, patch, options = {}) {
   const { anchored = false, plan } = options;
   const edits = readEditBlocks(patch, true);
   if (edits !== null) return applyEditBlocks(originalContent || '', edits);
+  let mark = '';
   if (anchored && originalContent.startsWith('\ufeff') && !/[\r\n][-+ ]\ufeff/.test(patch)) {
-    const text = applySinglePatch(originalContent.slice(1), patch, options);
-    return text === null ? null : '\ufeff' + text;
+    mark = originalContent[0];
+    originalContent = originalContent.slice(1);
   }
 
   // Locate hunks by line text. Reattach each source terminator during replay.
@@ -871,7 +873,7 @@ function applySinglePatch(originalContent, patch, options = {}) {
   // Append remaining original lines.
   for (let k = cursor; k < originalLines.length; k++) pushOriginal(k);
 
-  return joinOutput(newLines, endsWithoutNewline, literalCR);
+  return mark + joinOutput(newLines, endsWithoutNewline, literalCR);
 }
 
 // parseDiffPerFile exposes one joined string per path. Low-level consumers
@@ -913,14 +915,21 @@ function sectionKind(patch) {
 }
 
 // Rows without a hunk header would be ignored, so the edit they describe would be lost.
-function checkHunkless(patch, kind) {
-  if (kind === 'delete') return;
+function checkHunkless(patch, kind, anchored) {
+  const git = anchored && patch.startsWith('diff --git ');
+  if (kind === 'delete' && !git) return;
   const lines = contentLines(patch, hasLiteralCR(patch));
   const hunk = lines.findIndex(isHunk);
   if (hunk >= 0) lines.length = hunk;
   const pair = lines.findIndex((_, i) => headerPair(lines, i));
   if (pair >= 0) lines.splice(pair, 2);
   const leftover = lines.filter(line => trim(line) && !/^(?:diff --git |a\/.* b\/)/.test(line) && !METADATA.test(line));
+  // Without a hunk Git writes only metadata. Any other line can be a lost edit.
+  // The parser adds the missing header of a deletion by mode alone.
+  if (git && hunk < 0 && leftover.some(line => !METADATA_NAME.test(line) && (pair >= 0 || !DELETE_HEADER.test(line)))) {
+    throw new PatchError('Unknown lines in a Git section without hunks');
+  }
+  if (kind === 'delete') return;
   // Above a hunk, a misspelled header such as "++++ b/x" is no lost row.
   const row = hunk < 0 ? /^[-+\\]/ : /^(?:\+(?!\+)|-(?!-)|\\)/;
   if (kind === 'create' && hunk < 0 ? leftover.length : leftover.some(line => row.test(line))) {
@@ -942,9 +951,9 @@ function matchesDeletion(original, patch, options) {
   const lines = contentLines(patch, hasLiteralCR(patch));
   const start = lines.findIndex(line => line.startsWith('@@'));
   if (start < 0) {
-    // A metadata-only Git deletion describes an empty file. A standalone
+    // A Git deletion without hunks describes an empty file. A standalone
     // /dev/null header is an explicit delete command only without a body.
-    if (lines.some(line => /^deleted file mode [0-7]+$/.test(line))) return original === '';
+    if (patch.startsWith('diff --git ') || lines.some(line => /^deleted file mode [0-7]+$/.test(line))) return original === '';
     return lines.slice(lines.findIndex(line => DELETE_HEADER.test(line)) + 1).every(line => !trim(line));
   }
   if (replayOrNull(original, patch, options) !== '') return false;
@@ -1021,7 +1030,7 @@ export function checkOperation(original, patch, options = {}) {
 function checkSection(patch, options, truncated = false) {
   if (isParsedEditBlock(patch)) return;
   const kind = sectionKind(patch);
-  checkHunkless(patch, kind);
+  checkHunkless(patch, kind, options.anchored);
   if (kind === 'create') checkCreation(patch);
   if (hasHunk(patch) && (options.anchored || truncated)) parseHunks(patch, hasLiteralCR(patch), options, kind);
 }
@@ -1554,7 +1563,7 @@ function applyIdentMap(text, mapping) {
  * @param {Array<{ kind: string, text: string }>} ops
  * @param {LineIndex} index
  * @param {number} delta
- * @returns {{ texts: string[], score: Int32Array, replay: (start: number) => LocatedLine[] } | null}
+ * @returns {{ texts: string[], score: Int32Array, replay: (start: number) => { replacement: LocatedLine[], from: number, to: number } } | null}
  */
 function alignHunk(ops, index, delta) {
   const { lines } = index;
@@ -1595,8 +1604,9 @@ function alignHunk(ops, index, delta) {
   function replay(start) {
     /** @type {LocatedLine[]} */
     const replacement = [];
-    let i = start;
+    let i = start, from = -1, to = start;
     for (const [k, { kind }] of ops.entries()) {
+      if (kind !== 'context' && from < 0) from = i;
       if (kind === 'add') {
         replacement.push({ text: texts[k], source: Math.max(start, i - 1), added: true });
       } else if (kind === 'del') {
@@ -1605,8 +1615,9 @@ function alignHunk(ops, index, delta) {
         const r = index.at(texts[k]).indexOf(i);
         if (kept[k][r >> 3] & (1 << (r & 7))) replacement.push({ text: lines[i], source: i++, added: false });
       }
+      if (kind !== 'context') to = i;
     }
-    return replacement;
+    return { replacement, from, to };
   }
   return { texts, score, replay };
 }
@@ -1681,7 +1692,7 @@ function locateHunk(ops, index, cursor, hunk) {
     };
   }
 
-  /** @type {{ start: number, end: number, replay: (start: number) => LocatedLine[], matchedContext: number, delta: number } | null} */
+  /** @type {{ start: number, end: number, replay: (start: number) => { replacement: LocatedLine[], from: number, to: number }, matchedContext: number, delta: number } | null} */
   let best = null;
   // Equally good sites of a hunk without a line number cannot be told apart by distance.
   let tied = [];
@@ -1709,14 +1720,14 @@ function locateHunk(ops, index, cursor, hunk) {
 
   if (!best) return null;
   if (bare) {
-    const sites = narrowSites(tied, hunk, index);
+    const sites = narrowSites(hunk.label ? tied.map(site => ({ ...site, ...site.replay(site.start) })) : tied, hunk, index);
     if (sites.length !== 1) return null;
     best = sites[0];
   }
   // A pure insertion whose context matched nothing has no safe anchor.
   if (nDel === 0 && best.matchedContext === 0 && nCtx > 0) return null;
   const { replay, ...site } = best;
-  const adapted = adaptHunkAdditions({ ...site, replacement: replay(site.start) }, ops, fileLines);
+  const adapted = adaptHunkAdditions({ ...site, replacement: replay(site.start).replacement }, ops, fileLines);
   return { skip: false, ...adapted, relocated: best.start !== hint };
 }
 

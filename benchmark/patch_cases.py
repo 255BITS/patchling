@@ -12,13 +12,19 @@ import random
 
 FIXTURES = Path(__file__).resolve().parent.parent / "test" / "fixtures"
 NO_NEWLINE = "\\ No newline at end of file"
-PATHS = ["f", "src/a.js", "a/b", "b/f", "my file.txt", "é.py", "lib/x b/y.md", "Makefile", "constructor", "__proto__"]
+PATHS = ["f", "src/a.js", "a/b", "b/f", "my file.txt", "é.py", "lib/x b/y.md", "Makefile", "constructor", "__proto__",
+         "app/[id]/$x.tsx", "(a)/~b.c#d", "my dir/{b}.js"]
 CODE = ["start()", "wait()", "check()", "}", "", "    return x", "if (a) {", "x = 1", "x = 2", "end", "class A:", "class B:"]
 COMMENTS = ["// Keep this note.", "// two words", "  // Indented note!", "// go build", "// Word", "// a - b", "/* c */"]
 # Text that looks like patch syntax, or that languages split and trim differently.
 AWKWARD = ["-- x", "--- a/f", "+++ b/f", "++i", "+ +", "-", "+", "@@", "@@ -1 +1 @@", "=======", "```", "```diff", "\\", "*** x",
            NO_NEWLINE, "index 12..34", "diff --git a/f b/f", "s = 'it", "a\\", "a\u2028b", "\u0085", "\u00a0", "\ufeff", "\f", "🙂",
            "tail  ", "\t", "2.53.0", "-- ", "a/x b/x"]
+# Lines above a code fence: paths that count, near misses and prose.
+LABELS = ["src/b.js", "app/[id]/page.tsx", "$lib/a.ts", "~/a.sh", "a=b.js", "src=b.js", "#a.js", "[id]/run", "{b}.js", "my dir/a.js",
+          "my notes.txt", "### src/a.js", "**src/a.js**", "**`src/a.js`**", "- a/b.js", "`src/a.js`:", "Change src/a.js:", "See src/a.js.",
+          "Usage", "</summary>", "https://example.com/a.js", "src/a.js ", "1.5", "a.1b", "a.b\u00e9", ""]
+INFOS = ["", "", "", "js", "diff", "js src/b.js", "js app/[id]/page.tsx", 'js title="src/a.js"', "js title=src/a.js", "js {1,3}", "a.b", "text my dir/a.js"]
 ENDINGS = ["\n"] * 7 + ["\r\n"] * 2 + ["\r"]
 
 
@@ -56,6 +62,10 @@ def hunks(r, old, new, terminated):
     matcher = difflib.SequenceMatcher(None, old, new, autojunk=False)
     for group in matcher.get_grouped_opcodes(r.choice([0, 1, 3, 3])):
         rows = []
+        # Without context on one side, only the file shows that an insertion is already there.
+        if len(group) > 1 and r.random() < .15:
+            dropped = r.choice([0, len(group) - 1])
+            group = [part for i, part in enumerate(group) if i != dropped or part[0] != "equal"]
         for tag, a, b, c, d in group:
             sides = [(" ", a, b, old)] if tag == "equal" else [("-", a, b, old), ("+", c, d, new)]
             for prefix, start, end, lines in sides:
@@ -82,7 +92,9 @@ def unified(r, path, old, new, terminated):
     if old is None or new is None:
         git.append(("new" if old is None else "deleted") + " file mode 100644")
     if r.random() < .6:
-        git.append("index 12ab..34cd")
+        git.append("index 12ab..34cd" + r.choice(["", "", "", " 100644"]) + r.choice(["\r", "\r\r"]) * (r.random() < .05))
+    if r.random() < .06:
+        git.append(r.choice(["old mode 100644", "similarity index 90%", "Change x to y.", "new mode ", "index", ""]))
     return git + pair * bool(body or r.random() < .2) + body
 
 
@@ -109,6 +121,14 @@ def blocks(r, path, old, new, terminated):
         search = ["  " + line for line in search]
     rows = ["<<<<<<< SEARCH", *search, "=======", *edited(r, search), ">>>>>>> REPLACE"]
     return r.choice([[path, *rows], [path, *rows], rows, [path, fence, *rows, fence[:3]], [fence, path, *rows, fence[:3]]])
+
+
+def example(r):
+    """A code fence beside the edits. The line above it may or may not name a file."""
+    label = r.choice(LABELS)
+    fence = r.choice(["```", "```", "~~~"])
+    rows = [label, *[""] * r.choice([0, 0, 0, 1]), fence + r.choice(INFOS), *r.choices(CODE, k=2), fence]
+    return rows if r.random() < .9 else rows[:-1]
 
 
 def drifted(r, old, new):
@@ -210,7 +230,9 @@ def case(seed, seeds):
         rows = ["*** Begin Patch", *rows, "*** End Patch"]
     if r.random() < .1:
         fence = r.choice(["```diff", "```diff", "```", "```patch", "~~~", "```python"])
-        rows = r.choice([[], ["Here is the change:", ""]]) + [fence, *rows, fence[:3]]
+        rows = r.choice([[], ["Here is the change:", ""], [r.choice(LABELS)]]) + [fence, *rows, fence[:3]]
+    if r.random() < .12:
+        rows = r.choice([example(r) + rows, rows + example(r), rows + [""] + example(r)])
     if r.random() < .3:
         rows = damaged(r, rows)
     diff = joined(r, rows, r.choice([*ENDINGS, *ENDINGS, None]), r.random() < .85)

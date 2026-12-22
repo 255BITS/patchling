@@ -13,12 +13,99 @@ const REPLACE: &str = ">>>>>>> REPLACE";
 // A filename occupies its own line. Backticks allow spaces in paths.
 fn filename(line: &str) -> Option<&str> {
     if let Some(quoted) = line.strip_prefix('`') {
-        return quoted.strip_suffix('`').filter(|name| {
-            !name.is_empty() && !name.contains(|c: char| c == '`' || c.is_ascii_control())
-        });
+        return quoted
+            .strip_suffix('`')
+            .filter(|name| !name.is_empty() && !name.contains(|c: char| c == '`' || c < ' '));
     }
-    let plain = |c: char| c.is_alphanumeric() || "_./@+-".contains(c);
-    (!line.is_empty() && line.chars().all(plain)).then_some(line)
+    // A route such as app/[id]/page.tsx needs an extension.
+    let route = |c: char| is_plain(c) || "[]()$~#=,&".contains(c);
+    (plain(line) || (line.chars().all(route) && extension(line) && !outside(line))).then_some(line)
+}
+
+fn is_plain(c: char) -> bool {
+    c.is_alphanumeric() || "_./@+-".contains(c)
+}
+
+fn plain(line: &str) -> bool {
+    !line.is_empty() && line.chars().all(is_plain)
+}
+
+fn extension(line: &str) -> bool {
+    line.rsplit_once('.').is_some_and(|(_, end)| {
+        end.bytes().all(|b| b.is_ascii_alphanumeric())
+            && end.bytes().any(|b| b.is_ascii_alphabetic())
+    })
+}
+
+// A heading, a home directory, an alias or variable, or an attribute is not a
+// relative path.
+fn outside(line: &str) -> bool {
+    let attribute = |(key, _): (&str, &str)| {
+        ["file", "filename", "name", "path", "src", "title"]
+            .iter()
+            .any(|name| key.eq_ignore_ascii_case(name))
+    };
+    line.starts_with('#')
+        || (line.starts_with(['~', '$']) && line.contains('/'))
+        || line.split_once('=').is_some_and(attribute)
+}
+
+// Whether a line looks like the name of a file, although filename() may not
+// accept it. Prose ends in a colon, or has no path with an extension.
+fn names_file(line: &str) -> bool {
+    let mut text = line.trim_matches(SPACE);
+    for _ in 0..3 {
+        text = text.strip_suffix(['`', '*']).unwrap_or(text);
+    }
+    if text.ends_with(':') || text.starts_with('<') || text.contains("://") {
+        return false;
+    }
+    let slash = text.contains('/');
+    if text.contains([' ', '\t']) {
+        slash && extension(text)
+    } else {
+        slash || extension(text)
+    }
+}
+
+// The path in an info string, after the language or alone.
+fn info_target(info: &str) -> Option<&str> {
+    match info.split_once(SPACE) {
+        Some((_, name)) => Some(name.trim_matches(SPACE)),
+        None => info.contains(['.', '/']).then_some(info),
+    }
+}
+
+// Whether a whole file follows a raw patch, which would lose it. Hunk rows
+// above a stray fence do not name one.
+fn hides_file(lines: &[&str]) -> bool {
+    let mut previous = "";
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i];
+        i += 1;
+        let Some((close, info)) = fence(line) else {
+            if line.starts_with(['-', '+', ' ', '\\', '@']) && !blank(line) {
+                previous = "";
+            } else if !blank(line) {
+                previous = line;
+            }
+            continue;
+        };
+        let above = i > 1 && lines[i - 2] == previous;
+        if (above && filename(previous).is_some())
+            || names_file(previous)
+            || info_target(info).is_some_and(names_file)
+        {
+            return true;
+        }
+        let rest = lines[i..].iter();
+        i += 1 + rest
+            .take_while(|s| s.trim_end_matches(SPACE) != close)
+            .count();
+        previous = "";
+    }
+    false
 }
 
 fn fence(s: &str) -> Option<(&str, &str)> {
@@ -26,6 +113,14 @@ fn fence(s: &str) -> Option<(&str, &str)> {
     let info = s.trim_start_matches(marker);
     let width = s.len() - info.len();
     (width >= 3 && !info.contains(['`', '~'])).then(|| (&s[..width], info.trim_matches(SPACE)))
+}
+
+// Whether the patch in a fence is a sample inside another fence, as in ```python.
+fn holds_sample(lines: &[&str]) -> bool {
+    let first = (0..lines.len()).find(|&i| unified::starts(&lines[i..]));
+    let above = &lines[..first.unwrap_or(0)];
+    let fence = above.iter().rev().find_map(|line| fence(line));
+    fence.is_some_and(|(_, info)| !matches!(info, "" | "diff" | "patch"))
 }
 
 fn is_sentence(line: &str) -> bool {
@@ -65,6 +160,7 @@ pub fn parse<'a>(text: &'a str, files: &Files, mode: Mode) -> Result<Vec<Section
     let mut label_like = false;
     let mut unplaced = false;
     let mut lost = false;
+    let mut misnamed = false;
     // Without these, a ======= line is ordinary prose around a raw patch.
     if ![SEARCH, "```", "~~~"].iter().any(|s| text.contains(s)) {
         return unified::parse(text, text, files, mode);
@@ -76,7 +172,11 @@ pub fn parse<'a>(text: &'a str, files: &Files, mode: Mode) -> Result<Vec<Section
             return Err(Invalid("hunk without a file header"));
         }
         if unified::starts(&lines[i..]) {
-            if !sections.is_empty() || unified::hides_edit(&lines[i + 1..], |s| fence(s).is_some())
+            let rest = &lines[i + 1..];
+            if misnamed
+                || !sections.is_empty()
+                || unified::hides_edit(rest, |s| fence(s).is_some())
+                || hides_file(rest)
             {
                 return Err(Invalid("mixed edit formats"));
             }
@@ -95,9 +195,8 @@ pub fn parse<'a>(text: &'a str, files: &Files, mode: Mode) -> Result<Vec<Section
         let previous = i.checked_sub(1).map_or("", |j| rows[j].text);
         let label = filename(previous);
         // Consecutive blocks for one file need a single label.
-        let inherited = rows[..i]
-            .iter()
-            .rfind(|row| !blank(row.text))
+        let nonblank = rows[..i].iter().rfind(|row| !blank(row.text));
+        let inherited = nonblank
             .filter(|row| row.text == REPLACE)
             .and_then(|_| sections.last())
             .map(|section| section.path.clone());
@@ -122,13 +221,10 @@ pub fn parse<'a>(text: &'a str, files: &Files, mode: Mode) -> Result<Vec<Section
         i = end + 1;
 
         // Some agents put the path after the language, or use it as the info.
-        let named = match info.split_once(SPACE) {
-            Some((_, name)) => Some(name.trim_matches(SPACE)),
-            None => info.contains(['.', '/']).then_some(info),
-        };
+        let named = info_target(info);
         let mut path = label;
         if let Some(named) = named {
-            let name = filename(named);
+            let name = filename(named).filter(|name| !name.contains('='));
             if label.is_some() && label != name {
                 return Err(Invalid("conflicting filenames"));
             }
@@ -139,10 +235,10 @@ pub fn parse<'a>(text: &'a str, files: &Files, mode: Mode) -> Result<Vec<Section
         // Give explicit diff fences priority. Backticks around the filename
         // still allow writing a patch itself as a literal whole file.
         let patch = (body_at..end).any(|j| unified::starts(&lines[j..end]));
-        let bare = info.is_empty() && label.is_none();
+        let bare = info.is_empty() && !plain(previous) && !(quoted && label.is_some());
         if (diff && (patch || body.iter().any(|row| row.text.starts_with("@@")))) || (bare && patch)
         {
-            if !diffs && !sections.is_empty() {
+            if (!diffs && !sections.is_empty()) || holds_sample(&lines[body_at..end]) {
                 return Err(Invalid("mixed edit formats"));
             }
             diffs = true;
@@ -183,9 +279,11 @@ pub fn parse<'a>(text: &'a str, files: &Files, mode: Mode) -> Result<Vec<Section
             example |= harmless;
             unplaced |= !harmless;
             lost |= body.iter().any(|row| row.text == SEARCH);
+            misnamed |=
+                nonblank.is_some_and(|row| names_file(row.text)) || named.is_some_and(names_file);
         }
     }
-    if lost {
+    if lost || (misnamed && !sections.is_empty()) {
         return Err(Invalid("missing filename"));
     }
     if sections.is_empty() && (mode == Mode::Anchored || unplaced || !example) {

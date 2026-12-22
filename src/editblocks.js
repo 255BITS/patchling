@@ -18,11 +18,34 @@ function blankEnd(text) {
 const trimBlankEnd = text => text.slice(0, blankEnd(text));
 const unifiedStart = /^(?:diff --git |a\/[^ \t\v\f]+[ \t\v\f]+b\/|---?[ \t\v\f]|@@|\*\*\* Begin Patch$)/;
 
-// A filename occupies its own line. Backticks allow spaces in paths.
+const FENCE = /^(`{3,}|~{3,})([^`~]*)$/;
+const PLAIN = /^[\p{L}\p{N}_./@+\-]+$/u;
+const ROUTE = /^[\p{L}\p{N}_./@+\-[\]()$~#=,&]+$/u;
+const EXTENSION = /\.[0-9]*[A-Za-z][A-Za-z0-9]*$/;
+// A heading, a home directory, an alias or variable, or an attribute is not a relative path.
+const NO_ROUTE = /^(?:#|[~$][^/]*\/|(?:file|filename|name|path|src|title)=)/i;
+
+// A filename occupies its own line. Backticks allow spaces in paths. A route
+// such as app/[id]/page.tsx needs an extension.
 function filename(label) {
   const quoted = /^`([^`\x00-\x1f]+)`$/.exec(label);
   if (quoted) return quoted[1];
-  return /^[\p{L}\p{N}_./@+\-]+$/u.test(label) ? label : null;
+  if (PLAIN.test(label)) return label;
+  return ROUTE.test(label) && EXTENSION.test(label) && !NO_ROUTE.test(label) ? label : null;
+}
+
+// Whether a line looks like the name of a file, although filename() may not
+// accept it. Prose ends in a colon, or has no path with an extension.
+function namesFile(line) {
+  const text = trim(line).replace(/[`*]{1,3}$/, '');
+  if (text.endsWith(':') || text.startsWith('<') || text.includes('://')) return false;
+  const slash = text.includes('/');
+  return /[ \t]/.test(text) ? slash && EXTENSION.test(text) : slash || EXTENSION.test(text);
+}
+
+// The path in an info string, after the language or alone.
+function infoTarget(info) {
+  return info.match(/^[^ \t\v\f]+[ \t\v\f]+([^\n]+)$/)?.[1] ?? (/[./]/.test(info) ? info : '');
 }
 
 /** @typedef {{path: string | null, search: string[] | null, replacement: string, patch: string}} EditBlock */
@@ -58,18 +81,23 @@ export function readEditBlocks(text, singleFile = false, patches = undefined) {
   // The last nonblank line decides whether a block continues the previous file.
   let previous = '';
   let unlabelled = false;
+  let misnamed = false; // An ignored fence may have a target.
+  let fenced = false; // A diff fence for the legacy parser.
   for (let i = 0; i < lines.length;) {
     const line = lines[i];
     // A unified hunk (including Markdown source) belongs to the legacy parser.
     if (patches && (startsPatch(lines, i) || line.startsWith('@@'))) {
-      if (edits.length || patches.length || followedByEdit(lines, i + 1)) return [];
+      if (edits.length || patches.length || misnamed || followedByEdit(lines, i + 1)) return [];
       patches.push({ text: raw(i, lines.length), framing: lineFraming(text) });
       return null;
     }
-    if (!patches && unifiedStart.test(line)) return edits.length ? [] : null;
-    const label = filename(lines[i - 1] ?? '');
+    if (!patches && unifiedStart.test(line)) {
+      return edits.length || misnamed || (!singleFile && followedByFile(lines, i + 1)) ? [] : null;
+    }
+    const above = lines[i - 1] ?? '';
+    const label = filename(above);
     const inherited = previous === REPLACE ? edits[edits.length - 1]?.path : null;
-    if (line === SEARCH) {
+    if (line === SEARCH && !fenced) {
       const path = inherited ?? label;
       if ((!path && !singleFile) || patches?.length) return [];
       i = readSearch(path, i, lines.length);
@@ -77,8 +105,8 @@ export function readEditBlocks(text, singleFile = false, patches = undefined) {
       previous = REPLACE;
       continue;
     }
-    if (MARKERS.has(line)) return [];
-    const fence = /^(`{3,}|~{3,})([^`~]*)$/.exec(line);
+    if (MARKERS.has(line) && !fenced) return [];
+    const fence = FENCE.exec(line);
     if (!fence) {
       if (trim(line)) previous = line;
       i++;
@@ -90,32 +118,33 @@ export function readEditBlocks(text, singleFile = false, patches = undefined) {
     while (end < lines.length && trimEnd(lines[end]) !== close) end++;
     let body = i + 1;
     while (body < end && !trim(lines[body])) body++;
-    if (patches) {
-      const quoted = label && lines[i - 1].startsWith('`');
-      const named = /^(?:diff|patch)$/.test(info) && !quoted;
-      const inner = lines.slice(i + 1, end);
-      if ((named || (!info && !label)) && inner.some((row, j) => startsPatch(inner, j) || (named && row.startsWith('@@')))) {
-        if (edits.length) return [];
-        const patch = raw(i + 1, end);
-        patches.push({ text: patch, framing: lineFraming(patch) });
-        previous = line;
-        i = end + 1;
-        continue;
-      }
-      if (patches.length || (named && label)) return [];
-    }
+    const quoted = label && above.startsWith('`');
+    const named = /^(?:diff|patch)$/.test(info) && !quoted;
+    const inner = lines.slice(i + 1, end);
     // A single word or filename above a fenced diff is often introductory
     // text. Writing the entire patch into that file would discard its source.
     // An explicitly backtick-quoted path still denotes a whole patch file.
-    if (!patches && close === '```' && info === 'diff' && !lines[i - 1]?.startsWith('`')
-        && unifiedStart.test(lines[body])) {
-      return edits.length ? [] : null;
+    const holdsPatch = (named || (!info && !quoted && !PLAIN.test(above)))
+      && inner.some((row, j) => startsPatch(inner, j) || (named && row.startsWith('@@')));
+    if (patches && holdsPatch && holdsSample(inner)) return [];
+    if (holdsPatch || (!patches && close === '```' && info === 'diff' && !above.startsWith('`')
+        && unifiedStart.test(lines[body]))) {
+      if (edits.length) return [];
+      if (patches) {
+        const patch = raw(i + 1, end);
+        patches.push({ text: patch, framing: lineFraming(patch) });
+      }
+      fenced = !patches;
+      previous = close;
+      i = end + 1;
+      continue;
     }
+    if (patches && (patches.length || (named && label))) return [];
     let path = label;
     // Some agents put the path after the language, or use a path as the info string.
-    const infoPath = info.match(/^[^ \t\v\f]+[ \t\v\f]+([^\n]+)$/)?.[1] ?? (/[./]/.test(info) ? info : '');
+    const infoPath = infoTarget(info);
     if (infoPath) {
-      const inHeader = filename(infoPath);
+      const inHeader = infoPath.includes('=') ? null : filename(infoPath);
       if ((inHeader || patches) && path && path !== inHeader) return [];
       path = inHeader;
     }
@@ -138,20 +167,49 @@ export function readEditBlocks(text, singleFile = false, patches = undefined) {
         edits.push({ path, search: null, replacement: raw(i + 1, end),
           patch: quotePath(path) + '\n' + raw(i, end + 1) });
       }
-    } else if (patches && edits.length) return [];
+    } else if (edits.length) return []; // Often the rest of a file that holds a fence itself.
     // An example without a target is harmless, but a SEARCH block in it is a lost edit.
-    else unlabelled ||= lines.slice(body, end).includes(SEARCH);
-    previous = line;
+    else {
+      unlabelled ||= lines.slice(body, end).includes(SEARCH);
+      misnamed ||= !!label || namesFile(previous) || namesFile(infoPath);
+    }
+    previous = close;
     i = end + 1;
   }
-  if (unlabelled) return [];
+  if (unlabelled || (misnamed && (edits.length || fenced || patches?.length))) return [];
+  if (fenced) return edits.length ? [] : null;
   return edits.length || (patches && !patches.length) ? edits : null;
 }
 
-// Text after a raw patch must not hold a fenced patch or SEARCH block, which would be lost.
+// Whether the patch in a fence is a sample inside another fence, as in ```python.
+function holdsSample(lines) {
+  const above = lines.slice(0, lines.findIndex((_, i) => startsPatch(lines, i))).reverse();
+  const fence = above.map(line => FENCE.exec(line)).find(Boolean);
+  return !!fence && !/^(?:|diff|patch)$/.test(trim(fence[2]));
+}
+
+// Text after a raw patch must not hold another edit, which would be lost.
 function followedByEdit(lines, start) {
-  const fence = lines.findIndex((line, i) => i >= start && /^(?:`{3,}|~{3,})[^`~]*$/.test(line));
-  return lines.includes(SEARCH, start) || (fence >= 0 && lines.some((_, i) => i > fence && startsPatch(lines, i)));
+  const fence = lines.findIndex((line, i) => i >= start && FENCE.test(line));
+  return lines.includes(SEARCH, start) || (fence >= 0 && lines.some((_, i) => i > fence && startsPatch(lines, i)))
+    || followedByFile(lines, start);
+}
+
+// Hunk rows above a stray fence do not name a file.
+function followedByFile(lines, start) {
+  let previous = '';
+  for (let i = start; i < lines.length; i++) {
+    const fence = FENCE.exec(lines[i]);
+    if (!fence) {
+      if (trim(lines[i])) previous = /^[-+ \\@]/.test(lines[i]) ? '' : lines[i];
+      continue;
+    }
+    if ((previous && previous === lines[i - 1] && filename(previous)) || namesFile(previous)
+        || namesFile(infoTarget(trim(fence[2])))) return true;
+    while (++i < lines.length && trimEnd(lines[i]) !== fence[1]);
+    previous = '';
+  }
+  return false;
 }
 
 /** @param {string} patch Grouped patch emitted by readEditBlocks. */

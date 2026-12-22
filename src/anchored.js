@@ -1,5 +1,5 @@
 /** Match against one immutable section input. Never use header proximity as evidence. */
-import { LineIndex, worthIndexing } from './line-index.js';
+import { LineIndex, blockSites, worthIndexing } from './line-index.js';
 import { PatchError, trim, trimStart } from './patch-syntax.js';
 
 const prose = /^[ \t]*\/\/ [A-Za-z][A-Za-z0-9 .,!?'-]{0,199}$/;
@@ -67,11 +67,29 @@ function spans(lines, ops, unterminated, comments, index, limit = 2) {
 const indentation = line => line.length - trimStart(line).length;
 
 /**
+ * The changed part of a site, without the context rows around it. In a site of
+ * the finished edit, the last added rows count as the point they were added at.
+ * @param {Operation[]} ops
+ * @param {{start: number, end: number}} site
+ * @param {boolean} [finished]
+ */
+export function changedRows(ops, { start, end }, finished = false) {
+  let first = 0, last = ops.length;
+  while (first < last && ops[first].kind === 'context') first++;
+  while (last > first && ops[last - 1].kind === 'context') last--;
+  let to = end - (ops.length - last);
+  if (finished) while (last > first && ops[--last].kind !== 'context') to -= Number(ops[last].kind === 'add');
+  return { from: start + first, to };
+}
+
+/**
  * Narrow the sites of a hunk without line numbers. An End of File marker
  * prefers the last line. Otherwise a label found on exactly one line of the
- * file selects the only site in the more deeply indented block below it.
- * Failing that, every site below the label remains.
- * @template {{start: number, end: number}} Site
+ * file keeps the sites whose changes, `from` to `to`, are in the more deeply
+ * indented block below it, or those which hold the label line itself. A lone
+ * site below that block is refused. Several stay, so that the hunk is
+ * ambiguous. Without such a block every site below the label remains.
+ * @template {{start: number, end: number, from?: number, to?: number}} Site
  * @param {Site[]} sites
  * @param {{label?: string, atEnd?: boolean}} hunk
  * @param {LineIndex} index
@@ -85,11 +103,40 @@ export function narrowSites(sites, { label, atEnd }, index) {
   const row = index.labelRow(label);
   if (row < 0) return sites;
   const below = sites.filter(site => site.end > row);
-  if (below.length < 2) return below;
-  let end = row + 1;
-  while (end < lines.length && (!trim(lines[end]) || indentation(lines[end]) > indentation(lines[row]))) end++;
-  const inside = below.filter(site => site.start > row && site.end <= end);
-  return inside.length === 1 ? inside : below;
+  if (!below.length) return below;
+  let end = row + 1, block = false;
+  for (; end < lines.length; end++) {
+    if (!trim(lines[end])) continue;
+    if (indentation(lines[end]) <= indentation(lines[row])) break;
+    block = true;
+  }
+  if (!block) return below;
+  const inside = below.filter(({ start, end: stop, from = start, to = stop }) =>
+    start <= row || (from > row && to <= end));
+  if (inside.length) return inside;
+  return below.length > 1 ? below : [];
+}
+
+// The whole result of a hunk can already be there and still hold its old rows.
+// So can added rows without context above or below them. Then the match does not
+// tell whether the file wants the added rows once more.
+function repeated(lines, ops, { start, end }) {
+  const isOld = op => op.kind !== 'add';
+  const text = rows => rows.map(op => op.text);
+  const next = text(ops.filter(op => op.kind !== 'del'));
+  if (ops.some(op => !isOld(op) && trim(op.text))) {
+    for (const at of blockSites(lines, next, Math.max(0, start - next.length + 1), end)) {
+      // Inside the old rows it says nothing about the file.
+      if (at < start || at + next.length > end) return [{ start: at, end: at + next.length }];
+    }
+  }
+  if (ops.some(op => op.kind === 'del')) return [];
+  const above = text(ops.slice(0, ops.findIndex(isOld)));
+  const below = text(ops.slice(ops.length - [...ops].reverse().findIndex(isOld)));
+  const present = (rows, at) => at >= 0 && rows.every((row, i) => lines[at + i] === row);
+  const from = present(above, start - above.length) ? start - above.length : start;
+  const to = present(below, end) ? end + below.length : end;
+  return from < start || to > end ? [{ start: from, end: to }] : [];
 }
 
 // Votes locate a diagnostic only. They can never authorize an edit.
@@ -165,7 +212,7 @@ export function anchorHunks(source, lines, hunks, unterminated, literal, plan) {
     const old = ops.filter(o => o.kind !== 'add');
     const next = ops.filter(o => o.kind !== 'del');
     // Without old rows only an empty file or its end can locate an insertion.
-    if (!old.length && !(bare && (hunk.atEnd || !lines.length))) {
+    if (!old.length && !(bare && hunk.atEnd) && (lines.length || ranges?.[0][0])) {
       throw new PatchError('Insertion without an anchor', { hunk: number + 1 });
     }
     /** @type {HunkDecision} */
@@ -195,12 +242,14 @@ export function anchorHunks(source, lines, hunks, unterminated, literal, plan) {
       post = spans(lines, next.map(o => ({ ...o, kind: 'context' })), unterminated, null, lookup, limit);
     }
     if (bare && old.length) {
+      hits = hits.map(hit => ({ ...hit, ...changedRows(hit.ops, hit) }));
+      post = post.map(site => ({ ...site, ...changedRows(ops, site, true) }));
       const sites = [...hits, ...post];
       const ahead = sites.filter(site => site.start >= cursor);
       const kept = new Set(narrowSites(ahead.length ? ahead : sites, hunk, index));
       if (sites.length && !kept.size) {
         if (!plan) {
-          throw new PatchError('The hunk label names a later section', { code: 'no_match', reason: 'label_mismatch', hunk: number + 1 });
+          throw new PatchError('The hunk label rules out every match', { code: 'no_match', reason: 'label_mismatch', hunk: number + 1 });
         }
         record.reason = 'label_mismatch';
         continue;
@@ -209,6 +258,7 @@ export function anchorHunks(source, lines, hunks, unterminated, literal, plan) {
       hits = chosen(hits);
       post = chosen(post);
     }
+    if (old.length && hits.length === 1 && !post.length) post = repeated(lines, ops, hits[0]);
     record.candidates = [...hits, ...post].map(({ start, end }) => [start + 1, end - start]);
     if (record.candidates.length > 1) {
       if (!plan) throw new PatchError('Ambiguous hunk', { code: 'ambiguous', reason: 'ambiguous_match', hunk: number + 1 });
@@ -231,6 +281,9 @@ export function anchorHunks(source, lines, hunks, unterminated, literal, plan) {
       if (!plan) {
         if (gap || record.reason === 'newline_mismatch') {
           throw new PatchError('Unverified gap or EOF marker', { code: 'no_match', reason: record.reason, hunk: number + 1 });
+        }
+        if (record.reason === 'ambiguous_match') {
+          throw new PatchError('Several places are equally close', { code: 'ambiguous', reason: record.reason, hunk: number + 1 });
         }
         missing = true;
       }

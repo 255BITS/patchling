@@ -137,6 +137,19 @@ test('R1 errors from an injected model propagate unchanged', async () => {
   }), error => error === thrown);
 });
 
+test('M2 a repeated labelled patch never edits the next block', async () => {
+  const diff = '*** Begin Patch\n*** Update File: x\n@@ class A:\n-  x = 1\n+  x = 2\n*** End Patch\n';
+  const once = applyAnchored(diff, { x: 'class A:\n  x = 1\nclass B:\n  x = 1\n' });
+  assert.deepEqual(once, { x: 'class A:\n  x = 2\nclass B:\n  x = 1\n' });
+  assert.throws(() => applyAnchored(diff, once), { code: 'no_match', reason: 'label_mismatch' });
+  assert.equal(planAnchored(diff, once).hunks[0].reason, 'label_mismatch');
+  let calls = 0;
+  const callLlmForApply = async () => { calls++; return once.x; };
+  await smartapply(diff, once, { model: 'stub', callLlmForApply }).catch(() => {});
+  assert.equal(calls, 1);
+  await assert.rejects(smartapply(diff, once, { ...noModel, anchoredContext: true }), refusal('no_match', 'x'));
+});
+
 test('M2 smartapply asks the model to place an ambiguous unnumbered hunk', async () => {
   const diff = '--- a/x\n+++ b/x\n@@\n-old\n+new\n';
   const files = { x: 'old\nkeep\nold\n' };
@@ -193,6 +206,34 @@ test('anchored smartapply leaves the files alone for a plain sentence', async ()
 test('smartapply never drops an edit after a raw patch', async () => {
   await assert.rejects(smartapply(refusedReplies['raw patch and SEARCH block'], { x: 'old\n', y: 'old\n' }, noModel),
     { code: 'invalid_patch' });
+});
+
+test('smartapply never drops a whole file beside a patch', async () => {
+  const file = path => `${path}\n\`\`\`\nnew\n\`\`\`\n\n`, patch = `\`\`\`diff\n${edit('x')}\`\`\`\n\n`;
+  for (const diff of [patch + file('y'), file('y') + patch, file('app/my y.js') + file('y'), edit('x') + file('app/my y.js')]) {
+    await assert.rejects(smartapply(diff, { x: 'old\n' }, noModel), refusal('invalid_patch', null), diff);
+  }
+  const example = 'Then run:\n```sh\nmake\n```\n';
+  assert.deepEqual(await smartapply(patch + example, { x: 'old\n' }, noModel), { x: 'new\n' });
+});
+
+test('anchored smartapply never repeats an insertion', async () => {
+  const diff = '--- a/x\n+++ b/x\n@@ -1 +1,2 @@\n old\n+new\n', files = { x: 'old\nnew\n' };
+  await assert.rejects(smartapply(diff, files, { ...noModel, anchoredContext: true }), refusal('ambiguous', 'x'));
+  assert.deepEqual(planAnchored(diff, files).hunks[0].candidates, [[1, 1], [1, 2]]);
+});
+
+test('smartapply never cuts a Markdown file off at a fence of its own', async () => {
+  const files = { 'README.md': '# Old\n\nKeep.\n' };
+  const diff = 'README.md\n```\n# Demo\n\n```js\nrun();\n```\n\nThat is all.\n```\n';
+  await assert.rejects(smartapply(diff, files, noModel), refusal('invalid_patch', null));
+  assert.deepEqual(applyDiff(files, diff), { changed: false, files });
+});
+
+test('anchored smartapply refuses equally close places', async () => {
+  const diff = '--- a/x\n+++ b/x\n@@ -1,3 +1,3 @@\n a\n-gone\n+new\n b\n', files = { x: 'a\n1\nb\na\n2\nb\n' };
+  assert.equal(planAnchored(diff, files).hunks[0].reason, 'ambiguous_match');
+  await assert.rejects(smartapply(diff, files, { ...noModel, anchoredContext: true }), refusal('ambiguous', 'x'));
 });
 
 test('anchored smartapply creates a file from additions alone', async () => {

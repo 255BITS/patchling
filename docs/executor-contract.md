@@ -62,7 +62,7 @@ and [Rust](https://github.com/255BITS/patchling/blob/main/rust/README.md#replay-
 
 - No model, network, process or disk access.
 - The input map is never changed. The result is a new map.
-- All or nothing. One refused edit refuses the whole patch. There is one [known gap](#path-lines).
+- All or nothing. One refused edit refuses the whole patch.
 - Refuse rather than guess. Two possible places are an error, never a choice.
 - A patch of only whitespace changes nothing. Text without any edit is `invalid_patch`.
 - `code` is stable. Message text is not.
@@ -77,9 +77,11 @@ and [Rust](https://github.com/255BITS/patchling/blob/main/rust/README.md#replay-
 | Whole file | A [path line](#path-lines), then a code fence. It replaces the file with the text between the fences. |
 
 Text above the first patch header and ordinary text after a complete numbered
-hunk are ignored. So are mail signatures. Diff fences are unwrapped. An edit
-outside the fences, or two kinds of edit in one reply, is `invalid_patch`.
-So is a NUL character anywhere. One leading byte order mark is dropped.
+hunk are ignored. So are mail signatures. Diff fences are unwrapped. A patch in a
+fence for another language, such as `` ```python ``, is an example, also inside another fence. An edit
+outside the fences, or two kinds of edit in one reply, is `invalid_patch`. So is
+a whole file above or below a patch, and a NUL character anywhere. One leading
+byte order mark is dropped.
 
 These are `invalid_patch`: renames, copies, binary patches, symbolic links and
 submodules. A mode change is ignored.
@@ -87,28 +89,42 @@ submodules. A mode change is ignored.
 ### Path lines
 
 The path is the whole line directly above the fence or the `<<<<<<< SEARCH`
-line, with no blank line between. It may contain letters, digits and
-`_ . / @ + -`. Wrap any other path in backticks, for example
-`` `app/[id]/page.tsx` `` or `` `my notes.txt` ``. If a model writes the reply,
-say so in its prompt.
+line, with no blank line between. These need no quoting:
+
+- letters, digits and `_ . / @ + -`
+- also `[ ] ( ) $ ~ # = , &` if the line ends in a file extension, as in
+  `app/[id]/page.tsx`. The extension is a dot, then ASCII letters and digits with at least
+  one letter. The line must not start with `#`, a directory such as `~/` or `$lib/`, or
+  one of `file=`, `filename=`, `name=`, `path=`, `src=` and `title=`.
+
+Wrap any other path in backticks, for example `` `my notes.txt` ``. If a model
+writes the reply, say so in its prompt.
 
 - A path can also follow the language in the info string, as in `` ```js src/a.js ``.
-  A path above the fence must then be the same.
+  A path above the fence must then be the same. Backticks and `=` are not allowed there.
 - A SEARCH block directly below a `>>>>>>> REPLACE` line keeps its path. Blank
   lines may come between, but no other text.
 - One word is a path. `Example` directly above a fence writes a file with that name.
 
-**Known gap:** a fenced block above the first edit is ignored if it has no valid
-path line. If `app/[id]/page.tsx` stands without backticks above the first block and
-`y.txt` above the second, only `y.txt` changes, and there is no error.
-Compare the changed paths with the ones you expect.
+A fence without a path is an example. It is ignored above the first edit and
+below a raw patch or an envelope. Anywhere else it is `invalid_patch`: below a whole file it is
+often the rest of that file, cut off by a fence of its own. So is an
+example that could be a lost file: one with a SEARCH block, or one whose info string or
+nearest nonblank line above looks like a path. These look like a path:
+
+- a line without spaces that contains `/` or ends in a file extension
+- a line with spaces that contains `/` and ends in a file extension, as in `### src/a.js`
+
+A line that ends in `:`, starts with `<` or contains `://` never does. Up to
+three closing `*` or backticks do not count. **So `my notes.txt` without
+backticks and `src/a.js:` are prose, and a fence below them is an example.**
 
 ### Operations
 
 | Operation | Rules |
 | --- | --- |
 | Create | Fills a missing or empty file. The same text already there is a no-op. Old rows are `invalid_patch`. A header without a hunk creates an empty file. |
-| Delete | The hunks must cover the whole file. Deleting a missing file is a no-op. `*** Delete File`, or `+++ /dev/null` without hunks or a `diff --git` line, deletes **without checking the content**. |
+| Delete | The hunks must cover the whole file. Deleting a missing file is a no-op. `*** Delete File`, or `+++ /dev/null` without hunks or a `diff --git` line, deletes **without checking the content**. Below a `diff --git` line a deletion without hunks needs an empty file. |
 | Update | The file must be in the map, even for a hunk with only `+` rows. A hunk without `+` or `-` rows is `invalid_patch`. So is a header pair without a hunk, unless a `diff --git` line precedes it. |
 
 Counts in an update hunk [may be wrong](#where-a-hunk-ends). They must be exact
@@ -124,7 +140,8 @@ the first line at the top of the file. A new last line ends with a line break
 unless the patch marks it with `\ No newline at end of file`.
 
 A patch whose lines end in LF, in a section with an `index` line, or a patch with
-mixed line endings treats a carriage return as data. The endings must then match too.
+mixed line endings treats a carriage return in a hunk as data. The endings must then match too.
+One at the end of a line above the first hunk is ignored.
 
 ## Matching
 
@@ -141,11 +158,21 @@ section for the same file reads the earlier result. For each update hunk:
    [Comment gaps](#comment-gaps) lists the exclusions.
 5. A hunk is already satisfied if its whole result occurs in one place between
    nonblank context rows. If the old rows also match somewhere, it is `ambiguous`.
-   **An insertion with context on only one side is never seen as satisfied.
-   Applying it again adds the lines again.**
-6. A hunk without old rows is `invalid_patch`, unless it has a bare `@@` and
-   either the file is empty or `*** End of File` follows. Then it appends.
+   The old rows can also match inside the result, for example if a hunk only adds lines and
+   has context on one side. If the whole result is there and overlaps the place that matches,
+   the hunk is `ambiguous`. So is a hunk that only adds lines if those at its start or end are
+   already directly above or below that place. It is never seen as satisfied, because the file
+   may want the lines twice. **These repeats are not noticed: added lines without any old row,
+   a hunk that deletes lines and adds none or only blank ones, blank lines added between blank
+   context rows, a result that is only partly there, and a hunk whose label has no
+   [indented block](#labels-and-end-of-file) if its old rows also occur once further below.**
+6. A hunk without old rows is `invalid_patch`, with two exceptions. An empty file takes it
+   below a bare `@@` or an old range of `0,0`. A bare `@@` with `*** End of File` below the hunk appends.
 7. An old row marked `\ No newline at end of file` must be the last line.
+
+**Missing context is not noticed if the remaining rows fit one place.** Added lines go directly
+next to the rows beside them. If a model leaves out a context row there, they land one line off.
+Keep context on both sides.
 
 ### Labels and End of File
 
@@ -154,10 +181,20 @@ hunk are preferred. Then:
 
 1. `*** End of File` after the hunk selects the match that ends at the last line.
 2. Otherwise a label counts if it equals exactly one line of the file, ignoring
-   surrounding blanks. It selects the only match in the more deeply indented
-   block below that line, or else the only match anywhere below it.
-3. Several remaining matches are `ambiguous`. If every match is above the label,
-   the hunk is refused with `label_mismatch`, even when there is only one.
+   surrounding blanks. If more deeply indented lines follow that line, they are
+   its block, up to the next nonblank line that is not indented more deeply.
+   Blank lines do not end it. A match counts if all its changes are inside the
+   block: every deleted row, and every point where rows are added. The end of the
+   block is such a point too. Context rows above the first and below the last change
+   may lie outside, for example `def b():` below an edit of `def a():`. A match that
+   includes the label line itself also counts.
+3. A label line without such a block, as in INI or Markdown files, selects the
+   only match anywhere below it. The same goes for code with the opening brace
+   on its own line below the label, at the same indentation.
+4. Several remaining matches are `ambiguous`. If every match is above the label,
+   the hunk is refused with `label_mismatch`, even when there is only one. So is
+   a hunk whose only match below the label has a change outside the block. Several
+   matches below the label and none that counts are `ambiguous`.
 
 Write the label as `@@ class B:` in an envelope and as `@@ @@ class B:` in a
 unified diff. The heading after a numbered header, as in `@@ -4 +4 @@ class B:`,
@@ -190,7 +227,7 @@ when only that exists, and `ambiguous` when both do.
 | `already_exists` | A creation meets different text | Send an update instead |
 | `incomplete_deletion` | A deletion does not cover the current file | Rebuild it from the current file |
 | `no_match` | The old rows are absent, out of order or contradict the label | Rebuild it from the current file |
-| `ambiguous` | Several places or files fit | Add context rows or a label |
+| `ambiguous` | Several places or files fit, or an insertion may already be there | Add context rows on both sides or a label |
 
 The whole patch is parsed first, so `invalid_patch` wins over a problem with a
 file. Then each file is checked in order of first appearance: path, operation, hunks.
@@ -233,7 +270,7 @@ Each record has the fields below. Numbers start at one and a range is
 | `path`, `section`, `hunk` | Sections are counted per path, hunks per section |
 | `ranges` | Old and new range from the header, or null for a bare `@@` |
 | `counts` | Actual old and new row counts, including retained comments |
-| `candidates` | Matching ranges, or [estimates](#estimates) if nothing matches. Not a full list. |
+| `candidates` | Matching ranges, with lines that are [already there](#matching), or [estimates](#estimates) if nothing matches. Not a full list. |
 | `status` | `matched`, `satisfied` (already applied), `pending`, or `blocked` for the reasons `prior_section` and `overlapping_hunk` |
 | `method` | `exact`, `comment_gap`, `postimage` or null |
 | `reason` | Why it is unresolved, or null |
@@ -242,13 +279,13 @@ Each record has the fields below. Numbers start at one and a range is
 
 | `reason` | Meaning | Code |
 | --- | --- | --- |
-| `ambiguous_match` | Several places match or are equally close | `ambiguous` |
+| `ambiguous_match` | Several places match or are equally close, or the added lines are already there | `ambiguous` |
 | `no_anchor` | No nonblank old row helps to locate the hunk | `no_match` |
 | `deletion_mismatch` | A deleted row differs from the closest place | `no_match` |
 | `context_mismatch` | A context row differs from the closest place | `no_match` |
 | `newline_mismatch` | Only the end-of-file marker disagrees | `no_match` |
 | `unverified_gap` | The old rows occur in order with other lines between them | `no_match` |
-| `label_mismatch` | Every match is above the labelled line | `no_match` |
+| `label_mismatch` | Every match is above the labelled line, or the only one below it changes rows outside the indented block | `no_match` |
 | `overlapping_hunk` | The match starts before the end of an earlier hunk | `no_match` |
 | `prior_section` | An earlier section for this path is unresolved | None. The earlier hunk is reported. |
 | `malformed_hunk` | The hunk itself is invalid. Only on an error, never in a plan. | `invalid_patch` |
@@ -272,14 +309,17 @@ These differ on purpose. Do not swap one for another without reading this.
 - The strict functions accept an insertion placed only by its line number and exactly counted `++`
   rows. They skip neither comments nor applied hunks. A numbered hunk that matches at its number is
   accepted even if there are other copies.
+- The strict functions and `smartapply` can add the lines again when an insertion is applied twice, for
+  example with context on only one side. With `anchoredContext: true` or `anchored_context=True` it is refused.
 - `smartapply` in JavaScript and Python tries looser local repairs, then sends
   the text to the configured provider, which can cost money. JavaScript calls are async.
   `anchoredContext: true` or `anchored_context=True` tries the anchored rules first.
-  It does not prevent a model call.
+  An ambiguous hunk is then refused. Other mismatches can still cause a model call.
 - Without that option, `smartapply` in JavaScript and Python returns the files unchanged for
   a reply without an edit. The portable functions refuse it.
-- `applyDiff` and `smartapply` in JavaScript, and both in Python, ignore a labelled whole-file
-  block after a diff fence. The portable functions refuse such a reply.
+- `applyDiff` and `smartapply` in JavaScript, and both in Python, ignore a code fence without a path
+  after a diff fence. The portable functions and Rust refuse such a reply.
+- All of them refuse an ignored fence that [looks like a file](#path-lines) if the reply has another edit.
 - `applyDiff` and `smartapply` in JavaScript, and `smartapply` in Python, accept an unusual path
   if the map already has that key. Paths into `.git` are always refused.
 
@@ -302,8 +342,10 @@ damaged patch was accepted or refused. Blanks are space, tab, CR, LF, VT and FF.
   `rename from`, `rename to`, `copy from`, `copy to`, `GIT binary patch`,
   `Binary files`, and mode `120000` or `160000`. Those are `invalid_patch`.
 - The same words above the first file header are ordinary text and are ignored.
-- A `diff --git` section of a present file with only unknown lines changes nothing
-  and is not an error.
+- A `diff --git` section without a hunk may hold only a header pair and lines that start with a mode
+  name, `index`, `similarity index` or `dissimilarity index`. Any other nonblank line is `invalid_patch`.
+  The functions that are not portable ignore such lines.
+- With mixed line endings, up to two carriage returns at the end of an `index` line are ignored.
 
 ### Where a hunk ends
 
@@ -398,7 +440,7 @@ Then add a row and change all three implementations together.
 | `baseline` | Ordinary edits in each format |
 | `codes` | Which error code or path wins |
 | `text` | Line endings and Unicode |
-| `P1`, `P13` | Fences and SEARCH blocks that inherit a path |
+| `P1`, `P13` | Path lines, and fences and SEARCH blocks that inherit a path |
 | `P2`, `P3`, `P8` | Wrong counts, text after a hunk, stripped blank rows |
 | `P4`, `P5` | Prose, metadata and fences around a patch |
 | `P6`, `P12` | Path prefixes, `index` lines |
@@ -406,6 +448,6 @@ Then add a row and change all three implementations together.
 | `P9`, `P10`, `P11` | ASCII blanks and digits, byte order marks, carriage returns |
 | `P16` | Rows that start with `++` |
 | `M1`, `M2` | End-of-file markers, labels and bare `@@` |
-| `M3`, `M4`, `M5` | Line numbers, insertions without old rows, comment gaps |
+| `M3`, `M4`, `M5` | Line numbers, insertions, comment gaps |
 | `M6`, `M7` | Several failures in one file, carriage return as data |
 | `S1`, `S2`, `S3` | Unsafe paths, accepted unusual paths, `.git` |

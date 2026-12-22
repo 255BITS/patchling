@@ -509,7 +509,7 @@ The parser accepts Git-quoted UTF-8 paths, spaces, paired mnemonic prefixes, and
 
 A missing `---` before `a/path` can be recovered when `+++ b/path` and a hunk follow. Explicitly replacing an identifier wins over a reverse rename inferred from stale context. References outside the changed lines stay untouched. Run project checks before saving the result.
 
-**Aider edit blocks.** Pass a relative path on its own line, followed by a fenced SEARCH/REPLACE block or the complete file in a code fence. Wrap a path with spaces or [unusual characters](docs/executor-contract.md#path-lines) in backticks.
+**Aider edit blocks.** Pass a relative path on its own line, followed by a fenced SEARCH/REPLACE block or the complete file in a code fence. Wrap a path with spaces or [unusual characters](docs/executor-contract.md#path-lines) in backticks. `app/[id]/page.tsx` needs none.
 
     src/config.py
     ```python
@@ -598,7 +598,7 @@ console.log(updated.steps); // The comment stays in place and old becomes new.
 
 Each old span must be unique, ordered and disjoint. Deletions must
 match exactly. The [matching rules](docs/executor-contract.md#matching) cover
-comment gaps, hunks already applied, and how a label or `*** End of File`
+comment gaps, hunks already applied, insertions that may be there already, and how a label or `*** End of File`
 selects one of several copies.
 
 `smartapply` and `smartapplyDetailed` also accept `{ anchoredContext: true }`

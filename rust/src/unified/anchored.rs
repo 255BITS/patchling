@@ -1,5 +1,5 @@
 //! Anchored matching never prefers a closer coordinate over a competing hit.
-use super::{Files, Hunk, Op, PatchError, Source};
+use super::{outer_context, Files, Hunk, Op, PatchError, Source};
 use crate::{blank, SPACE};
 use std::collections::BTreeMap;
 
@@ -51,7 +51,8 @@ pub struct HunkDecision {
     /// - `context_mismatch`: a context row differs from the closest place.
     /// - `newline_mismatch`: only an end-of-file marker disagrees.
     /// - `unverified_gap`: the old rows occur in order with other lines between.
-    /// - `label_mismatch`: every match is above the line which the label names.
+    /// - `label_mismatch`: every match is above the line which the label names, or
+    ///   the only match below it changes rows outside its indented block.
     /// - `overlapping_hunk`: the match starts before the end of an earlier hunk.
     /// - `prior_section`: an earlier section for this path is unresolved.
     pub reason: Option<&'static str>,
@@ -241,6 +242,50 @@ fn sites<'a>(ops: &[Op<'a>], source: &Source<'a>, gaps: bool, limit: usize) -> V
         .collect()
 }
 
+// The whole result of a hunk can already be there and still hold its old rows.
+// So can added rows without context above or below them. Then the match does not
+// tell whether the file wants the added rows once more.
+fn repeated(
+    ops: &[Op<'_>],
+    source: &Source<'_>,
+    [start, length]: [usize; 2],
+) -> Option<[usize; 2]> {
+    let end = start + length;
+    let new: Vec<_> = ops.iter().filter(|op| op.kind != '-').collect();
+    if new.iter().any(|op| op.kind == '+' && !blank(op.text)) {
+        let first = (start + 1).saturating_sub(new.len());
+        let there = source.starts(&new, first, 0).into_iter().find(|&at| {
+            // Inside the old rows it says nothing about the file.
+            let beyond = at < end && (at < start || at + new.len() > end);
+            let mut rows = source[at..].iter().zip(&new);
+            beyond && rows.all(|(row, op)| row.text == op.text)
+        });
+        if let Some(at) = there {
+            return Some([at, new.len()]);
+        }
+    }
+    if ops.iter().any(|op| op.kind == '-') {
+        return None;
+    }
+    let above = ops.iter().take_while(|op| op.kind == '+').count();
+    let below = ops.iter().rev().take_while(|op| op.kind == '+').count();
+    let present = |rows: &[Op<'_>], at: usize| {
+        source
+            .get(at..at + rows.len())
+            .is_some_and(|lines| lines.iter().zip(rows).all(|(row, op)| row.text == op.text))
+    };
+    let from = start
+        .checked_sub(above)
+        .filter(|&at| present(&ops[..above], at))
+        .unwrap_or(start);
+    let end = if present(&ops[ops.len() - below..], end) {
+        end + below
+    } else {
+        end
+    };
+    (end - from > length).then_some([from, end - from])
+}
+
 // None means that the hunk's label rules out every match.
 fn select<'a>(
     hunk: &Hunk<'a>,
@@ -299,7 +344,27 @@ fn select<'a>(
     };
     let spans: Vec<_> = found.iter().map(|site| [site.start, site.length]).collect();
     let one_based = |span: [usize; 2]| [span[0] + 1, span[1]];
-    let chosen = hunk.narrow(source, cursor, &spans);
+    let [above, below] = outer_context(ops);
+    // In the finished edit, the last added rows count as the point they were added at.
+    let last = ops[above..ops.len() - below]
+        .iter()
+        .rev()
+        .take_while(|op| op.kind != ' ')
+        .filter(|op| op.kind == '+')
+        .count();
+    let chosen = hunk.narrow(source, cursor, &spans, |i| {
+        let Site {
+            start,
+            length,
+            insert,
+            ref comments,
+        } = found[i];
+        // Skipped comments are context too.
+        let skipped = |outer: bool| if outer { comments.len() } else { 0 };
+        let from = start + above + skipped(insert <= above);
+        let to = start + length - below - skipped(insert > ops.len() - below);
+        [from, if i < before { to } else { to - last }]
+    });
     let &[only] = &chosen[..] else {
         if found.is_empty() {
             return Err(PatchError::NoMatch(path.to_owned()));
@@ -314,6 +379,12 @@ fn select<'a>(
         return Err(PatchError::Ambiguous(path.to_owned()));
     };
     candidates.push(one_based(spans[only]));
+    if only < before && !old.is_empty() {
+        if let Some(again) = repeated(ops, source, spans[only]) {
+            candidates.push(one_based(again));
+            return Err(PatchError::Ambiguous(path.to_owned()));
+        }
+    }
     let site = found.swap_remove(only);
     let mut ops = if only < before { ops.clone() } else { post };
     ops.splice(site.insert..site.insert, site.comments);

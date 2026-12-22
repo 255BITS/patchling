@@ -153,8 +153,8 @@ pub fn git(value: &str) -> Result<GitPaths, PatchError> {
         .or_else(|| value.trim_matches(SPACE).split_once(gap))
         .ok_or_else(invalid)?;
     let new = new.trim_start_matches(gap);
-    let from = header(old, true)?.ok_or_else(invalid)?;
-    let to = header(new, true)?.ok_or_else(invalid)?;
+    // Git quotes a name with a tab, so nothing here is a timestamp.
+    let (from, to) = (decode(old)?, decode(new)?);
     // --no-prefix leaves the entire name intact, even a directory called "a".
     let path = if from == to {
         from.clone()
