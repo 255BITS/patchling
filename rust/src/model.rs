@@ -9,7 +9,9 @@ mod background;
 #[cfg(feature = "http")]
 pub use background::{openai_background_completion, CompletionWindow};
 
+/// The model for a request that names none.
 pub const DEFAULT_MODEL: &str = "tencent/hy4-flash";
+/// The default NanoGPT endpoint, including the version path.
 pub const DEFAULT_BASE_URL: &str = "https://nano-gpt.com/api/v1/";
 /// The direct OpenAI example's opt-in model. The default provider is NanoGPT.
 pub const OPENAI_MODEL: &str = "gpt-6-luna";
@@ -29,13 +31,18 @@ pub fn build_environment(files: &Files) -> String {
 }
 
 /// The two messages to send to a chat completion endpoint. Contains project text.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiffRequest<'a> {
+    /// The model to call.
     pub model: &'a str,
+    /// The system message with the diff format.
     pub system: &'static str,
+    /// The user message with the goal and the project text.
     pub user: String,
 }
 
 impl<'a> DiffRequest<'a> {
+    /// Build the messages. A missing or empty model selects [`DEFAULT_MODEL`].
     pub fn new(environment: &str, goal: &str, model: Option<&'a str>) -> Self {
         let model = model.filter(|s| !s.is_empty()).unwrap_or(DEFAULT_MODEL);
         let mut user = format!("{goal}\n{environment}");
@@ -58,13 +65,19 @@ impl<'a> DiffRequest<'a> {
 }
 
 /// Failures do not expose prompts, credentials or response bodies.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModelError {
+    /// The API key is empty.
     MissingKey,
+    /// The request failed before a response arrived.
     Transport,
+    /// The endpoint returned this error status.
     Http(u16),
+    /// The response is not a chat completion with text.
     InvalidResponse,
+    /// The reply was truncated, refused or replaced by a tool call.
     Incomplete,
+    /// The reply contains neither a unified diff nor a patch envelope.
     NoDiff,
 }
 
@@ -76,14 +89,15 @@ impl fmt::Display for ModelError {
             Self::Http(status) => return write!(f, "chat completion returned HTTP {status}"),
             Self::InvalidResponse => "invalid chat completion response",
             Self::Incomplete => "incomplete chat completion or unclosed diff block",
-            Self::NoDiff => "no unified diff in chat completion",
+            Self::NoDiff => "no diff in chat completion",
         })
     }
 }
 impl std::error::Error for ModelError {}
 
 /// Extract all complete fenced diffs, retaining significant trailing spaces.
-/// A bare unified diff is accepted as well. An open fence rejects the full reply.
+/// The fences hold unified diffs or `*** Begin Patch` envelopes. A bare diff or
+/// envelope is accepted as well. An open fence rejects the full reply.
 pub fn extract_diff(reply: &str) -> Result<String, ModelError> {
     let mut result = String::new();
     let mut inside = false;
@@ -101,7 +115,10 @@ pub fn extract_diff(reply: &str) -> Result<String, ModelError> {
     if result.is_empty() {
         result = reply.trim_start_matches(['\r', '\n']).to_owned();
     }
-    if !result.starts_with("diff --git ") && !result.starts_with("--- ") {
+    if !["diff --git ", "--- ", "*** Begin Patch"]
+        .iter()
+        .any(|s| result.starts_with(s))
+    {
         return Err(ModelError::NoDiff);
     }
     Ok(result)
@@ -281,6 +298,14 @@ mod tests {
         assert_eq!(extract_diff(&reply), Err(ModelError::Incomplete));
         assert_eq!(extract_diff(&(reply + "```")).unwrap(), DIFF.repeat(2));
         assert_eq!(extract_diff("no change"), Err(ModelError::NoDiff));
+        let envelope = "*** Begin Patch\n*** Update File: a.txt\n@@\n-old\n+new\n*** End Patch\n";
+        assert_eq!(extract_diff(envelope).unwrap(), envelope);
+        let fenced = extract_diff(&format!("Done.\n```diff\n{envelope}```\n")).unwrap();
+        let files = Files::from([("a.txt".into(), "old\n".into())]);
+        assert_eq!(
+            crate::apply_diff(&fenced, &files).unwrap()["a.txt"],
+            "new\n"
+        );
         assert_eq!(
             generate_diff("", "", Some("other"), |r| {
                 assert_eq!(r.model, "other");

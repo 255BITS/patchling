@@ -10,6 +10,7 @@
 //! ```
 
 #![forbid(unsafe_code)]
+#![warn(missing_docs)]
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -21,6 +22,7 @@ pub mod model;
 mod paths;
 pub mod sources;
 mod unified;
+use unified::anchored::Trace;
 pub use unified::anchored::{AnchoredPlan, HunkDecision};
 
 /// A project snapshot with relative, slash-separated filenames and UTF-8 text.
@@ -39,10 +41,42 @@ pub enum PatchError {
     AlreadyExists(String),
     /// The old content or insertion point does not match the file.
     NoMatch(String),
-    /// More than one location matches an unanchored edit.
+    /// More than one location matches, or a header names two existing files.
     Ambiguous(String),
     /// A deletion does not account for the entire file.
     IncompleteDeletion(String),
+}
+
+impl PatchError {
+    /// A stable code shared with the JavaScript and Python packages. Message
+    /// text can change between releases.
+    ///
+    /// One of `invalid_patch`, `unsafe_path`, `missing_file`, `already_exists`,
+    /// `no_match`, `ambiguous` or `incomplete_deletion`.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Invalid(_) => "invalid_patch",
+            Self::UnsafePath(_) => "unsafe_path",
+            Self::MissingFile(_) => "missing_file",
+            Self::AlreadyExists(_) => "already_exists",
+            Self::NoMatch(_) => "no_match",
+            Self::Ambiguous(_) => "ambiguous",
+            Self::IncompleteDeletion(_) => "incomplete_deletion",
+        }
+    }
+
+    /// The affected file. A malformed patch has none.
+    pub fn path(&self) -> Option<&str> {
+        match self {
+            Self::Invalid(_) => None,
+            Self::UnsafePath(path)
+            | Self::MissingFile(path)
+            | Self::AlreadyExists(path)
+            | Self::NoMatch(path)
+            | Self::Ambiguous(path)
+            | Self::IncompleteDeletion(path) => Some(path),
+        }
+    }
 }
 
 impl fmt::Display for PatchError {
@@ -64,7 +98,8 @@ impl std::error::Error for PatchError {}
 /// Apply a unified diff, Begin Patch envelope or path-labelled edit blocks.
 ///
 /// Returns a new project only if every edit succeeds. Repeated sections read the
-/// result of earlier edits. The input is never mutated. An empty diff is a no-op.
+/// result of earlier edits. The input is never mutated. A whitespace-only diff
+/// is a no-op. Malformed input is reported before any mismatch with a file.
 pub fn apply_diff(diff: &str, files: &Files) -> Result<Files, PatchError> {
     apply(diff, files, Mode::Exact)
 }
@@ -73,7 +108,8 @@ pub fn apply_diff(diff: &str, files: &Files) -> Result<Files, PatchError> {
 ///
 /// For a single non-indexed update hunk, an unmatched context may be ignored
 /// when a contiguous replacement's old lines match exactly once. No model or
-/// filesystem is used. Use [`apply_diff`] to require the full context.
+/// filesystem is used. Use [`apply_diff`] to require the full context. Without
+/// a Git index line, a hunk that doubles the `+` on every added row is refused.
 ///
 /// ```
 /// use patchling::{apply_diff, smartapply, Files};
@@ -91,9 +127,15 @@ pub fn smartapply(diff: &str, files: &Files) -> Result<Files, PatchError> {
 ///
 /// Recount non-indexed update hunks, retain narrow standalone comment gaps,
 /// and skip proven postimages. No provider or filesystem access. Failure
-/// leaves the caller's entire snapshot unchanged.
+/// leaves the caller's entire snapshot unchanged. JavaScript `applyAnchored`
+/// and Python `apply_anchored` share this contract: the same input gives the
+/// same files or an error with the same [`code`](PatchError::code).
 pub fn apply_anchored(diff: &str, files: &Files) -> Result<Files, PatchError> {
-    apply(diff, files, Mode::Anchored)
+    let mut trace = Trace {
+        whole: true,
+        ..Default::default()
+    };
+    run(diff, files, Mode::Anchored, Some(&mut trace))
 }
 
 /// Preview complete files and privately staged hunks without any I/O.
@@ -101,7 +143,7 @@ pub fn apply_anchored(diff: &str, files: &Files) -> Result<Files, PatchError> {
 /// Invalid patches and operation conflicts fail the whole plan. A local
 /// mismatch keeps its original file in `files` and partial text in `staged`.
 pub fn plan_anchored(diff: &str, files: &Files) -> Result<AnchoredPlan, PatchError> {
-    let mut trace = unified::anchored::Trace::default();
+    let mut trace = Trace::default();
     let mut updated = run(diff, files, Mode::Anchored, Some(&mut trace))?;
     let mut staged = Files::new();
     for path in &trace.pending {
@@ -125,37 +167,91 @@ enum Mode {
     Exact,
     Recover,
     Anchored,
-    AnchoredLiteral,
-    Literal,
+}
+
+/// One parsed edit. Sections for the same path apply in patch order.
+struct Section<'a> {
+    path: String,
+    edit: Edit<'a>,
+}
+
+enum Edit<'a> {
+    Unified(unified::Patch<'a>),
+    Search {
+        search: Vec<Row<'a>>,
+        replacement: Vec<Row<'a>>,
+    },
+    Whole(&'a str),
 }
 
 fn apply(diff: &str, files: &Files, mode: Mode) -> Result<Files, PatchError> {
     run(diff, files, mode, None)
 }
 
+// Parse everything first, so a malformed later section wins over a mismatch in
+// an earlier one. Then finish each path in order of first appearance.
 fn run(
     diff: &str,
     files: &Files,
     mode: Mode,
-    trace: Option<&mut unified::anchored::Trace>,
+    mut trace: Option<&mut Trace>,
 ) -> Result<Files, PatchError> {
     let mut updated = files.clone();
-    let patch = diff.trim_start_matches(['\n', '\r']);
-    if patch.is_empty() {
+    let patch = diff.strip_prefix('\u{feff}').unwrap_or(diff);
+    if blank(patch) {
         return Ok(updated);
     }
     if patch.contains('\0') {
         return Err(PatchError::Invalid("binary input"));
     }
-    if ["--- ", "diff --git ", "*** Begin Patch"]
-        .iter()
-        .any(|s| patch.starts_with(s))
-    {
-        unified::apply(patch, &mut updated, mode, trace)?;
-    } else {
-        blocks::apply(patch, &mut updated, mode, trace)?;
+    let mut groups: Vec<(String, Vec<Edit<'_>>)> = Vec::new();
+    let mut index = BTreeMap::new();
+    for Section { path, edit } in blocks::parse(patch, files, mode)? {
+        let group = *index.entry(path.clone()).or_insert(groups.len());
+        if group == groups.len() {
+            groups.push((path, Vec::new()));
+        }
+        groups[group].1.push(edit);
+    }
+    for (path, edits) in &groups {
+        paths::validate(path)?;
+        let ambiguous = |edit: &Edit<'_>| matches!(edit, Edit::Unified(patch) if patch.ambiguous);
+        if mode == Mode::Anchored && edits.iter().any(ambiguous) {
+            return Err(PatchError::Ambiguous(path.clone()));
+        }
+        if let Some(t) = &mut trace {
+            t.begin();
+        }
+        for edit in edits {
+            match edit {
+                Edit::Unified(patch) => {
+                    unified::apply(patch, path, &mut updated, mode, trace.as_deref_mut())?
+                }
+                Edit::Search {
+                    search,
+                    replacement,
+                } => blocks::apply(path, search, replacement, &mut updated)?,
+                Edit::Whole(text) => {
+                    updated.insert(path.clone(), (*text).to_owned());
+                }
+            }
+        }
+        if let Some(error) = trace
+            .as_ref()
+            .filter(|t| t.whole)
+            .and_then(|t| t.mismatch())
+        {
+            return Err(error);
+        }
     }
     Ok(updated)
+}
+
+// Syntax uses ASCII whitespace only. Other Unicode spaces are file content.
+const SPACE: [char; 6] = [' ', '\t', '\r', '\n', '\x0b', '\x0c'];
+
+fn blank(text: &str) -> bool {
+    text.trim_start_matches(SPACE).is_empty()
 }
 
 #[derive(Clone, Copy)]

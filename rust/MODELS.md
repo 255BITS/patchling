@@ -32,7 +32,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 Pass a model ID as `Some("provider/model")` or use `None` for `tencent/hy4-flash`. See [choosing a model](../README.md#model-selection) for alternatives. The library takes configuration directly. The example reads environment variables.
 
-Return the complete assistant text from the callback. Signal an interrupted response with `Err(ModelError::Incomplete)`. For an async transport, build `DiffRequest::new(environment, goal, model)`, await your own client and call `extract_diff` on the completed text. Rust accepts bare unified diffs and closed diff or patch fences. An unclosed fence rejects the reply.
+Return the complete assistant text from the callback. Signal an interrupted response with `Err(ModelError::Incomplete)`. For an async transport, build `DiffRequest::new(environment, goal, model)`, await your own client and call `extract_diff` on the completed text. Rust accepts unified diffs and `*** Begin Patch` envelopes, bare or in closed diff or patch fences. An unclosed fence rejects the reply.
 
 ## Use the optional HTTP client
 

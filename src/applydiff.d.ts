@@ -7,26 +7,42 @@
  *
  * @param {string} diffText
  * @returns {Array<[string, string]>} list of [filePath, patch] tuples
- * @throws {SyntaxError} for ambiguous Git paths, unsupported operations or malformed envelopes
+ * @throws {PatchError} for ambiguous Git paths, unsupported operations or malformed envelopes
  */
 export function parseDiffPerFile(diffText: string): Array<[string, string]>;
-/** @param {string} diffText @param {boolean} [anchored] @returns {Array<[string,string[]]>} */
-export function parsePatchGroups(diffText: string, anchored?: boolean): Array<[string, string[]]>;
+/**
+ * `lookup` returns a file's current text. It settles headers which could also be
+ * content, or name a real a/ or b/ directory. `ambiguous` collects unsettled paths.
+ * @typedef {{anchored?: boolean, lookup?: (path: string | null) => string | undefined, ambiguous?: Set<string>}} ParseOptions
+ * @param {string} diffText
+ * @param {ParseOptions} [options]
+ * @returns {Array<[string,string[]]>}
+ * @throws {PatchError} Anchored callers never get an empty list for a refused reply.
+ */
+export function parsePatchGroups(diffText: string, options?: ParseOptions): Array<[string, string[]]>;
 /**
  * Apply a single-file unified diff or edit block to `originalContent`.
  *
  * Each hunk is located by matching its context+deletion lines against the
  * original rather than trusting the `@@` line numbers, which LLM-generated
  * diffs frequently get slightly wrong. The `@@` start line is used only as a
- * hint to disambiguate between multiple matching positions. The full block of
- * context and deletion lines must match exactly, so a hunk that does not apply
- * cleanly returns `null` instead of silently corrupting the file.
+ * hint: the matching position nearest to it wins. A bare `@@` has no hint and
+ * must match one position, or be settled by its label or End of File marker.
+ * The full block of context and deletion lines must match exactly, so a hunk
+ * that does not apply cleanly returns `null` instead of silently corrupting the file.
  *
  * @param {string} originalContent
  * @param {string} patch
  * @returns {string | null} the patched content, or null if the patch fails
  */
 export function applyPatchToFile(originalContent: string, patch: string): string | null;
+/**
+ * Like applyPatchToFile, but a refusal throws and says why.
+ * @param {string} originalContent
+ * @param {string} patch
+ * @returns {string}
+ */
+export function replayPatch(originalContent: string, patch: string): string;
 /**
  * Check a per-file patch for deletion without interpreting literal edit-block content.
  * @param {string} patch
@@ -38,18 +54,29 @@ export function isDeletionPatch(patch: string): boolean;
  * hunks must account for every line, including any local additions.
  * @param {string | undefined} original Absent paths are already deleted.
  * @param {string} patch
- * @returns {'apply' | 'keep' | 'delete' | 'conflict'}
+ * @param {ReplayOptions} [options]
+ * @returns {'apply' | 'keep' | 'delete'}
+ * @throws {PatchError}
  */
-export function fileOperation(original: string | undefined, patch: string, anchored?: boolean): "apply" | "keep" | "delete" | "conflict";
+export function checkOperation(original: string | undefined, patch: string, options?: ReplayOptions): "apply" | "keep" | "delete";
+/**
+ * @param {string | undefined} original
+ * @param {string} patch
+ * @returns {'apply' | 'keep' | 'delete' | 'conflict'} checkOperation, with every refusal as 'conflict'
+ */
+export function fileOperation(original: string | undefined, patch: string): "apply" | "keep" | "delete" | "conflict";
 /** @param {string} source @param {string} patch @returns {string | null} */
 export function anchoredUpdate(source: string, patch: string): string | null;
 /**
  * Apply a proposal offline using unique, ordered anchors, exact deletions,
  * narrowly recognized comment gaps and complete postimages. No model calls.
+ *
+ * The same inputs give the same map, or an error with the same `code`, in the
+ * Python and Rust `apply_anchored`.
  * @param {string} diffText
  * @param {Record<string, string>} files
  * @returns {Record<string, string>} A new map. The input is never mutated.
- * @throws {SyntaxError} on a malformed, unsafe, ambiguous or unresolved edit
+ * @throws {PatchError} on a malformed, unsafe, ambiguous or unresolved edit
  */
 export function applyAnchored(diffText: string, files: Record<string, string>): Record<string, string>;
 /**
@@ -62,7 +89,7 @@ export function applyAnchored(diffText: string, files: Record<string, string>): 
  * @param {string} diffText
  * @param {Record<string, string>} files
  * @returns {AnchoredPlan}
- * @throws {SyntaxError} on malformed input, unsafe paths or file operation conflicts
+ * @throws {PatchError} on malformed input, unsafe paths or file operation conflicts
  */
 export function planAnchored(diffText: string, files: Record<string, string>): AnchoredPlan;
 /**
@@ -88,7 +115,7 @@ export function applyDiff(files: Record<string, string>, diffText: string): {
  * a later intent check can still see the `+`/`-` lines.
  *
  * @param {string} patch
- * @returns {Array<{ hint: number, ops: Array<{ kind: string, text: string }> }> | null}
+ * @returns {Array<{ hint: number, ops: Array<{ kind: string, text: string }>, bare?: boolean, label?: string, atEnd?: boolean }> | null}
  */
 export function parsePatchHunks(patch: string): Array<{
     hint: number;
@@ -96,6 +123,9 @@ export function parsePatchHunks(patch: string): Array<{
         kind: string;
         text: string;
     }>;
+    bare?: boolean;
+    label?: string;
+    atEnd?: boolean;
 }> | null;
 /**
  * Whether `updatedContent` does something other than apply this diff's
@@ -148,6 +178,26 @@ export function applyAdaptedIdentifiers(originalContent: string, patch: string):
  * @returns {string | null}
  */
 export function applyChangesOnly(original: string, patch: string): string | null;
+export function fileLookup(files: Record<string, string>): (path: string | null) => string | undefined;
+/**
+ * `lookup` returns a file's current text. It settles headers which could also be
+ * content, or name a real a/ or b/ directory. `ambiguous` collects unsettled paths.
+ */
+export type ParseOptions = {
+    anchored?: boolean;
+    lookup?: (path: string | null) => string | undefined;
+    ambiguous?: Set<string>;
+};
+/**
+ * `trustCounts` reads `++` rows literally in every exactly counted hunk.
+ * `additionsCreate` lets anchored additions without old rows create an absent file.
+ */
+export type ReplayOptions = {
+    anchored?: boolean;
+    trustCounts?: boolean;
+    additionsCreate?: boolean;
+    plan?: Parameters<typeof anchorHunks>[5];
+};
 export type AnchoredPlan = {
     files: Record<string, string>;
     staged: Record<string, string>;
@@ -159,3 +209,4 @@ export type LocatedLine = {
     source: number;
     added: boolean;
 };
+import { anchorHunks } from './anchored.js';

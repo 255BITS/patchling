@@ -181,7 +181,7 @@ export function stripBadOutput(updated, original) {
 export function extractDiffBlocks(text) {
   const blocks = [];
   // A CR on a payload row can be literal data in an LF-framed Git patch.
-  const literalCR = text.includes('\r') && /^(?:diff --git |--- |@@)[^\r\n]*\n/m.test(text);
+  const literalCR = text.includes('\r') && /^(?:diff --git |--- |@@|\*\*\* Begin Patch)[^\r\n]*\n/m.test(text);
   const lines = literalCR ? text.split('\n') : text.split(/\r\n|\r|\n/);
   let inBlock = false;
   let indent = '';

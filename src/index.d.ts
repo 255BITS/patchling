@@ -1,8 +1,10 @@
 export { transform } from "./transform.js";
+export { PatchError } from "./patch-syntax.js";
 export * as oauth from "./oauth.js";
 export type SmartApplyDetailedResult = import("./gptdiff.js").SmartApplyDetailedResult;
 export type SmartApplyFileResult = import("./gptdiff.js").SmartApplyFileResult;
 export type AnchoredPlan = import("./applydiff.js").AnchoredPlan;
+export type PatchErrorCode = import("./patch-syntax.js").PatchErrorCode;
 export type HunkDecision = import("./anchored.js").HunkDecision;
 export type RelevanceDecision = import("./filter.js").RelevanceDecision;
 export type FilterRelevantResult = import("./filter.js").FilterRelevantResult;

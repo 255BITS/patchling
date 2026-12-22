@@ -1,7 +1,26 @@
-/** @param {string} path */
-export function safePath(path: string): boolean;
+/**
+ * Narrow the sites of a hunk without line numbers. An End of File marker
+ * prefers the last line. Otherwise a label found on exactly one line of the
+ * file selects the only site in the more deeply indented block below it.
+ * Failing that, every site below the label remains.
+ * @template {{start: number, end: number}} Site
+ * @param {Site[]} sites
+ * @param {{label?: string, atEnd?: boolean}} hunk
+ * @param {string[]} lines
+ * @returns {Site[]}
+ */
+export function narrowSites<Site extends {
+    start: number;
+    end: number;
+}>(sites: Site[], { label, atEnd }: {
+    label?: string;
+    atEnd?: boolean;
+}, lines: string[]): Site[];
 /** @typedef {{ kind: string, text: string, noNewline?: boolean }} Operation */
-/** @typedef {{ hint: number, ops: Operation[], ranges: number[][] | null }} Hunk */
+/**
+ * `bare` marks a header without line numbers. Its label and End of File flag can select a site.
+ * @typedef {{ hint: number, ops: Operation[], ranges: number[][] | null, bare?: boolean, label?: string, atEnd?: boolean }} Hunk
+ */
 /**
  * @typedef {{
  *   path: string, section: number, hunk: number, ranges: number[][] | null,
@@ -16,7 +35,7 @@ export function safePath(path: string): boolean;
  * @param {string[]} lines
  * @param {Hunk[]} hunks
  * @param {boolean} unterminated
- * @param {boolean} literal
+ * @param {boolean} literal refuse comment gaps, since the patch is exact
  * @param {{path: string, section: number, blocked: boolean, hunks: HunkDecision[]}} [plan]
  * @returns {Hunk[] | null}
  */
@@ -31,10 +50,16 @@ export type Operation = {
     text: string;
     noNewline?: boolean;
 };
+/**
+ * `bare` marks a header without line numbers. Its label and End of File flag can select a site.
+ */
 export type Hunk = {
     hint: number;
     ops: Operation[];
     ranges: number[][] | null;
+    bare?: boolean;
+    label?: string;
+    atEnd?: boolean;
 };
 export type HunkDecision = {
     path: string;

@@ -34,11 +34,13 @@ export {
  * @typedef {import('./gptdiff.js').SmartApplyDetailedResult} SmartApplyDetailedResult
  * @typedef {import('./gptdiff.js').SmartApplyFileResult} SmartApplyFileResult
  * @typedef {import('./applydiff.js').AnchoredPlan} AnchoredPlan
+ * @typedef {import('./patch-syntax.js').PatchErrorCode} PatchErrorCode
  * @typedef {import('./anchored.js').HunkDecision} HunkDecision
  * @typedef {import('./filter.js').RelevanceDecision} RelevanceDecision
  * @typedef {import('./filter.js').FilterRelevantResult} FilterRelevantResult
  */
 export { parseDiffPerFile, applyDiff, applyAnchored, planAnchored, applyPatchToFile } from './applydiff.js';
+export { PatchError } from './patch-syntax.js';
 export { colorCodeDiff, swallowReasoning, stripBadOutput, extractDiffBlocks, stripThinkTags } from './text.js';
 export { callLlm, openAIOptions, resolveApiKey, resolveBaseUrl } from './llm.js';
 export { getEnv, setEnv, DEFAULT_MODEL, DEFAULT_BASE_URL } from './env.js';

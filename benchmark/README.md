@@ -32,7 +32,7 @@ node benchmark/run.js --smart --reviewed
 
 ## Reproduce the cross-language checks
 
-From the JS checkout, install the matching Python checkout in your virtual environment. Run `python benchmark/differential.py` to compare file maps, per-path outcomes and requests for model repair. The test intercepts the repair calls. The [portable fixtures](../test/fixtures/portable-patches.json) also check the expected output or refusal independently, so the same error in both engines still fails.
+From the JS checkout, install Rust and the matching Python checkout in your virtual environment. Run `python benchmark/differential.py` to compare JavaScript, Python and Rust. It checks the files, error codes, paths and planned hunks of the anchored executors on every fixture and on 3,000 generated patches. `--cases N` and `--seed N` select others. For JavaScript and Python it also compares the smartapply file maps, per-path outcomes and requests for model repair. The test intercepts the repair calls. The [portable fixtures](../test/fixtures/portable-patches.json) also check the expected output or refusal independently, so the same error in both engines still fails.
 
 Run `cargo test --manifest-path rust/Cargo.toml --locked --test conformance` to check Rust against those same portable cases, the file transitions, edit blocks, local line-ending fixtures and generation prompts. The Rust checks exclude the JS and Python model repair pipeline.
 

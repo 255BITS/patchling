@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Local refusals carry a stable `code` and `path`. `applyAnchored` and `planAnchored` throw the exported `PatchError`. Detailed file results and Rust's `PatchError` report the same codes as the Python package, checked by a common test fixture.
+- Unnumbered hunks no longer pick the first of several copies. A `*** End of File` line or a `@@` label can select one. A label must single out one copy, in the indented block below it or anywhere below it. Otherwise the edit is ambiguous. A label that contradicts the only match is refused.
+- Every applier refuses a new file whose hunk has text but no `+` rows. `smartapply` used to create an empty file.
+- Mail signatures, `diff -ru` separators and commit text around a patch are no longer read as edits. GNU epoch timestamps mark created and deleted files.
+- `smartapply` with `anchoredContext` refuses a reply without a readable edit instead of returning the files unchanged. All appliers refuse an edit left outside the diff fences, a raw patch mixed with SEARCH/REPLACE blocks and a hunk cut off before its changes.
+- Invented index hashes, `new file mode` above ordinary `--- a/x` headers and notes above the first hunk no longer stop an otherwise valid patch.
+- Symbolic link and submodule patches are refused. So are paths into a `.git` directory.
+- `benchmark/differential.py` compares the JavaScript, Python and Rust executors on every fixture and on generated patches.
+
 ## [0.3.6] — 2026-12-16
 
 - Preview partial proposals offline with `planAnchored` in JavaScript and `plan_anchored` in Rust. Inspect update decisions and staged text separately from complete files.

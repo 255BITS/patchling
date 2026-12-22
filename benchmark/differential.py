@@ -1,5 +1,6 @@
-"""Compare the checked-out Python package with the JS implementation beside this file."""
+"""Compare the checked-out Python package with the JS and Rust implementations beside this file."""
 
+import argparse
 import difflib
 import json
 from pathlib import Path
@@ -7,11 +8,17 @@ import subprocess
 import sys
 from unittest.mock import patch
 
-from patchling import SmartApplyError, smartapply_detailed
+from patchling import PatchError, SmartApplyError, apply_anchored, plan_anchored, smartapply_detailed
 
+import patch_cases
 
 BENCHMARK = Path(__file__).resolve().parent
 FIXTURES = BENCHMARK.parent / "test" / "fixtures" / "parity"
+RUST = ["cargo", "run", "--quiet", "--release", "--locked", "--example", "conformance",
+        "--manifest-path", str(BENCHMARK.parent / "rust" / "Cargo.toml")]
+# Every runtime reports these fields of a hunk. Only JS and Python add digests.
+HUNK_FIELDS = ("path", "section", "hunk", "ranges", "counts", "candidates", "status", "method",
+               "reason", "source", "staged", "source_line", "column")
 
 
 def cases():
@@ -61,7 +68,16 @@ def cases():
             }
 
 
-def run(example):
+def contract():
+    """The contract rows of all three runtimes, with their independent expectations."""
+    rows = json.loads((FIXTURES.parent / "executor-contract.json").read_bytes())["cases"]
+    if not rows:
+        raise ValueError("Empty contract fixture")
+    for row in rows:
+        yield {"name": "contract/" + row["id"], **row}
+
+
+def smart(example):
     fallback = []
     stop = "differential test reached the model"
 
@@ -85,40 +101,109 @@ def run(example):
     return {"files": result.files, "outcomes": outcomes, "fallback": sorted(fallback)}
 
 
+def anchored(call):
+    try:
+        return call()
+    except PatchError as exc:
+        return {"code": exc.code, "path": exc.path}
+
+
+def evaluate(example):
+    diff, original = example["diff"], example["original"]
+
+    def planned():
+        plan = plan_anchored(diff, original)
+        return {"files": plan.files, "staged": plan.staged, "pending": plan.pending, "hunks": plan.hunks}
+
+    result = {"smart": smart(example)} if example.get("smart") else {}
+    return {**result, "applied": anchored(lambda: {"files": apply_anchored(diff, original)}),
+            "planned": anchored(planned)}
+
+
+def comparable(outcome):
+    """Keep what every runtime reports. Rust names no path for an invalid patch."""
+    if outcome.get("code") == "invalid_patch":
+        return {"code": "invalid_patch"}
+    if "hunks" in outcome:
+        return {**outcome, "hunks": [{k: hunk.get(k) for k in HUNK_FIELDS} for hunk in outcome["hunks"]]}
+    return outcome
+
+
+def runtime(command, examples):
+    child = subprocess.run(command, input=json.dumps(examples), text=True, stdout=subprocess.PIPE, check=True)
+    results = json.loads(child.stdout)
+    if len(results) != len(examples):
+        raise ValueError(f"{command[0]} returned {len(results)} results for {len(examples)} cases")
+    return results
+
+
+def unexpected(example, result):
+    """Check an independent expectation, so the same error in every runtime still fails."""
+    if "anchored" in example:
+        return result["applied"] != example["anchored"]
+    if not (example.get("portable") or example.get("refused")):
+        return False
+    outcome = result["smart"]
+    refused = outcome.get("refused") or "failed" in outcome.get("outcomes", {}).values()
+    expected = example.get("expected", example["original"])
+    return (refused != example.get("refused", False) or bool(outcome["fallback"])
+            or outcome.get("files", example["original"]) != expected)
+
+
 def formatted(result):
     return json.dumps(result, indent=2, sort_keys=True, ensure_ascii=True).splitlines()
 
 
-def main():
-    examples = list(cases())
-    child = subprocess.run(
-        ["node", BENCHMARK / "differential.mjs"], input=json.dumps(examples),
-        text=True, stdout=subprocess.PIPE, check=True,
-    )
-    results = json.loads(child.stdout)
-    if len(results) != len(examples):
-        raise ValueError(f"JS returned {len(results)} results for {len(examples)} cases")
+def report(name, results):
+    """Print where the runtimes differ and return whether they do."""
+    (first, expected), *others = results.items()
+    different = False
+    for other, actual in others:
+        if actual != expected:
+            different = True
+            print(f"Mismatch in {name}")
+            print(*difflib.unified_diff(formatted(expected), formatted(actual), first, other, lineterm=""), sep="\n")
+    return different
 
-    failures = file_patches = fallbacks = 0
-    for example, js in zip(examples, results):
-        py = run(example)
-        js["fallback"].sort()  # Ignore completion order of concurrent file jobs.
-        file_patches += len(js.get("outcomes", {}))
-        fallbacks += len(js["fallback"])
-        if example.get("portable") or example.get("refused"):
-            refused = py.get("refused") or "failed" in py.get("outcomes", {}).values()
-            expected = example.get("expected", example["original"])
-            if (refused != example.get("refused", False) or py["fallback"]
-                    or py.get("files", example["original"]) != expected):
-                failures += 1
-                print(f"Unexpected outcome in {example['name']!r}: {py!r}")
-        if js != py:
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cases", type=int, default=3000, help="number of generated patches (default 3000)")
+    parser.add_argument("--seed", type=int, default=0, help="seed of the generated patches (default 0)")
+    args = parser.parse_args()
+
+    examples = [{"smart": True, **example} for example in cases()] + list(contract())
+    fixed = len(examples)
+    for i, example in enumerate(patch_cases.generate(args.cases, args.seed)):
+        examples.append({"name": f"generated/{args.seed}/{i}", **example})
+
+    js = runtime(["node", str(BENCHMARK / "differential.mjs")], examples)
+    rust = runtime(RUST, examples)
+    failures = file_patches = fallbacks = accepted = 0
+    for example, js_result, rust_result in zip(examples, js, rust, strict=True):
+        py_result = evaluate(example)
+        failed = unexpected(example, py_result)
+        if failed:
+            print(f"Unexpected outcome in {example['name']!r}: {py_result!r}")
+        if "smart" in js_result:
+            js_smart, py_smart = js_result["smart"], py_result["smart"]
+            js_smart["fallback"].sort()  # Ignore completion order of concurrent file jobs.
+            file_patches += len(js_smart.get("outcomes", {}))
+            fallbacks += len(js_smart["fallback"])
+            failed |= report(f"smartapply of {example['name']!r}", {"JS": js_smart, "Python": py_smart})
+        accepted += "files" in js_result["applied"]
+        for kind in ("applied", "planned"):
+            outcomes = {"JS": js_result[kind], "Python": py_result[kind], "Rust": rust_result[kind]}
+            failed |= report(f"{kind} files of {example['name']!r}",
+                             {name: comparable(outcome) for name, outcome in outcomes.items()})
+            paths = {name: outcomes[name].get("path") for name in ("JS", "Python")}
+            failed |= report(f"{kind} path of {example['name']!r}", paths)
+        if failed:
             failures += 1
-            print(f"Mismatch in {example['name']!r}")
-            for line in difflib.unified_diff(formatted(js), formatted(py), "JS", "Python", lineterm=""):
-                print(line)
-    print(f"{len(examples)} cases, {file_patches} file patches, "
-          f"{fallbacks} JS smartapply fallbacks, {failures} divergent cases")
+            if "smart" not in js_result:
+                print("Input:", json.dumps({"original": example["original"], "diff": example["diff"]}))
+    print(f"{fixed} fixed and {len(examples) - fixed} generated cases, {accepted} applied anchored, "
+          f"{file_patches} smart file patches, {fallbacks} JS smartapply fallbacks, {failures} divergent cases")
     return int(failures > 0)
 
 

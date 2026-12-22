@@ -1,27 +1,24 @@
 /** Match against one immutable section input. Never use header proximity as evidence. */
+import { PatchError, trim, trimStart } from './patch-syntax.js';
+
 const prose = /^[ \t]*\/\/ [A-Za-z][A-Za-z0-9 .,!?'-]{0,199}$/;
 const directive = /\/\/ (?:go|build|pragma|region|endregion|fmt|lint|nolint|eslint|prettier|nolintnextline|noinspection|nosonar|cspell|swiftlint|biome|deno|clang|rustfmt|sourceMappingURL|sourceURL|ts|noqa|istanbul|coverage|c8|fallthrough)\b/i;
-const multiline = /\x60|\/\*|\*\/|"""|'''|\\[ \t]*\r?$|<<|R"|@"/m;
-
-/** @param {string} path */
-export function safePath(path) {
-  return !/^[A-Za-z]:|[\\\x00-\x1f\x7f]/.test(path)
-    && path.split('/').every(part => !['', '.', '..'].includes(part));
-}
+const multiline = /\x60|\/\*|\*\/|"""|'''|<<|R"|@"/;
+const continuation = /\\[ \t]*$/;
 
 function comment(line) {
   if (!prose.test(line) || directive.test(line)) return false;
-  const body = line.trim().slice(3);
+  const body = trim(line).slice(3);
   return /[.!?]$/.test(body) || (body.includes(' ') && !body.includes(' - '));
 }
 
 function plainSource(source, lines) {
-  if (multiline.test(source)) return false;
-  return lines.every(line => line.trimStart().startsWith('//')
+  if (multiline.test(source) || lines.some(line => continuation.test(line))) return false;
+  return lines.every(line => trimStart(line).startsWith('//')
     || (!(line.match(/"/g)?.length % 2) && !(line.match(/'/g)?.length % 2)));
 }
 
-function spans(lines, ops, unterminated, comments) {
+function spans(lines, ops, unterminated, comments, limit = 2) {
   const old = ops.filter(op => op.kind !== 'add');
   if (!old.length) return [];
   const allowGap = comments && old.length >= 4 && ops[0].kind === 'context'
@@ -55,16 +52,47 @@ function spans(lines, ops, unterminated, comments) {
       aligned = [...ops.slice(0, insert), ...gap, ...ops.slice(insert)];
     }
     hits.push({ start, end: pos, ops: aligned });
-    if (hits.length === 2) break;
+    if (hits.length === limit) break;
   }
   return hits;
+}
+
+const indentation = line => line.length - trimStart(line).length;
+
+/**
+ * Narrow the sites of a hunk without line numbers. An End of File marker
+ * prefers the last line. Otherwise a label found on exactly one line of the
+ * file selects the only site in the more deeply indented block below it.
+ * Failing that, every site below the label remains.
+ * @template {{start: number, end: number}} Site
+ * @param {Site[]} sites
+ * @param {{label?: string, atEnd?: boolean}} hunk
+ * @param {string[]} lines
+ * @returns {Site[]}
+ */
+export function narrowSites(sites, { label, atEnd }, lines) {
+  const last = atEnd ? sites.filter(site => site.end === lines.length) : [];
+  if (last.length) return last;
+  if (!label) return sites;
+  const named = [];
+  for (let i = 0; i < lines.length && named.length < 2; i++) {
+    if (lines[i].includes(label) && trim(lines[i]) === label) named.push(i);
+  }
+  if (named.length !== 1) return sites;
+  const [row] = named;
+  const below = sites.filter(site => site.end > row);
+  if (below.length < 2) return below;
+  let end = row + 1;
+  while (end < lines.length && (!trim(lines[end]) || indentation(lines[end]) > indentation(lines[row]))) end++;
+  const inside = below.filter(site => site.start > row && site.end <= end);
+  return inside.length === 1 ? inside : below;
 }
 
 // Votes locate a diagnostic only. They can never authorize an edit.
 function explain(lines, old, record) {
   const offsets = new Map();
   for (const [i, { text }] of old.entries()) {
-    if (!text.trim()) continue;
+    if (!trim(text)) continue;
     const hits = [];
     let at = 0;
     while ((at = lines.indexOf(text, at)) !== -1 && hits.length <= 32) hits.push(at++);
@@ -100,7 +128,10 @@ function explain(lines, old, record) {
 }
 
 /** @typedef {{ kind: string, text: string, noNewline?: boolean }} Operation */
-/** @typedef {{ hint: number, ops: Operation[], ranges: number[][] | null }} Hunk */
+/**
+ * `bare` marks a header without line numbers. Its label and End of File flag can select a site.
+ * @typedef {{ hint: number, ops: Operation[], ranges: number[][] | null, bare?: boolean, label?: string, atEnd?: boolean }} Hunk
+ */
 /**
  * @typedef {{
  *   path: string, section: number, hunk: number, ranges: number[][] | null,
@@ -115,7 +146,7 @@ function explain(lines, old, record) {
  * @param {string[]} lines
  * @param {Hunk[]} hunks
  * @param {boolean} unterminated
- * @param {boolean} literal
+ * @param {boolean} literal refuse comment gaps, since the patch is exact
  * @param {{path: string, section: number, blocked: boolean, hunks: HunkDecision[]}} [plan]
  * @returns {Hunk[] | null}
  */
@@ -123,13 +154,13 @@ export function anchorHunks(source, lines, hunks, unterminated, literal, plan) {
   const comments = !literal && plainSource(source, lines);
   let cursor = 0, shift = 0, missing = false;
   const checked = [];
-  if (!hunks.length) return null;
-  for (const [number, { ops, ranges }] of hunks.entries()) {
+  for (const [number, hunk] of hunks.entries()) {
+    const { ops, ranges, bare } = hunk;
     const old = ops.filter(o => o.kind !== 'add');
     const next = ops.filter(o => o.kind !== 'del');
-    if (!ops.some(o => o.kind !== 'context') || !old.length
-        || [old, next].some(side => side.slice(0, -1).some(o => o.noNewline))) {
-      throw new SyntaxError('Invalid anchored hunk');
+    // Without old rows only an empty file or its end can locate an insertion.
+    if (!old.length && !(bare && (hunk.atEnd || !lines.length))) {
+      throw new PatchError('Insertion without an anchor', { hunk: number + 1 });
     }
     /** @type {HunkDecision} */
     const record = {
@@ -142,17 +173,37 @@ export function anchorHunks(source, lines, hunks, unterminated, literal, plan) {
       record.reason = 'prior_section';
       continue;
     }
-    const hits = spans(lines, ops, unterminated, comments);
+    if (!old.length && checked.at(-1)?.ops.some(op => op.noNewline && op.kind !== 'del')) {
+      throw new PatchError('Content after the end-of-file marker', { hunk: number + 1 });
+    }
+    const limit = bare ? Infinity : 2;
+    let hits = old.length ? spans(lines, ops, unterminated, comments, limit)
+      : [{ start: lines.length, end: lines.length, ops }];
     let post = [];
-    if ([ops[0], ops.at(-1)].every(o => o.kind === 'context' && o.text.trim())
-        && (next.some(o => o.kind === 'add' && o.text.trim()) || !ops.some(o => o.kind === 'add'))
+    if ([ops[0], ops.at(-1)].every(o => o.kind === 'context' && trim(o.text))
+        && (next.some(o => o.kind === 'add' && trim(o.text)) || !ops.some(o => o.kind === 'add'))
         && (old.length !== next.length || old.some((o, i) => o.text !== next[i].text
           || !!o.noNewline !== !!next[i].noNewline))) {
-      post = spans(lines, next.map(o => ({ ...o, kind: 'context' })), unterminated, false);
+      post = spans(lines, next.map(o => ({ ...o, kind: 'context' })), unterminated, false, limit);
+    }
+    if (bare && old.length) {
+      const sites = [...hits, ...post];
+      const ahead = sites.filter(site => site.start >= cursor);
+      const kept = new Set(narrowSites(ahead.length ? ahead : sites, hunk, lines));
+      if (sites.length && !kept.size) {
+        if (!plan) {
+          throw new PatchError('The hunk label names a later section', { code: 'no_match', reason: 'label_mismatch', hunk: number + 1 });
+        }
+        record.reason = 'label_mismatch';
+        continue;
+      }
+      const chosen = side => side.filter(site => kept.has(site)).slice(0, 2);
+      hits = chosen(hits);
+      post = chosen(post);
     }
     record.candidates = [...hits, ...post].map(({ start, end }) => [start + 1, end - start]);
     if (record.candidates.length > 1) {
-      if (!plan) throw new SyntaxError('Ambiguous hunk');
+      if (!plan) throw new PatchError('Ambiguous hunk', { code: 'ambiguous', reason: 'ambiguous_match', hunk: number + 1 });
       record.reason = 'ambiguous_match';
       continue;
     }
@@ -170,14 +221,18 @@ export function anchorHunks(source, lines, hunks, unterminated, literal, plan) {
       const estimate = explain(lines, old, record);
       if (record.reason !== 'newline_mismatch' && gap) record.reason = 'unverified_gap';
       if (!plan) {
-        if (gap || record.reason === 'newline_mismatch') throw new SyntaxError('Unverified gap or EOF marker');
+        if (gap || record.reason === 'newline_mismatch') {
+          throw new PatchError('Unverified gap or EOF marker', { code: 'no_match', reason: record.reason, hunk: number + 1 });
+        }
         missing = true;
       }
       if (!estimate) continue;
       match = { ...estimate, ops };
     }
     if (match.start < cursor) {
-      if (!plan) throw new SyntaxError('Crossed or overlapping hunks');
+      if (!plan) {
+        throw new PatchError('Crossed or overlapping hunks', { code: 'no_match', reason: 'overlapping_hunk', hunk: number + 1 });
+      }
       record.status = 'blocked';
       record.reason = 'overlapping_hunk';
     }

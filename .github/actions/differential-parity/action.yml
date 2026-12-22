@@ -1,5 +1,5 @@
 name: Differential parity
-description: Check both Patchling implementations using the js and python checkouts
+description: Check the JavaScript, Python and Rust implementations using the js and python checkouts
 runs:
   using: composite
   steps:
@@ -11,9 +11,24 @@ runs:
         python-version: '3.11'
     - run: python -m pip install -e './python[test]'
       shell: bash
-    - name: Compare deterministic apply and smartapply fallback
+    - name: Install Rust and build the conformance driver
+      shell: bash
+      run: |
+        rustup toolchain install stable --profile minimal
+        rustup default stable
+        cargo build --release --locked --example conformance --manifest-path js/rust/Cargo.toml
+    - name: Compare all three executors and the smartapply fallback
+      if: ${{ hashFiles('python/tests/fixtures/executor-contract.json') != '' }}
       run: python js/benchmark/differential.py
       shell: bash
+    - name: Check the executor contract on both checkouts
+      if: ${{ hashFiles('python/tests/fixtures/executor-contract.json') != '' }}
+      shell: bash
+      run: |
+        cmp js/test/fixtures/executor-contract.json python/tests/fixtures/executor-contract.json
+        node --import ./js/test/setup.js --test js/test/executor-contract.test.js
+        cargo test --locked --test contract --manifest-path js/rust/Cargo.toml
+        python -m pytest -q python/tests/test_executor_contract.py
     - name: Check the anchored matcher contract on both checkouts
       if: ${{ hashFiles('python/tests/fixtures/anchored-recovery.json') != '' }}
       shell: bash
