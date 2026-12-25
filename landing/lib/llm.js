@@ -244,7 +244,7 @@ export function rejectIncompleteReason(reason, part) {
  * @param {string} [opts.apiKey]
  * @param {string} [opts.baseUrl]
  * @param {string} opts.model
- * @param {Array<object>} opts.messages
+ * @param {Array<Record<string, any>>} opts.messages
  * @param {number} [opts.maxTokens]
  * @param {number} [opts.temperature]
  * @param {number} [opts.budgetTokens] Anthropic extended-thinking budget

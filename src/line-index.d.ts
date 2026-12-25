@@ -1,24 +1,5 @@
-/**
- * Ascending sites of `block` at or after `from` and before `to`. The line which
- * failed last is tried first, so repetitive content is not compared in full at
- * every row.
- * @param {string[]} lines
- * @param {string[]} block
- * @param {number} [from]
- * @param {number} [to]
- */
-export function blockSites(lines: string[], block: string[], from?: number, to?: number): Generator<number, void, unknown>;
-/**
- * The same sites, found through an index.
- * @param {LineIndex} index
- * @param {string[]} block
- * @param {number} from
- */
-export function indexedSites(index: LineIndex, block: string[], from: number): Generator<number, void, unknown>;
 /** Line lookup for one immutable file. Each map is built on first use. */
-export class LineIndex {
-    /** @param {string[]} lines */
-    constructor(lines: string[]);
+export declare class LineIndex {
     lines: string[];
     /** @type {Map<string, number[]> | null} */
     positions: Map<string, number[]> | null;
@@ -26,6 +7,8 @@ export class LineIndex {
     bodies: Map<string, string[]> | null;
     /** @type {Map<string, number> | null} */
     labels: Map<string, number> | null;
+    /** @param {string[]} lines */
+    constructor(lines: string[]);
     /** Rows holding each distinct line, in ascending order. */
     get rows(): Map<string, number[]>;
     /** @param {string | null} text @returns {number[]} */
@@ -42,4 +25,22 @@ export class LineIndex {
      */
     starts(block: string[], slack?: number): Generator<number, void, unknown>;
 }
-export function worthIndexing(hunks: unknown[]): boolean;
+/** Building an index costs more than about a dozen searches. @param {unknown[]} hunks */
+export declare const worthIndexing: (hunks: unknown[]) => boolean;
+/**
+ * Ascending sites of `block` at or after `from` and before `to`. The line which
+ * failed last is tried first, so repetitive content is not compared in full at
+ * every row.
+ * @param {string[]} lines
+ * @param {string[]} block
+ * @param {number} [from]
+ * @param {number} [to]
+ */
+export declare function blockSites(lines: string[], block: string[], from?: number, to?: number): Generator<number, void, unknown>;
+/**
+ * The same sites, found through an index.
+ * @param {LineIndex} index
+ * @param {string[]} block
+ * @param {number} from
+ */
+export declare function indexedSites(index: LineIndex, block: string[], from: number): Generator<number, void, unknown>;

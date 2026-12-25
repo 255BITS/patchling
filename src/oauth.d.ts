@@ -1,21 +1,41 @@
 /**
+ * "Sign in with NanoGPT" — OAuth 2.0 Authorization Code flow with PKCE (S256).
+ *
+ * Reference: https://nano-gpt.com/blog/sign-in-with-nanogpt-oauth-pkce
+ *
+ * Endpoints:
+ *   register : POST https://nano-gpt.com/oauth/register
+ *   authorize: GET  https://nano-gpt.com/oauth/authorize
+ *   token    : POST https://nano-gpt.com/oauth/token
+ *
+ * The low-level functions are environment-agnostic. The high-level
+ * `beginSignIn` / `completeSignIn` helpers drive the browser redirect flow and
+ * stash the returned access token as the PATCHLING_LLM_API_KEY override so the
+ * rest of gptdiff-js can use it transparently.
+ */
+export declare const NANOGPT_ORIGIN = "https://nano-gpt.com";
+export declare const REGISTER_URL = "https://nano-gpt.com/oauth/register";
+export declare const AUTHORIZE_URL = "https://nano-gpt.com/oauth/authorize";
+export declare const TOKEN_URL = "https://nano-gpt.com/oauth/token";
+export declare const DEFAULT_SCOPE = "api.use models.read";
+/**
  * Base64url-encode an ArrayBuffer or Uint8Array (no padding).
  * @param {ArrayBuffer | Uint8Array} buffer
  * @returns {string}
  */
-export function base64UrlEncode(buffer: ArrayBuffer | Uint8Array): string;
+export declare function base64UrlEncode(buffer: ArrayBuffer | Uint8Array): string;
 /** Generate a high-entropy PKCE code verifier (base64url, 43+ chars). */
-export function generateCodeVerifier(byteLength?: number): string;
+export declare function generateCodeVerifier(byteLength?: number): string;
 /**
  * Compute the S256 code challenge for a verifier.
  * @param {string} verifier
  * @returns {Promise<string>}
  */
-export function generateCodeChallenge(verifier: string): Promise<string>;
+export declare function generateCodeChallenge(verifier: string): Promise<string>;
 /** Generate a random CSRF `state` value. */
-export function generateState(byteLength?: number): string;
+export declare function generateState(byteLength?: number): string;
 /** Generate a complete PKCE pair: `{ verifier, challenge }`. */
-export function generatePkce(): Promise<{
+export declare function generatePkce(): Promise<{
     verifier: string;
     challenge: string;
 }>;
@@ -27,7 +47,7 @@ export function generatePkce(): Promise<{
  * @param {typeof fetch} [opts.fetchImpl]
  * @returns {Promise<{ client_id: string, [k: string]: any }>}
  */
-export function registerClient({ clientName, redirectUri, fetchImpl }?: {
+export declare function registerClient({ clientName, redirectUri, fetchImpl }?: {
     clientName?: string;
     redirectUri?: string;
     fetchImpl?: typeof fetch;
@@ -45,7 +65,7 @@ export function registerClient({ clientName, redirectUri, fetchImpl }?: {
  * @param {string} opts.codeChallenge
  * @returns {string}
  */
-export function buildAuthorizeUrl({ clientId, redirectUri, scope, state, codeChallenge, }: {
+export declare function buildAuthorizeUrl({ clientId, redirectUri, scope, state, codeChallenge, }: {
     clientId: string;
     redirectUri: string;
     scope?: string;
@@ -62,7 +82,7 @@ export function buildAuthorizeUrl({ clientId, redirectUri, scope, state, codeCha
  * @param {typeof fetch} [opts.fetchImpl]
  * @returns {Promise<{ access_token: string, token_type: string, scope: string }>}
  */
-export function exchangeCodeForToken({ clientId, redirectUri, code, codeVerifier, fetchImpl, }: {
+export declare function exchangeCodeForToken({ clientId, redirectUri, code, codeVerifier, fetchImpl, }: {
     clientId: string;
     redirectUri: string;
     code: string;
@@ -84,7 +104,7 @@ export function exchangeCodeForToken({ clientId, redirectUri, code, codeVerifier
  * @param {boolean} [opts.redirect=true] navigate automatically
  * @returns {Promise<string>} the authorization URL
  */
-export function beginSignIn({ clientId, redirectUri, scope, redirect, }?: {
+export declare function beginSignIn({ clientId, redirectUri, scope, redirect, }?: {
     clientId?: string;
     redirectUri?: string;
     scope?: string;
@@ -101,12 +121,7 @@ export function beginSignIn({ clientId, redirectUri, scope, redirect, }?: {
  * @param {typeof fetch} [opts.fetchImpl]
  * @returns {Promise<string | null>} the access token, or null if no code present
  */
-export function completeSignIn({ search, fetchImpl }?: {
+export declare function completeSignIn({ search, fetchImpl }?: {
     search?: string;
     fetchImpl?: typeof fetch;
 }): Promise<string | null>;
-export const NANOGPT_ORIGIN: "https://nano-gpt.com";
-export const REGISTER_URL: "https://nano-gpt.com/oauth/register";
-export const AUTHORIZE_URL: "https://nano-gpt.com/oauth/authorize";
-export const TOKEN_URL: "https://nano-gpt.com/oauth/token";
-export const DEFAULT_SCOPE: "api.use models.read";
