@@ -169,7 +169,7 @@ function usageFrom(response) {
 
 /**
  * Build the prompt, call the LLM, and extract the unified diff from the
- * ```diff fenced blocks of the response.
+ * fenced `diff` blocks of the response.
  *
  * @param {string} systemPrompt
  * @param {string} userPrompt
@@ -265,7 +265,7 @@ export async function callLlmForDiff(systemPrompt, userPrompt, filesContent, mod
  * @param {(text: string) => void} [opts.onToken] stream callback — when
  *   provided, the LLM response is streamed and this is called once per token
  *   (content delta) as it arrives. Tokens are the raw model output (which may
- *   include prose around the ```diff block); the resolved value is still the
+ *   include prose around the fenced `diff` block); the resolved value is still the
  *   extracted diff.
  * @param {AbortSignal} [opts.signal] cancels the operation
  * @param {Function} [opts.callLlm]  injectable LLM client (for testing)
@@ -382,7 +382,7 @@ ${fileDiff}
  * @param {string} originalContent
  * @param {string} fileDiff
  * @param {string} model
- * @param {object} [opts]
+ * @param {Record<string, any>} [opts]
  * @returns {Promise<string>} the cleaned file content
  */
 export async function callLlmForApplyWithThink(filePath, originalContent, fileDiff, model, opts = {}) {

@@ -1,3 +1,10 @@
+import { generateDiff, smartapply } from './gptdiff.js';
+export type TransformRound = {
+    round: number;
+    diff: string;
+    error: string | null;
+};
+export type Verdict = boolean | string | void;
 /**
  * @typedef {{ round: number, diff: string, error: string | null }} TransformRound
  * @typedef {boolean | string | void} Verdict
@@ -17,7 +24,7 @@
  * @param {Parameters<typeof smartapply>[2]} [options.apply]
  * @returns {Promise<{ files: Record<string, string>, verified: boolean, log: TransformRound[] }>}
  */
-export function transform(files: Record<string, string>, goal: string, { verify, maxRounds, generate, apply, signal }: {
+export declare function transform(files: Record<string, string>, goal: string, { verify, maxRounds, generate, apply, signal }: {
     verify: (files: Record<string, string>) => Verdict | Promise<Verdict>;
     maxRounds?: number;
     signal?: AbortSignal;
@@ -28,11 +35,3 @@ export function transform(files: Record<string, string>, goal: string, { verify,
     verified: boolean;
     log: TransformRound[];
 }>;
-export type TransformRound = {
-    round: number;
-    diff: string;
-    error: string | null;
-};
-export type Verdict = boolean | string | void;
-import { generateDiff } from './gptdiff.js';
-import { smartapply } from './gptdiff.js';

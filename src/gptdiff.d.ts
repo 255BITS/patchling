@@ -1,4 +1,31 @@
 /**
+ * gptdiff-js core: generateDiff + smartapply.
+ *
+ * A browser-first port of the gptdiff Python package, scoped to the two main
+ * APIs. LLM access is injectable (`opts.callLlm` / `opts.callLlmForApply`) so
+ * the logic is fully unit-testable without network access.
+ */
+/**
+ * Thrown by {@link smartapply} when the patch is refused or the model rewrite
+ * fails validation. The Python package raises the same error. Provider and
+ * network errors propagate unchanged. `code` and `path` match PatchError for
+ * a local refusal, and are null for a rejected model rewrite.
+ */
+export declare class SmartApplyError extends Error {
+    /** @type {import('./patch-syntax.js').PatchErrorCode | null} */
+    code: import('./patch-syntax.js').PatchErrorCode | null;
+    /** @type {string | null} */
+    path: string | null;
+    /**
+     * @param {string} message
+     * @param {{code?: import('./patch-syntax.js').PatchErrorCode | null, path?: string | null}} [refusal]
+     */
+    constructor(message: string, { code, path }?: {
+        code?: import('./patch-syntax.js').PatchErrorCode | null;
+        path?: string | null;
+    });
+}
+/**
  * Rebuild the environment string from a `{ path: content }` map.
  *
  * Opt-in relevance filter: pass `{ decisions }` from `filterRelevant` and
@@ -20,13 +47,13 @@
  * } | Array<{ path?: string, decision?: string }>} [opts]
  * @returns {string}
  */
-export function buildEnvironment(filesDict: Record<string, string>, opts?: {
+export declare function buildEnvironment(filesDict: Record<string, string>, opts?: {
     decisions?: Array<{
         path?: string;
         decision?: string;
     }>;
     tokenBudget?: number | null;
-    onOverBudget?: "warn" | "error";
+    onOverBudget?: 'warn' | 'error';
     onTokenEstimate?: (estimatedTokens: number) => void;
 } | Array<{
     path?: string;
@@ -34,7 +61,7 @@ export function buildEnvironment(filesDict: Record<string, string>, opts?: {
 }>): string;
 /**
  * Build the prompt, call the LLM, and extract the unified diff from the
- * ```diff fenced blocks of the response.
+ * fenced `diff` blocks of the response.
  *
  * @param {string} systemPrompt
  * @param {string} userPrompt
@@ -54,7 +81,7 @@ export function buildEnvironment(filesDict: Record<string, string>, opts?: {
  * @returns {Promise<{ fullResponse: string, diff: string, promptTokens: number,
  *   completionTokens: number, totalTokens: number }>}
  */
-export function callLlmForDiff(systemPrompt: string, userPrompt: string, filesContent: string, model: string, opts?: {
+export declare function callLlmForDiff(systemPrompt: string, userPrompt: string, filesContent: string, model: string, opts?: {
     temperature?: number;
     reasoningEffort?: string | null;
     maxTokens?: number;
@@ -92,7 +119,7 @@ export function callLlmForDiff(systemPrompt: string, userPrompt: string, filesCo
  * @param {(text: string) => void} [opts.onToken] stream callback — when
  *   provided, the LLM response is streamed and this is called once per token
  *   (content delta) as it arrives. Tokens are the raw model output (which may
- *   include prose around the ```diff block); the resolved value is still the
+ *   include prose around the fenced `diff` block); the resolved value is still the
  *   extracted diff.
  * @param {AbortSignal} [opts.signal] cancels the operation
  * @param {Function} [opts.callLlm]  injectable LLM client (for testing)
@@ -102,7 +129,7 @@ export function callLlmForDiff(systemPrompt: string, userPrompt: string, filesCo
  *   cost/usage without changing the return type of this function.
  * @returns {Promise<string>} the unified diff text
  */
-export function generateDiff(environment: string, goal: string, opts?: {
+export declare function generateDiff(environment: string, goal: string, opts?: {
     model?: string;
     temperature?: number;
     reasoningEffort?: string | null;
@@ -110,7 +137,7 @@ export function generateDiff(environment: string, goal: string, opts?: {
     apiKey?: string;
     baseUrl?: string;
     openAIBackground?: {
-        completionWindow?: "soonest" | "2h" | "8h";
+        completionWindow?: 'soonest' | '2h' | '8h';
         timeoutMs?: number;
     };
     prepend?: string;
@@ -148,7 +175,7 @@ export function generateDiff(environment: string, goal: string, opts?: {
  * @param {Function} [opts.callLlm] injectable LLM client (for testing)
  * @returns {Promise<string>}
  */
-export function callLlmForApply(filePath: string, originalContent: string, fileDiff: string, model: string, opts?: {
+export declare function callLlmForApply(filePath: string, originalContent: string, fileDiff: string, model: string, opts?: {
     apiKey?: string;
     baseUrl?: string;
     windowed?: boolean;
@@ -167,10 +194,10 @@ export function callLlmForApply(filePath: string, originalContent: string, fileD
  * @param {string} originalContent
  * @param {string} fileDiff
  * @param {string} model
- * @param {object} [opts]
+ * @param {Record<string, any>} [opts]
  * @returns {Promise<string>} the cleaned file content
  */
-export function callLlmForApplyWithThink(filePath: string, originalContent: string, fileDiff: string, model: string, opts?: object): Promise<string>;
+export declare function callLlmForApplyWithThink(filePath: string, originalContent: string, fileDiff: string, model: string, opts?: Record<string, any>): Promise<string>;
 /**
  * Apply unified diffs or path-labelled Aider edit blocks to a map of file contents. Handles creations,
  * modifications, and deletions. Returns a new map (the input is not mutated).
@@ -209,7 +236,7 @@ export function callLlmForApplyWithThink(filePath: string, originalContent: stri
  * @throws {SmartApplyError} when a model rewrite is refused (see above).
  *   Provider and network errors propagate unchanged.
  */
-export function smartapply(diffText: string, files: Record<string, string>, opts?: {
+export declare function smartapply(diffText: string, files: Record<string, string>, opts?: {
     model?: string;
     apiKey?: string;
     baseUrl?: string;
@@ -222,6 +249,21 @@ export function smartapply(diffText: string, files: Record<string, string>, opts
     signal?: AbortSignal;
     callLlmForApply?: Function;
 }): Promise<Record<string, string>>;
+export type SmartApplySuccessStatus = 'clean' | 'adapted' | 'llm' | 'deleted';
+export type SmartApplyFileResult = {
+    path: string;
+    status: SmartApplySuccessStatus;
+    error: null;
+} | {
+    path: string;
+    status: 'failed';
+    error: string;
+    code?: import('./patch-syntax.js').PatchErrorCode;
+};
+export type SmartApplyDetailedResult = {
+    files: Record<string, string>;
+    results: SmartApplyFileResult[];
+};
 /**
  * @typedef {'clean' | 'adapted' | 'llm' | 'deleted'} SmartApplySuccessStatus
  * @typedef {{path: string, status: SmartApplySuccessStatus, error: null} |
@@ -237,39 +279,4 @@ export function smartapply(diffText: string, files: Record<string, string>, opts
  * @param {Parameters<typeof smartapply>[2]} [opts]
  * @returns {Promise<SmartApplyDetailedResult>}
  */
-export function smartapplyDetailed(diffText: string, files: Record<string, string>, opts?: Parameters<typeof smartapply>[2]): Promise<SmartApplyDetailedResult>;
-/**
- * Thrown by {@link smartapply} when the patch is refused or the model rewrite
- * fails validation. The Python package raises the same error. Provider and
- * network errors propagate unchanged. `code` and `path` match PatchError for
- * a local refusal, and are null for a rejected model rewrite.
- */
-export class SmartApplyError extends Error {
-    /**
-     * @param {string} message
-     * @param {{code?: import('./patch-syntax.js').PatchErrorCode | null, path?: string | null}} [refusal]
-     */
-    constructor(message: string, { code, path }?: {
-        code?: import("./patch-syntax.js").PatchErrorCode | null;
-        path?: string | null;
-    });
-    /** @type {import('./patch-syntax.js').PatchErrorCode | null} */
-    code: import("./patch-syntax.js").PatchErrorCode | null;
-    /** @type {string | null} */
-    path: string | null;
-}
-export type SmartApplySuccessStatus = "clean" | "adapted" | "llm" | "deleted";
-export type SmartApplyFileResult = {
-    path: string;
-    status: SmartApplySuccessStatus;
-    error: null;
-} | {
-    path: string;
-    status: "failed";
-    error: string;
-    code?: import("./patch-syntax.js").PatchErrorCode;
-};
-export type SmartApplyDetailedResult = {
-    files: Record<string, string>;
-    results: SmartApplyFileResult[];
-};
+export declare function smartapplyDetailed(diffText: string, files: Record<string, string>, opts?: Parameters<typeof smartapply>[2]): Promise<SmartApplyDetailedResult>;
