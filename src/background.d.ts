@@ -4,4 +4,4 @@
  * @param {Parameters<typeof import('./gptdiff.js').generateDiff>[2]} opts
  * @returns {Function}
  */
-export function backgroundClient(opts: Parameters<typeof import("./gptdiff.js").generateDiff>[2]): Function;
+export declare function backgroundClient(opts: Parameters<typeof import('./gptdiff.js').generateDiff>[2]): Function;

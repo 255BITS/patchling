@@ -1,3 +1,5 @@
+/** Match against one immutable section input. Never use header proximity as evidence. */
+import { LineIndex } from './line-index.js';
 /**
  * The changed part of a site, without the context rows around it. In a site of
  * the finished edit, the last added rows count as the point they were added at.
@@ -5,7 +7,7 @@
  * @param {{start: number, end: number}} site
  * @param {boolean} [finished]
  */
-export function changedRows(ops: Operation[], { start, end }: {
+export declare function changedRows(ops: Operation[], { start, end }: {
     start: number;
     end: number;
 }, finished?: boolean): {
@@ -25,7 +27,7 @@ export function changedRows(ops: Operation[], { start, end }: {
  * @param {LineIndex} index
  * @returns {Site[]}
  */
-export function narrowSites<Site extends {
+export declare function narrowSites<Site extends {
     start: number;
     end: number;
     from?: number;
@@ -34,43 +36,11 @@ export function narrowSites<Site extends {
     label?: string;
     atEnd?: boolean;
 }, index: LineIndex): Site[];
-/** @typedef {{ kind: string, text: string, noNewline?: boolean }} Operation */
-/**
- * `bare` marks a header without line numbers. Its label and End of File flag can select a site.
- * @typedef {{ hint: number, ops: Operation[], ranges: number[][] | null, bare?: boolean, label?: string, atEnd?: boolean }} Hunk
- */
-/**
- * @typedef {{
- *   path: string, section: number, hunk: number, ranges: number[][] | null,
- *   status: string, method: string | null, reason: string | null, candidates: number[][],
- *   counts: number[], source?: number[], staged?: number[], source_line?: number, column?: number
- * }} HunkDecision
- */
-/**
- * A plan stages independently matched hunks. Without a plan the smart
- * caller gets all hunks or a refusal, never a partial replacement.
- * @param {string} source
- * @param {string[]} lines
- * @param {Hunk[]} hunks
- * @param {boolean} unterminated
- * @param {boolean} literal refuse comment gaps, since the patch is exact
- * @param {{path: string, section: number, blocked: boolean, hunks: HunkDecision[]}} [plan]
- * @returns {Hunk[] | null}
- */
-export function anchorHunks(source: string, lines: string[], hunks: Hunk[], unterminated: boolean, literal: boolean, plan?: {
-    path: string;
-    section: number;
-    blocked: boolean;
-    hunks: HunkDecision[];
-}): Hunk[] | null;
 export type Operation = {
     kind: string;
     text: string;
     noNewline?: boolean;
 };
-/**
- * `bare` marks a header without line numbers. Its label and End of File flag can select a site.
- */
 export type Hunk = {
     hint: number;
     ops: Operation[];
@@ -94,4 +64,32 @@ export type HunkDecision = {
     source_line?: number;
     column?: number;
 };
-import { LineIndex } from './line-index.js';
+/** @typedef {{ kind: string, text: string, noNewline?: boolean }} Operation */
+/**
+ * `bare` marks a header without line numbers. Its label and End of File flag can select a site.
+ * @typedef {{ hint: number, ops: Operation[], ranges: number[][] | null, bare?: boolean, label?: string, atEnd?: boolean }} Hunk
+ */
+/**
+ * @typedef {{
+ *   path: string, section: number, hunk: number, ranges: number[][] | null,
+ *   status: string, method: string | null, reason: string | null, candidates: number[][],
+ *   counts: number[], source?: number[], staged?: number[], source_line?: number, column?: number
+ * }} HunkDecision
+ */
+/**
+ * A plan stages independently matched hunks. Without a plan the smart
+ * caller gets all hunks or a refusal, never a partial replacement.
+ * @param {string} source
+ * @param {string[]} lines
+ * @param {Hunk[]} hunks
+ * @param {boolean} unterminated
+ * @param {boolean} literal refuse comment gaps, since the patch is exact
+ * @param {{path: string, section: number, blocked: boolean, hunks: HunkDecision[]}} [plan]
+ * @returns {Hunk[] | null}
+ */
+export declare function anchorHunks(source: string, lines: string[], hunks: Hunk[], unterminated: boolean, literal: boolean, plan?: {
+    path: string;
+    section: number;
+    blocked: boolean;
+    hunks: HunkDecision[];
+}): Hunk[] | null;
