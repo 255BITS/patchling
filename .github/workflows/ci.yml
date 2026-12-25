@@ -16,14 +16,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: ["22.23.4", "24.22.1", "26.12.1"]
+        node: ["22.23.4", "24.22.1", "26.12.1", "26.15.1"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # npm test compares package.json to vX.Y.Z tags. A depth-1 checkout
           # does not fetch them, so a released 0.3.0 looks unreleased.
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node }}
       - run: npm test
@@ -34,10 +34,10 @@ jobs:
     name: Benchmark (deterministic apply)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: "24.22.1"
+          node-version: "26.15.1"
       - run: node benchmark/run.js
       - run: node benchmark/run.js --smart --reviewed
       - run: node examples/review.mjs
@@ -50,7 +50,7 @@ jobs:
       run:
         working-directory: rust
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
@@ -65,7 +65,7 @@ jobs:
     name: Version and changelog
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Pushed tag matches package.json
@@ -84,12 +84,12 @@ jobs:
     outputs:
       version: ${{ steps.registry.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: "24.22.1"
+          node-version: "26.15.1"
       - name: Check whether this exact version exists
         id: registry
         run: |
@@ -116,7 +116,7 @@ jobs:
       - name: Pack the tested source
         if: steps.registry.outputs.version != ''
         run: npm pack --ignore-scripts
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: steps.registry.outputs.version != ''
         with:
           name: npm-distribution
@@ -138,11 +138,11 @@ jobs:
     permissions:
       id-token: write
     steps:
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: "24.22.1"
+          node-version: "26.15.1"
           registry-url: https://registry.npmjs.org
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: npm-distribution
       - name: Publish the tested tarball with Trusted Publishing
