@@ -660,6 +660,16 @@ The codes are `invalid_patch`, `unsafe_path`, `missing_file`, `already_exists`,
 - **Dependency injection** replaces Python's `monkeypatch`: pass `callLlm` / `callLlmForApply` to test without a network.
 - **`fetch` + Web Crypto** replace `openai`/`requests`/`tiktoken`. Relevance token counts use the same characters/4 estimate Python uses when tiktoken is absent. A disk-backed `RelevanceCache` is Node-only; the browser keeps the in-memory cache.
 
+## Integration help
+
+To report a bug, [open an issue](https://github.com/255BITS/patchling/issues)
+with a small example of the original text, the patch and the expected result.
+
+[255labs offers paid integration help](https://255labs.xyz/consulting/ai/ai-agents.html?project=patchling#contact)
+for teams building coding agents. For example, a review step can preview edits
+with `planAnchored`, show unresolved hunks and run `applyAnchored` on the same
+input once the patch is resolved and approved.
+
 ## License
 
 MIT
