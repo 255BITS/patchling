@@ -10,6 +10,14 @@ Turn a goal into a unified diff, inspect the proposal, then apply it to a map of
 
 [Build a game that improves with each run](https://gptdiff.255labs.xyz/examples/saltmere/). Follow a battle clip and flow diagram, then [try two short scripts](https://github.com/255BITS/patchling-saltmere/tree/main/mini). The first defines a game. The second uses the last playtest to improve a copy. Compare two endings from the same starting point, then [explore the full source](https://github.com/255BITS/patchling-saltmere).
 
+## Use cases
+
+Each of these pages started as one sentence. A model wrote diffs for the training data, the network and the page. Patchling applied them, and a check tested each result. [See what each one is for](docs/use-cases.md) or [run the example](https://github.com/255BITS/patchling-examples/tree/master/particlegan).
+
+| [Moving water for a game level](docs/use-cases.md#moving-water-for-a-game-level) | [Floor tiles for a dungeon](docs/use-cases.md#floor-tiles-for-a-dungeon) | [Firelight for a night scene](docs/use-cases.md#firelight-for-a-night-scene) |
+| --- | --- | --- |
+| ![A 3D water surface with sliders and export buttons](docs/images/particlegan-ocean.webp) | ![Mossy stone tiles with sliders and save buttons](docs/images/particlegan-moss.webp) | ![A glowing pool of firelight with sliders and a download button](docs/images/particlegan-campfire.webp) |
+
 ## Choose a runtime
 
 | Runtime | Start here | What you get |
