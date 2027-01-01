@@ -75,12 +75,13 @@ and [Rust](https://github.com/255BITS/patchling/blob/main/rust/README.md#replay-
 | Unified diff | [Git or plain headers](#file-headers). `@@ -a,b +c,d @@` or a bare `@@`, but not one range alone. |
 | Envelope | `*** Begin Patch` to `*** End Patch` with `Add File`, `Update File` and `Delete File`. No `Move to`. |
 | SEARCH/REPLACE | A [path line](#path-lines), then one or more blocks. An exact match wins. Otherwise a uniform indentation shift and trailing blanks are allowed. An empty SEARCH fills a missing or empty file. |
-| Whole file | A [path line](#path-lines), then a code fence. It replaces the file with the text between the fences. |
+| Whole file | A [path line](#path-lines), then a code fence. It replaces the file with the text between the fences. [A diff](#a-path-above-a-diff) is never such a text, except for a patch file. |
 
 Text above the first patch header and ordinary text after a complete numbered
 hunk are ignored. So are mail signatures. Diff fences are unwrapped. They have to be closed. A patch in a
-fence for another language, such as `` ```python ``, is an example, also inside another fence. An edit
-outside the fences, or two kinds of edit in one reply, is `invalid_patch`. So is
+fence for another language, such as `` ```python ``, is an example, also inside another fence, unless a
+[path line](#a-path-above-a-diff) is above it. An edit outside the fences, or two kinds of edit in one reply, is
+`invalid_patch`. That includes a hunk above the first file header, and a `-` row above a `+` row beside a fenced diff. So is
 a whole file above or below a patch, and a NUL character anywhere. One leading
 byte order mark is dropped.
 
@@ -120,6 +121,28 @@ A line that ends in `:`, starts with `<` or contains `://` never does. Up to
 three closing `*` or backticks do not count. **So `my notes.txt` without
 backticks and `src/a.js:` are prose, and a fence below them is an example.**
 
+### A path above a diff
+
+Models often name the file in the line above a diff, with or without file headers.
+
+- A fence holds a diff if its language is `diff` or `patch`, or if its text starts with file headers or with `@@`.
+  **Such a text is never written into the file that the line names.** With file headers, it edits the file in the headers.
+- If the line and the headers name different files, the reply is `invalid_patch`. A shorter path agrees with a longer one
+  that ends in it, such as `a.js` and `src/a.js`. So does a word without a dot, a slash or backticks, such as `Patch`.
+- **A hunk without file headers belongs to the file that the nearest line above it names.** The line can stand above the fence,
+  directly above the `@@` or in the info string. These forms count, also with a colon, with bold text or in a heading:
+  `` `src/a.js` ``, `src/a.js`, `File: src/a.js`, `In src/a.js:`, `Index: src/a.js`, `*** Update File: src/a.js`, and only one of
+  the lines `--- a/src/a.js` and `+++ b/src/a.js`. Blank lines and a sentence may follow.
+- The map must have that file. If it does not, or if the last sentence above the hunk speaks of another file,
+  as in ``Now `b.js`:``, the reply is `invalid_patch`.
+- A line with the name of another file below a complete hunk starts an edit of that file. It is not a row of the hunk.
+- Without such a line, a hunk without file headers is `invalid_patch`. In the functions that are not portable, a second diff fence
+  without a name continues the file above it.
+- A path that ends in `.diff`, `.patch` or `.rej` can get a diff as its text. Above a `diff` or `patch` fence with
+  file headers, the line must then be in backticks. If the headers name
+  the patch file itself, they edit it. If the file exists and the fence starts with `@@`, both are possible, and the reply is `invalid_patch`.
+- A diff fence below a path that holds no hunk is `invalid_patch`.
+
 ### Operations
 
 | Operation | Rules |
@@ -140,8 +163,14 @@ line it replaces. An inserted line takes the ending of the line above it, or of
 the first line at the top of the file. A new last line ends with a line break
 unless the patch marks it with `\ No newline at end of file`.
 
-A patch whose lines end in LF, in a section with an `index` line, or a patch with
-mixed line endings treats a carriage return in a hunk as data. The endings must then match too.
+If every line of the file ends the same way, the line endings in a patch say nothing. Hunks and rows can have LF or CRLF in
+any mixture, and added lines get the ending of the file. There are two exceptions, in which a carriage return in a hunk is data:
+
+- A hunk removes a row and adds the same row with another ending.
+- The section has an `index` line, and every old row still ends like the file. Without an old row, the added rows are taken as they are.
+
+If the file has mixed line endings or none, a carriage return in a hunk is data in a section with an `index` line whose lines
+end in LF, and in a patch with mixed line endings. The endings must then match too. So is a carriage return that is not at the end of a row.
 One at the end of a line above the first hunk is ignored.
 
 ### Incomplete replies
@@ -198,6 +227,10 @@ section for the same file reads the earlier result. For each update hunk:
    final line break. A hunk with a marked added row must end at the last line. Either marker can
    select the last of several copies, whatever the line number says. A hunk with a marker that
    fits no copy is refused, even if its rows occur once.
+
+8. Blank context rows at the end of a hunk can be past the end of the file. Models copy them from the prompt. They are left out
+   if the hunk fits nowhere with them, and the other old rows end exactly at the last line and occur once. Anywhere else, and
+   for `+` and `-` rows, they count.
 
 **Missing context is not noticed if the remaining rows fit one place.** Added lines go directly
 next to the rows beside them. If a model leaves out a context row there, they land one line off.
@@ -301,7 +334,7 @@ Each record has the fields below. Numbers start at one and a range is
 | `counts` | Actual old and new row counts, including retained comments |
 | `candidates` | Matching ranges, with lines that are [already there](#matching), or [estimates](#estimates) if nothing matches. Not a full list. |
 | `status` | `matched`, `satisfied` (already applied), `pending`, or `blocked` for the reasons `prior_section` and `overlapping_hunk` |
-| `method` | `exact`, `comment_gap`, `postimage` or null |
+| `method` | `exact`, `comment_gap`, `trailing_blank` for [rule 8](#matching), `postimage` or null |
 | `reason` | Why it is unresolved, or null |
 | `source`, `staged` | Verified range in the source, and range in the result or staged text |
 | `source_line`, `column` | First difference from the closest place |
@@ -345,6 +378,9 @@ These differ on purpose. Do not swap one for another without reading this.
   Without a line number, a correct marker on the last old or last added row selects that copy, unless the
   label rules it out. In Rust only one on an old row does. In `applyDiff` and `smartapply`, a marker on the last old
   row also selects it if the file lacks a final line break and the line number names no copy.
+- A numbered hunk must not go back in the file. If its line number names its own rows above the end of the hunk before it, the
+  strict functions and Rust refuse the edit as `ambiguous` instead of taking a later copy. Nor does `smartapply`
+  take that copy. It asks the model or refuses, but it accepts two hunks that only share unchanged rows if the order is clear.
 - If the old rows occur once, Rust refuses a wrong marker. The others ignore it.
 - A marker on the last old row of a file with a final line break is wrong. In JavaScript and Python the
   file then keeps that line break, even if the last added row is marked too. Only a marked pair with
@@ -365,6 +401,10 @@ These differ on purpose. Do not swap one for another without reading this.
   counts on its own: `size`, `.size`, `size:`, `size=` and `"size"` can change or stay independently. An added row
   takes a new name only if the old rows at that place show it for that use. If they do not settle the name or
   the place, the model is asked. Its reply must then have the names that are settled.
+- The looser repairs refuse a hunk whose context contradicts the place: a quoted row above the edit is in the file once, above the
+  place, and its block ends before it. Another quoted row near the place outweighs that. A quoted row that the file does not have says nothing, so
+  [an edit of another function](alternatives.md#context-from-another-function) is still possible.
+- An insertion next to a row that changed in the file is placed only if the row on its other side is still there.
 - The looser repairs never use the line number to choose a place. If it names another place that resembles the old rows,
   the model is asked, since the rows that fit can be a copy.
 - With that option, an end-of-file marker on an added row does not select one of several copies. A hunk with one is
@@ -400,9 +440,10 @@ The result has `files`, `hunks` and `refusedPatch` (`refused_patch` in Python).
   An edit that was cut off stays cut off. An unreadable reply is returned as it is.
 - **Correct a refused hunk before you apply it again.** One that was outside the fences or that an earlier hunk ruled out
   can fit without a correction.
-- If the map has only one file, a hunk that names no file belongs to it, unless the hunk only adds lines. A single
-  `--- a/x` or `+++ b/x` line, an `Index:` line, a path line such as `**x.js**` and the file of the edits above all count as a
+- If the map has only one file, a hunk that names no file belongs to it, unless the hunk only adds lines. A
+  [line above the hunk](#a-path-above-a-diff) and the file of the edits above count as a
   name. If that is another file, the hunk is refused as `no_file_header`.
+- If the line above and the file headers name different files, the hunks are refused as `unsupported_section`.
 - Hunks for a file are matched against its text before the section, and never change the same line. Each section sees the
   result of the one before.
 - A hunk that repeats an earlier one of its section is `already_there`. An insertion next to another change is refused
@@ -435,8 +476,7 @@ needs another one, its reason is `not_accepted`, and `method` and `places` tell 
 
 The places come from the same rules as in `smartapply`, without the model. Some checks are stricter.
 An edit block and an insertion that only its line number can place are refused too if their lines may already be there.
-So is a file section without a hunk. A fence below a path line is no whole file if it holds a diff, unless the path
-ends in `.diff`, `.patch` or `.rej`. A byte order mark stays at the start of the file.
+So is a file section without a hunk. A byte order mark stays at the start of the file.
 
 The reasons are those of a [plan](#plans), except `prior_section`, and these:
 
@@ -582,7 +622,11 @@ Then add a row and change all three implementations together.
 | `P9`, `P10`, `P11` | ASCII blanks and digits, byte order marks, carriage returns |
 | `P16` | Rows that start with `++` |
 | `P17` | Replies that are cut off or leave text out |
+| `P18` | Lines that name the file of a diff |
+| `P19` | Edits beside a patch, which would be lost |
+| `P20` | Mixed line endings in a patch for a file with one line ending |
 | `M1`, `M2` | End-of-file markers, labels and bare `@@` |
 | `M3`, `M4`, `M5` | Line numbers, insertions, comment gaps |
 | `M6`, `M7` | Several failures in one file, carriage return as data |
+| `M8`, `M9` | Hunks out of order, blank rows past the end of the file |
 | `S1`, `S2`, `S3` | Unsafe paths, accepted unusual paths, `.git` |

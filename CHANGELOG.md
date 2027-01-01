@@ -11,6 +11,17 @@
 - **All functions in JavaScript, Python and Rust refuse [incomplete replies](docs/executor-contract.md#incomplete-replies) as `invalid_patch`:**
   - A patch that stops in the middle of an edit: a diff fence that is never closed, or a last hunk that has no change left, or that ends in a `+` or `-` line and does not lack the same number of old and new lines. Most miscounted patches still apply. One is refused if its last hunk ends in a `+` or `-` line and its header counts one added line too many.
   - A whole-file block for an existing file with a line in place of code, such as `// ... rest of the file unchanged ...`, `// existing imports` or a bare `...`. It used to replace the file.
+- **A diff below a path in backticks no longer replaces the file with the text of the diff.** This happened when the path stood alone on the line above a `` ```diff `` fence, and it was reported as a success. The diff is now applied. If the line and the file headers name different files, the reply is refused as `invalid_patch`. Only a `.diff`, `.patch` or `.rej` file can get a diff as its text. In Rust too. [The rules](docs/executor-contract.md#a-path-above-a-diff)
+- A hunk without file headers edits the file that the line above it names, in every function. `smartapply` and `applyDiff` used to return the files unchanged without an error. They also applied a hunk below the name of a second file to the first file. Without a usable name, the hunk is refused as `invalid_patch`.
+- `smartapply` and `applyDiff` refuse a reply that has edits beside the patch: a hunk above the first file header, or changed rows without `@@` outside the fences. They used to ignore them and report success.
+- A `+++ b/other` line below a complete hunk starts an edit of that file. It used to be inserted as a line of code.
+- `smartapply` and `applyPartial` refuse more edits that fit the wrong place:
+  - The diff quotes [another function](docs/alternatives.md#context-from-another-function) that is in the file, above the place.
+  - The line next to an insertion has changed, so that the order of the two is unclear.
+- `smartapply` and `applyDiff` refuse numbered hunks that are out of order. They could edit a later copy of the same lines.
+- **Line endings in a patch no longer matter if every line of the file ends the same way.** Hunks can mix LF and CRLF, and added lines get the ending of the file. `applyAnchored` and `applyDiff` used to refuse such patches, and `smartapply` could add LF lines to a CRLF file. Files with mixed endings keep the [stricter rule](docs/executor-contract.md).
+- `applyAnchored` and `applyDiff` accept blank context lines past the end of the file, which models copy from the prompt. A plan reports the method `trailing_blank`.
+- A line inserted at the top of a file goes below its byte order mark.
 - `smartapply` follows a renamed name only if the old lines at that place show it. It looks at each use on its own, so a key, a keyword argument or a property can keep the old name. One stale context line no longer renames correct new lines, and an insertion below a renamed line no longer lands above it. More edits of renamed code apply without a model. If the lines do not settle a name, the model is asked.
 - `smartapply` accepts a model reply that follows a renamed name, and refuses one with the old name where the file settles the new one.
 - `smartapply` asks the model if the line number names another place that resembles the old lines. It used to edit the copy that fits.
