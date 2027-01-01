@@ -1,4 +1,5 @@
-"""Seeded proposals for differential.py: edits in every supported format, then damage.
+"""Seeded proposals for differential.py: edits in every supported format, then damage,
+and edits of code that has changed since.
 
 The same seed always gives the same case. A case is a file map and a patch. It has
 no expected result, since only agreement between the runtimes is under test.
@@ -8,6 +9,7 @@ import difflib
 import json
 from pathlib import Path
 import random
+import re
 
 
 FIXTURES = Path(__file__).resolve().parent.parent / "test" / "fixtures"
@@ -25,6 +27,11 @@ LABELS = ["src/b.js", "app/[id]/page.tsx", "$lib/a.ts", "~/a.sh", "a=b.js", "src
           "my notes.txt", "### src/a.js", "**src/a.js**", "**`src/a.js`**", "- a/b.js", "`src/a.js`:", "Change src/a.js:", "See src/a.js.",
           "Usage", "</summary>", "https://example.com/a.js", "src/a.js ", "1.5", "a.1b", "a.b\u00e9", ""]
 INFOS = ["", "", "", "js", "diff", "js src/b.js", "js app/[id]/page.tsx", 'js title="src/a.js"', "js title=src/a.js", "js {1,3}", "a.b", "text my dir/a.js"]
+# Names and rows of the code in stale cases. The matcher reads names, lengths and repeated rows.
+NAMES = ["user", "uid", "total", "count", "item", "items", "config", "cfg", "data", "self.cache", "ctx.user", "$row", "id", "a", "b2",
+         "maxRetries", "MAX_RETRIES", "größe", "x" * 1030]
+ROWS = ["  const {0} = load({1});", "  if ({0} > {1}) return {0};", "  {0}.push({1});", "  send({0}, '{1}');", "  {0} += 1;", "  {0} = {1}",
+        "  return {0};", "  // Use {0} here.", "  log(\"{0}\", {1}, {2});", "  }}", "", "  done();", "  {0}({1}, {1}) // {2}"]
 ENDINGS = ["\n"] * 7 + ["\r\n"] * 2 + ["\r"]
 
 
@@ -196,6 +203,56 @@ def mutated_fixture(r, seeds):
     return {"original": files, "diff": "\n".join(lines)}
 
 
+def function(r, names):
+    rows = [r.choice(ROWS).format(*r.choices(names, k=3)) for _ in range(r.randint(2, 7))]
+    return [f"function {r.choice(names)}({r.choice(names)}) {{", *rows, "}", ""]
+
+
+def renamed(r, lines, names):
+    """Rename one or two names, everywhere or from some row on."""
+    for old in r.sample(names, r.choice([1, 1, 2])):
+        new = r.choice([old + "2", "new" + old, r.choice(NAMES)])
+        word = re.compile(rf"(?<![\w$]){re.escape(old)}(?![\w$])")
+        start = r.choice([0, 0, 0, r.randint(0, len(lines))])
+        lines = [word.sub(lambda _: new, line) if i >= start else line for i, line in enumerate(lines)]
+    return lines
+
+
+def stale_case(r):
+    """A patch for code that has changed since: new names, other context, copies and wrong line numbers."""
+    names = r.sample(NAMES, 5)
+    old = [row for _ in range(r.randint(1, 4)) for row in function(r, names)]
+    new = list(old)
+    for _ in range(r.choice([1, 1, 1, 2])):
+        i = r.randrange(len(new))
+        rows = [r.choice(ROWS).format(*r.choices(names, k=3)) for _ in range(r.randint(1, 2))]
+        new[i:i + r.choice([0, 1, 1, 2])] = rows if r.random() < .85 else []
+    current = list(new if r.random() < .1 else old)
+    if r.random() < .5:
+        current = renamed(r, current, names)
+    if r.random() < .3:
+        # A copy, which may differ in its names.
+        i = r.randrange(len(current) + 1)
+        copy = current[i:i + r.randint(2, 9)]
+        current[i:i] = renamed(r, copy, names) if r.random() < .3 else copy
+    for _ in range(r.choice([0, 0, 1, 1, 2, 3])):
+        i = r.randrange(len(current) + 1)
+        row = r.choice(ROWS).format(*r.choices(names, k=3))
+        current[i:i + r.choice([0, 1])] = [row] if r.random() < .8 else []
+    terminated = r.random() < .95
+    sections = hunks(r, old, new, terminated)
+    if r.random() < .25:
+        shift = r.choice([-3, -1, 1, 4, 40])
+        sections = [[re.sub(r"\d+(?=,)", lambda n: str(max(1, int(n[0]) + shift)), head), *rows] for head, *rows in sections]
+    rows = [row for section in sections for row in section]
+    if r.random() < .1:
+        rows = damaged(r, rows)
+    path = r.choice(PATHS)
+    rows = [f"--- a/{path}", f"+++ b/{path}", *rows]
+    return {"original": {path: joined(r, current, r.choice([*ENDINGS, None]), terminated)},
+            "diff": joined(r, rows, r.choice([*ENDINGS, *ENDINGS, None]))}
+
+
 def load_seeds():
     return json.loads((FIXTURES / "executor-contract.json").read_bytes())["cases"]
 
@@ -204,6 +261,8 @@ def case(seed, seeds):
     r = random.Random(seed)
     if r.random() < .3:
         return mutated_fixture(r, seeds)
+    if r.random() < .4:
+        return stale_case(r)
     files = {}
     render = r.choice([unified, unified, unified, envelope, blocks])
     sections = []

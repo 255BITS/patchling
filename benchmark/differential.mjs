@@ -26,6 +26,24 @@ async function smart({ name, original, diff, refused }) {
   }
 }
 
+// A generated case can fail in any way. Keep the stable part of each outcome.
+async function outcome({ original, diff }, options) {
+  const fallback = [];
+  const callLlmForApply = path => {
+    fallback.push(path);
+    throw new Error('differential test reached the model');
+  };
+  try {
+    const { files, results } = await smartapplyDetailed(diff, original, { ...options, callLlmForApply });
+    const outcomes = Object.create(null);
+    for (const { path, status, code } of results) outcomes[path] = code ?? status;
+    return { files, outcomes, fallback };
+  } catch (error) {
+    if (error instanceof SmartApplyError) return { code: error.code, path: error.path ?? null };
+    throw error;
+  }
+}
+
 function anchored(run) {
   try {
     return run();
@@ -55,6 +73,10 @@ for (const example of JSON.parse(readFileSync(0, 'utf8'))) {
   }
   results.push({
     ...(example.smart && { smart: await smart(example) }),
+    ...(example.generated && {
+      smart: await outcome(example, {}),
+      careful: await outcome(example, { anchoredContext: true }),
+    }),
     applied: anchored(() => ({ files: applyAnchored(diff, original) })),
     planned: anchored(() => planAnchored(diff, original)),
   });

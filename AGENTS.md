@@ -20,7 +20,7 @@ instead of copying it.
 
 | Path | Role |
 | --- | --- |
-| `src/applydiff.js` | Unified diffs and envelopes: parse, check operations, apply. `applyAnchored`, `planAnchored`, `applyDiff` |
+| `src/applydiff.js` | Unified diffs and envelopes: parse, check operations, apply, match changed context and names. `applyAnchored`, `planAnchored`, `applyDiff` |
 | `src/anchored.js` | Anchored matcher, labels, hunk reasons |
 | `src/line-index.js` | Row index used when a patch has many hunks |
 | `src/editblocks.js` | SEARCH/REPLACE and whole-file blocks |
@@ -35,6 +35,7 @@ instead of copying it.
 | `rust/src/blocks.rs`, `rust/src/paths.rs` | Rust edit blocks, envelopes and paths |
 | `test/fixtures/` | Cases shared by the languages |
 | `benchmark/differential.py` | Compares all three executors |
+| `benchmark/stale.js` | Counts right, refused and wrong edits of changed code. CI fails if more go wrong |
 | `benchmark/speed.py` | Times all three executors on the same patches |
 | `landing/` | patchling.app, deployed as is ([deploy guide](docs/deploy.md)) |
 
@@ -53,6 +54,7 @@ cargo test --locked --all-features --manifest-path rust/Cargo.toml
 cargo fmt --check --manifest-path rust/Cargo.toml
 cargo clippy --locked --all-targets --all-features --manifest-path rust/Cargo.toml -- -D warnings
 python benchmark/differential.py
+node benchmark/stale.js
 ```
 
 `npm test` takes about two minutes and needs a Git checkout with tags. The

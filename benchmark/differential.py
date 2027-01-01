@@ -1,4 +1,7 @@
-"""Compare the checked-out Python package with the JS and Rust implementations beside this file."""
+"""Compare the checked-out Python package with the JS and Rust implementations beside this file.
+
+smartapply runs on every case too, in JavaScript and Python. Its model requests are intercepted.
+"""
 
 import argparse
 import difflib
@@ -64,7 +67,7 @@ def cases():
                 "name": f"{fixture.name}/{row['id']}",
                 "original": original,
                 "diff": row["diff"],
-                "refused": row.get("refused", False),
+                "refused": row.get("refused", "code" in row),
             }
 
 
@@ -101,6 +104,23 @@ def smart(example):
     return {"files": result.files, "outcomes": outcomes, "fallback": sorted(fallback)}
 
 
+def outcome(example, **options):
+    """Keep the stable part of whatever a generated case does."""
+    fallback = []
+
+    def stop_at_model(path, *args, **kwargs):
+        fallback.append(path)
+        raise RuntimeError("differential test reached the model")
+
+    with patch("patchling.core.call_llm_for_apply_with_think_tool_available", stop_at_model):
+        try:
+            result = smartapply_detailed(example["diff"], example["original"], **options)
+        except SmartApplyError as exc:
+            return {"code": exc.code, "path": exc.path}
+    return {"files": result.files, "outcomes": {r.path: r.code or r.status for r in result.results},
+            "fallback": sorted(fallback)}
+
+
 def anchored(call):
     try:
         return call()
@@ -116,6 +136,8 @@ def evaluate(example):
         return {"files": plan.files, "staged": plan.staged, "pending": plan.pending, "hunks": plan.hunks}
 
     result = {"smart": smart(example)} if example.get("smart") else {}
+    if example.get("generated"):
+        result = {"smart": outcome(example), "careful": outcome(example, anchored_context=True)}
     return {**result, "applied": anchored(lambda: {"files": apply_anchored(diff, original)}),
             "planned": anchored(planned)}
 
@@ -175,7 +197,7 @@ def main():
     examples = [{"smart": True, **example} for example in cases()] + list(contract())
     fixed = len(examples)
     for i, example in enumerate(patch_cases.generate(args.cases, args.seed)):
-        examples.append({"name": f"generated/{args.seed}/{i}", **example})
+        examples.append({"name": f"generated/{args.seed}/{i}", "generated": True, **example})
 
     js = runtime(["node", str(BENCHMARK / "differential.mjs")], examples)
     rust = runtime(RUST, examples)
@@ -185,12 +207,14 @@ def main():
         failed = unexpected(example, py_result)
         if failed:
             print(f"Unexpected outcome in {example['name']!r}: {py_result!r}")
-        if "smart" in js_result:
-            js_smart, py_smart = js_result["smart"], py_result["smart"]
-            js_smart["fallback"].sort()  # Ignore completion order of concurrent file jobs.
+        for kind, label in (("smart", "smartapply"), ("careful", "anchored smartapply")):
+            if kind not in js_result:
+                continue
+            js_smart = js_result[kind]
+            js_smart.get("fallback", []).sort()  # Ignore completion order of concurrent file jobs.
             file_patches += len(js_smart.get("outcomes", {}))
-            fallbacks += len(js_smart["fallback"])
-            failed |= report(f"smartapply of {example['name']!r}", {"JS": js_smart, "Python": py_smart})
+            fallbacks += len(js_smart.get("fallback", []))
+            failed |= report(f"{label} of {example['name']!r}", {"JS": js_smart, "Python": py_result[kind]})
         accepted += "files" in js_result["applied"]
         for kind in ("applied", "planned"):
             outcomes = {"JS": js_result[kind], "Python": py_result[kind], "Rust": rust_result[kind]}
@@ -200,7 +224,7 @@ def main():
             failed |= report(f"{kind} path of {example['name']!r}", paths)
         if failed:
             failures += 1
-            if "smart" not in js_result:
+            if example.get("generated"):
                 print("Input:", json.dumps({"original": example["original"], "diff": example["diff"]}))
     print(f"{fixed} fixed and {len(examples) - fixed} generated cases, {accepted} applied anchored, "
           f"{file_patches} smart file patches, {fallbacks} JS smartapply fallbacks, {failures} divergent cases")
