@@ -2,8 +2,8 @@
 
 One patch executor in three languages. It applies diffs from people or language
 models to a map of text files and refuses when it is unsure. This repository
-holds JavaScript (`src/`, npm package `patchling`) and Rust (`rust/`, source
-only). Python lives in [patchling-py](https://github.com/255BITS/patchling-py).
+holds JavaScript (`src/`, npm package `patchling`) and Rust (`rust/`, crate
+`patchling`). Python lives in [patchling-py](https://github.com/255BITS/patchling-py).
 
 ## Which function to call
 
@@ -40,6 +40,7 @@ instead of copying it.
 | `benchmark/differential.py` | Compares all three executors |
 | `benchmark/stale.js` | Counts right, refused and wrong edits of changed code. CI fails if more go wrong |
 | `benchmark/speed.py` | Times all three executors on the same patches |
+| `benchmark/repos/` | Goals from real commits, scored by each project's own tests in a container |
 | `landing/` | patchling.app, deployed as is ([deploy guide](docs/deploy.md)) |
 
 ## Commands
@@ -89,7 +90,7 @@ These call a provider with a real key. Do not run them unless the user asks:
 
 - `npm run test:live`, `npm run test:live:llm`, `npm run test:live:filter`
 - anything with `--live`, such as `node examples/review.mjs --live`
-- `node benchmark/models/run.js run`, and `benchmark/compare/run.js`
+- `node benchmark/repos/run.js run --live`, `node benchmark/models/run.js run`, and `benchmark/compare/run.js`
   with any method other than `offline`
 
 ## Never

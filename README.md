@@ -1,22 +1,82 @@
 # Patchling
 
-Turn a goal into a unified diff, inspect the proposal, then apply it to a map of text files. Patchling returns a new snapshot so you can test it before changing anything on disk.
+Patchling applies the edits a language model wrote, offline, including edits with wrong line numbers and sloppy context.
 
-[Browser playground](https://patchling.app) · [Example gallery](https://255bits.github.io/patchling-examples/gallery.html) · [Python library and CLI](https://github.com/255BITS/patchling-py) · [Rust crate](rust/README.md)
+It is for people writing their own agent or editor. Pass it the model's diff and a map of paths to text. You get a new map back, and your files stay as they are until you save the result. If an edit does not fit, `applyAnchored` gives an error. Patchling reads unified diffs, `*** Begin Patch` envelopes and SEARCH/REPLACE blocks, and runs in JavaScript, Python and Rust.
 
-## A playable example
+[Which function to call](#which-function-to-call) · [How it compares](#how-it-compares) · [Browser playground](https://patchling.app) · [Python library and CLI](https://github.com/255BITS/patchling-py) · [Rust crate](rust/README.md) · [Example gallery](https://255bits.github.io/patchling-examples/gallery.html)
 
-[The Bells of Saltmere](https://255bits.github.io/patchling-saltmere/) is an Odin strategy RPG built with the Patchling CLI. [Apply the actual fireball patch](https://255bits.github.io/patchling-saltmere/#patch) in your browser. The example uses JavaScript’s `planAnchored` to apply 14 hunks to two files and verifies both results against the shipped source. No key is needed.
+## Try it
 
-[Build a game that improves with each run](https://gptdiff.255labs.xyz/examples/saltmere/). Follow a battle clip and flow diagram, then [try two short scripts](https://github.com/255BITS/patchling-saltmere/tree/main/mini). The first defines a game. The second uses the last playtest to improve a copy. Compare two endings from the same starting point, then [explore the full source](https://github.com/255BITS/patchling-saltmere).
+Run `npm install patchling`, save this as `apply.mjs`, then run `node apply.mjs`. No API key is needed.
 
-## Use cases
+```js
+import { applyAnchored, smartapply } from 'patchling';
 
-Each of these pages started as one sentence. A model wrote diffs for the training data, the network and the page. Patchling applied them, and a check tested each result. Select a picture to play with it in your browser. [See what each one is for](docs/use-cases.md) or [run the example](https://github.com/255BITS/patchling-examples/tree/master/particlegan).
+const files = { 'settings.py': 'DEBUG = False\nTIMEOUT = 10\nRETRIES = 3\n' };
 
-| [Moving water for a game level](docs/use-cases.md#moving-water-for-a-game-level) | [Floor tiles for a dungeon](docs/use-cases.md#floor-tiles-for-a-dungeon) | [Firelight for a night scene](docs/use-cases.md#firelight-for-a-night-scene) |
+// The model got the line number and both row counts wrong.
+const diff = `--- a/settings.py
++++ b/settings.py
+@@ -40,9 +40,9 @@
+ DEBUG = False
+-TIMEOUT = 10
++TIMEOUT = 30
+ RETRIES = 3
+`;
+const updated = applyAnchored(diff, files);
+console.log(updated['settings.py'].includes('TIMEOUT = 30')); // true
+
+// Now a context line is wrong too. applyAnchored refuses this. smartapply recovers it.
+const sloppy = diff.replace('DEBUG = False', 'DEBUG = True');
+const recovered = await smartapply(sloppy, files, { apiKey: '' }); // Empty key: no model call
+console.log(recovered['settings.py'] === updated['settings.py']); // true
+```
+
+## Which function to call
+
+Start with the first row. Move to the third if it refuses too many edits and you check the result.
+
+| | JavaScript | Python | Rust |
+| --- | --- | --- | --- |
+| **Apply.** Offline, refuses an ambiguous edit | `applyAnchored(diff, files)` | `apply_anchored(diff, files)` | `apply_anchored(diff, &files)` |
+| **Preview.** Same rules, a reason for each hunk | `planAnchored(diff, files)` | `plan_anchored(diff, files)` | `plan_anchored(diff, &files)` |
+| **Recover more.** Offline, can edit the wrong place | `smartapply(diff, files, { apiKey: '' })` | `smartapply(diff, files, api_key="")` | No, see below |
+| **Ask a model** if there is no local match. Sends code and can cost money | `smartapply(diff, files)` with a key | `smartapply(diff, files)` with a key | No |
+| **Apply what fits.** Offline, reports on every hunk. After 0.3.7 and 0.9.10 | [`applyPartial(diff, files)`](#applypartialdifftext-files-opts---files-hunks-refusedpatch-) | `apply_partial(diff, files)` | No |
+| **Strict.** Offline, differs by language | `applyDiff(files, diff)` returns `{ changed, files }` | `apply_diff(directory, diff)` **writes to disk**, returns `bool` | `apply_diff(diff, &files)` returns `Result` |
+
+The first two rows give the same files or the same error code in all three languages. The [executor contract](docs/executor-contract.md) has the exact rules. Rust has a `smartapply(diff, &files)` too, but it is not a step up from `apply_anchored`. It needs exact row counts and repairs only one kind of stale context. Of the 200 recorded patches below it applied 68, against 83 for `apply_anchored`. It can edit the wrong place too.
+
+### What each one promises
+
+**`applyAnchored` refuses ambiguous edits.** If an edit fits two places you get an error, even when its line number points at one of them. It corrects line numbers. It corrects row counts too, except below a Git `index` line such as `index 1234567..89abcde`. Otherwise the quoted lines must match your file, with [a few narrow exceptions](docs/executor-contract.md#matching). One refused edit refuses the whole patch.
+
+**`smartapply` recovers more but can edit the wrong place.** If the removed line occurs only once, it can edit that line even when the diff quotes [another function or section](docs/alternatives.md#context-from-another-function). It can also choose the nearest of several copies, or adapt names in the new lines to match your file.
+
+With an empty key it applied 163 of 200 recorded model patches exactly, returned no wrong file and raised an error for the other 37. `applyAnchored` applied 83 and refused 117. Expect less on your own files. The engine was tuned on these patches, and patches with an unclear target were left out of the set. JavaScript 0.3.6 and Python 0.9.9 apply 67 of them with `applyAnchored`, and their `smartapply` edits the first copy under a bare `@@`. [How this was measured](docs/alternatives.md#patchling-on-the-recorded-patches)
+
+Both compare text only. Look at the result and run your tests before you save it.
+
+## How it compares
+
+Other tools do this job well in many cases. Sources were checked on January 1, 2027. [The checks behind this table](docs/alternatives.md)
+
+| Alternative | Choose it when | What differs |
 | --- | --- | --- |
-| [![A 3D water surface with sliders and export buttons](docs/images/particlegan-ocean.webp)](https://255bits.github.io/patchling-examples/particlegan/demos/ocean/) | [![Mossy stone tiles with sliders and save buttons](docs/images/particlegan-moss.webp)](https://255bits.github.io/patchling-examples/particlegan/demos/moss/) | [![A glowing pool of firelight with sliders and a download button](docs/images/particlegan-campfire.webp)](https://255bits.github.io/patchling-examples/particlegan/demos/campfire/) |
+| [`git apply`](https://git-scm.com/docs/git-apply) | The patch came from Git, or you need renames, binary files or a three-way merge | By default it refuses context that does not match and row counts that are too large. If the counts are too small, it can [drop the rest of the edit and still report success](docs/alternatives.md#git-with-other-options). `--recount` with `-C1` or `-C0` recovers many model patches too. `-C0` ignores the context. |
+| Whole-file rewriting | Files are short | There is no patch to fit. The model has to return every line, which [Aider's docs](https://aider.chat/docs/more/edit-formats.html) call slow and costly, and it can change other lines. We have not measured models that write their own edits this way. |
+| Search-and-replace tools, such as [Claude's text editor tool](https://platform.claude.com/docs/en/agents-and-tools/tool-use/text-editor-tool) | Your model copies the old text exactly | The old text must match exactly, including spaces. Your code has to check that it occurs once. Patchling also reads SEARCH/REPLACE blocks. |
+| [OpenAI's `apply_patch`](https://developers.openai.com/api/docs/guides/tools-apply-patch) with the Agents SDK helper `applyDiff` | You use OpenAI models through that SDK | The helper tolerates only whitespace differences. If a hunk under a bare `@@` fits two places, [it edits the first](docs/alternatives.md#one-edit-two-places). `applyAnchored` refuses it. |
+| [mpatch](https://github.com/romelium/mpatch) | You want a command, a Rust library or Python bindings with adjustable fuzziness | The closest alternative, also offline. By default it accepts a place that is 70% similar and lets the line number choose between equal copies. `smartapply` can accept less. mpatch also expands `... existing code ...` in SEARCH/REPLACE blocks. We have not published a comparison on the same patches. |
+| Hosted fast-apply models, such as [Morph](https://docs.morphllm.com/models/apply) and [Relace](https://docs.relace.ai/docs/instant-apply/quickstart) | Your model writes shortened snippets with `// ... existing code ...` | Your code goes to a service that [charges per token](https://openrouter.ai/morph/morph-v3-fast). Patchling cannot expand such snippets. We have not measured either service. |
+
+### When not to use Patchling
+
+- Your coding agent already edits files reliably. You do not need a second tool.
+- Your model writes shortened snippets. Patchling reads a code block with a path as the whole file, so `// ... existing code ...` would replace the code it stands for. mpatch expands such comments in SEARCH/REPLACE blocks, and hosted fast-apply models expand them too.
+- You need renames, binary patches or file modes. Patchling refuses the first two and ignores modes.
+- You want proof that an edit is right. Patchling only compares text, and `smartapply` can edit the wrong place.
 
 ## Choose a runtime
 
@@ -24,37 +84,9 @@ Each of these pages started as one sentence. A model wrote diffs for the trainin
 | --- | --- | --- |
 | JavaScript | `npm install patchling` | Browser and Node ES modules, streaming, model repair, relevance filtering and review components |
 | Python 3.10+ | `python -m pip install patchling` | [Sync and async APIs](https://github.com/255BITS/patchling-py/blob/main/docs/api.md), filesystem tools, CLI and MCP server |
-| Rust | [Use a local Cargo path](rust/README.md) | Native in-memory patch application, injected model clients and optional HTTP generation. Available from source |
+| Rust | [`cargo add patchling`](rust/README.md) | Native in-memory patch application, injected model clients and optional HTTP generation |
 
 This guide covers Patchling 0.3.7. Run `npm ls patchling` to check the installed version. JavaScript uses zero runtime dependencies for the core. For Node, use the version in [`.nvmrc`](.nvmrc) or a supported range from [`package.json`](package.json).
-
-### Which function to call
-
-Use the first row if you may switch languages. It gives the same files or the
-same error code in all three. [Full contract](docs/executor-contract.md)
-
-| | JavaScript | Python | Rust |
-| --- | --- | --- | --- |
-| **Portable.** Offline, all or error | `applyAnchored(diff, files)` | `apply_anchored(diff, files)` | `apply_anchored(diff, &files)` |
-| **Preview.** Same rules, per-hunk reasons | `planAnchored(diff, files)` | `plan_anchored(diff, files)` | `plan_anchored(diff, &files)` |
-| **Partial.** Offline, applies each hunk that fits | `applyPartial(diff, files)` | `apply_partial(diff, files)` | Not available |
-| **Strict.** Offline, differs by language | `applyDiff(files, diff)` returns `{ changed, files }` | `apply_diff(directory, diff)` **writes to disk**, returns `bool` | `apply_diff(diff, &files)` returns `Result` |
-| **Smart.** Looser local repairs | `smartapply(diff, files)` calls a **paid model** if no local match, unless `localOnly` is set | `smartapply(diff, files)` calls a **paid model** if no local match, unless `local_only` is set | `smartapply(diff, &files)` never calls a model |
-
-## Try a local edit
-
-Save this as `review.mjs` after installing the package, then run `node review.mjs`. No API key is needed.
-
-```js
-import { applyDiff } from 'patchling';
-
-const files = { 'settings.py': 'TIMEOUT = 10\n' };
-const diff = '--- a/settings.py\n+++ b/settings.py\n@@ -1 +1 @@\n-TIMEOUT = 10\n+TIMEOUT = 30\n';
-const preview = applyDiff(files, diff);
-if (!preview.changed) throw new Error('No change. Check the target and original text.');
-console.log(preview.files['settings.py']); // TIMEOUT = 30
-console.log(files['settings.py']);         // TIMEOUT = 10
-```
 
 From this checkout, run `node examples/review.mjs` for a [two-file edit](examples/review.mjs) with a recorded model answer. It checks the target paths and exact output. The [Python example](https://github.com/255BITS/patchling-py/blob/main/examples/usage_example.py) makes the same edit. Try `cargo run --manifest-path rust/Cargo.toml --example apply` for a native Rust example.
 
@@ -75,7 +107,7 @@ const preview = await smartapply(diff, files);
 console.log(diff, preview['greet.py']);
 ```
 
-Review the resulting text before accepting a model repair. Use `localOnly: true` for a strictly local attempt and [`smartapplyDetailed`](#smartapplydetaileddifftext-files-opts) for per-file outcomes.
+Review the resulting text before accepting a model repair. Pass `{ apiKey: '' }` to `smartapply` to [stay local](#local-only), and use [`smartapplyDetailed`](#smartapplydetaileddifftext-files-opts) for per-file outcomes.
 
 ### Direct OpenAI from Node
 
@@ -125,6 +157,39 @@ OpenAI temporarily stores responses for polling, even with `store: false`.
 An abort signal or timeout stops the local wait. A paid proposal may still
 be running. Starting generation again submits a new request. Patchling never
 repeats the POST or falls back to another tier.
+
+### Reconnect to an accepted proposal
+
+The development build exposes `openAIBackground.onAccepted` and
+`reconnectOpenAIDiff`. Run these on a trusted server with direct OpenAI
+credentials. Pass your own private storage callback. Patchling waits for
+it before the first poll or before returning an immediately completed job.
+
+```js
+import { generateDiff, openAIOptions, reconnectOpenAIDiff } from 'patchling';
+
+export function propose(environment, goal, savePrivateId) {
+  return generateDiff(environment, goal, {
+    ...openAIOptions({ model: 'gpt-6.3-astra' }),
+    openAIBackground: { onAccepted: savePrivateId },
+  });
+}
+
+export async function recover(savedId) {
+  const { diff, totalTokens } = await reconnectOpenAIDiff(savedId, openAIOptions());
+  return { diff, totalTokens };
+}
+```
+
+Before submitting, record the model, start time, phase, request fingerprint
+and source hashes in your own store. Atomically associate the private ID
+with that record. Keep the ID out of logs. If a process stops without a
+saved ID, check provider history before choosing to spend again.
+`recover` uses GET only. Pass `signal`, `timeoutMs` or `completionWindow`
+in the second argument to `reconnectOpenAIDiff` to control the wait.
+Count reported tokens once per original generation. As with `generateDiff`,
+an empty `diff` means there was no usable fenced diff. Compare the saved
+hashes to current inputs before reviewing or applying a retrieved diff.
 
 ### Browser and development setup
 
@@ -301,9 +366,9 @@ Patchling JS · NanoGPT transformations · 2026-12-03 UTC
 
 Configuration comes from environment variables (Node) or `setEnv(...)` overrides (browser). OAuth sign-in sets the API key override for you.
 
-The built-in client checks for a key before sending a request. Pass an empty `apiKey` to prevent reuse of a configured key for one call. Local matching still works. To rule out a request, use `smartapply` with `localOnly: true`, or a function that is always offline, such as `applyPartial`. In 0.3.3, a missing key can still send your prompt to the provider.
+The built-in client checks for a key before sending a request. Pass an empty `apiKey` to ignore a configured key for one call. This makes [`smartapply` local only](#local-only). In 0.3.3, a missing key can still send your prompt to the provider.
 
-A key from the environment or `setEnv` goes only to the built-in client. Your own `callLlm` gets `apiKey` if you pass one, and so does the built-in `callLlm` with a `fetchImpl`.
+In versions after 0.3.7, a key from the environment or `setEnv` goes only to the built-in client. Your own `callLlm` gets `apiKey` if you pass one, and so does the built-in `callLlm` with a `fetchImpl`.
 
 | Variable | Purpose | Default |
 | --- | --- | --- |
@@ -516,12 +581,18 @@ The parser accepts Git-quoted UTF-8 paths, spaces, paired mnemonic prefixes, and
 - `opts.concurrency` — maximum files processed at once. Pass a positive integer. The default is 8.
 - `opts.onToken` — `(text, path) => void` streaming callback for LLM-resolved files. Files stream concurrently, so calls for different files interleave; use the `path` argument to demultiplex. Files applied by the deterministic fast path emit no tokens.
 - `opts.callLlmForApply` receives the hunk and its source excerpt when the fallback can locate the edit. Return the complete updated excerpt. The excerpt includes up to 60 lines on either side. If a location is ambiguous, the callback receives the original file and its full patch. `onToken` streams the model reply, and `smartapply` returns the assembled, checked file.
-- `opts.localOnly` never asks a model, even with a key or a client of your own. An edit that no local step can place fails with the code `no_match` or `ambiguous`. In `smartapplyDetailed` only its file fails.
+- `opts.localOnly`, in versions after 0.3.7, never asks a model, even with a key or a client of your own. An edit that no local step can place fails with the code `no_match` or `ambiguous`. In `smartapplyDetailed` only its file fails.
 - `opts.forceLlm` sends the whole file directly to the model.
 
 A missing `---` before `a/path` can be recovered when `+++ b/path` and a hunk follow. If the file has renamed a name since the patch was made, added lines follow the new name, but only if the old lines at that place show it. Explicitly replacing an identifier wins over that. References outside the changed lines stay untouched. Run project checks before saving the result.
 
 These edits fail without a model request: one for a file that is not in `files` (`missing_file`), one whose added lines [may already be there](docs/executor-contract.md#matching) (`ambiguous`), and [a reply that stops in the middle of an edit](docs/executor-contract.md#incomplete-replies) or a whole file with a comment such as `// ... rest of the file unchanged ...` (`invalid_patch`).
+
+#### Local only
+
+`smartapply(diff, files, { apiKey: '' })` never sends a request, even if a key is configured. This is a supported mode since 0.3.4. It works in the browser and in Node, and `smartapplyDetailed` takes the same option.
+
+If an edit has no local match, `smartapply` throws an error that asks for a key, and your map stays as it was. `smartapplyDetailed` marks that file `failed` and keeps the others. Review files marked `adapted` first, since a local repair was needed and the edit may be in the wrong place. `clean` is not proof either. An edit that fits two places can be `clean` at the nearest one. A `callLlmForApply` function that you pass yourself is still called. In versions after 0.3.7, `localOnly: true` also rules that out.
 
 **Aider edit blocks.** Pass a relative path on its own line, followed by a fenced SEARCH/REPLACE block or the complete file in a code fence. Wrap a path with spaces or [unusual characters](docs/executor-contract.md#path-lines) in backticks. `app/[id]/page.tsx` needs none.
 
@@ -589,6 +660,17 @@ Pass a top-level `signal` to stop the whole loop. Aborting rejects with `AbortEr
 ### `applyDiff(files, diffText) → { changed, files }`
 Deterministic, no-LLM patch application (the strict "basic" applier). `changed` is `true` iff something was created, modified, or deleted; `files` is the updated map (equal to the input on failure — no partial writes).
 
+```js
+import { applyDiff } from 'patchling';
+
+const files = { 'settings.py': 'TIMEOUT = 10\n' };
+const diff = '--- a/settings.py\n+++ b/settings.py\n@@ -1 +1 @@\n-TIMEOUT = 10\n+TIMEOUT = 30\n';
+const preview = applyDiff(files, diff);
+if (!preview.changed) throw new Error('No change. Check the target and original text.');
+console.log(preview.files['settings.py']); // TIMEOUT = 30
+console.log(files['settings.py']);         // TIMEOUT = 10
+```
+
 A text hunk keeps the line endings of untouched rows. Added rows inherit the
 local ending unless an LF-framed Git hunk carries explicit carriage returns.
 A single blank line and a file with zero bytes remain distinct.
@@ -652,7 +734,7 @@ pending edit in the original input map and plan the same diff again.
 ### `applyPartial(diffText, files, opts?) → { files, hunks, refusedPatch }`
 
 Apply every hunk that fits and get a report on each one. It works offline and
-never changes `files`.
+never changes `files`. Available in versions after 0.3.7.
 
 ```js
 import { applyPartial } from 'patchling';
@@ -707,6 +789,24 @@ The codes are `invalid_patch`, `unsafe_path`, `missing_file`, `already_exists`,
 - **Scope.** Use the Python package for `patchling` and `patchling-apply` on disk. The JavaScript APIs operate on a file map.
 - **Dependency injection** replaces Python's `monkeypatch`: pass `callLlm` / `callLlmForApply` to test without a network.
 - **`fetch` + Web Crypto** replace `openai`/`requests`/`tiktoken`. Relevance token counts use the same characters/4 estimate Python uses when tiktoken is absent. A disk-backed `RelevanceCache` is Node-only; the browser keeps the in-memory cache.
+
+## Built with Patchling
+
+More projects are in the [example gallery](https://255bits.github.io/patchling-examples/gallery.html).
+
+### A playable example
+
+[The Bells of Saltmere](https://255bits.github.io/patchling-saltmere/) is an Odin strategy RPG built with the Patchling CLI. [Apply the actual fireball patch](https://255bits.github.io/patchling-saltmere/#patch) in your browser. The example uses JavaScript’s `planAnchored` to apply 14 hunks to two files and verifies both results against the shipped source. No key is needed.
+
+[Build a game that improves with each run](https://gptdiff.255labs.xyz/examples/saltmere/). Follow a battle clip and flow diagram, then [try two short scripts](https://github.com/255BITS/patchling-saltmere/tree/main/mini). The first defines a game. The second uses the last playtest to improve a copy. Compare two endings from the same starting point, then [explore the full source](https://github.com/255BITS/patchling-saltmere).
+
+### Use cases
+
+Each of these pages started as one sentence. A model wrote diffs for the training data, the network and the page. Patchling applied them, and a check tested each result. Select a picture to play with it in your browser. [See what each one is for](docs/use-cases.md) or [run the example](https://github.com/255BITS/patchling-examples/tree/master/particlegan).
+
+| [Moving water for a game level](docs/use-cases.md#moving-water-for-a-game-level) | [Floor tiles for a dungeon](docs/use-cases.md#floor-tiles-for-a-dungeon) | [Firelight for a night scene](docs/use-cases.md#firelight-for-a-night-scene) |
+| --- | --- | --- |
+| [![A 3D water surface with sliders and export buttons](docs/images/particlegan-ocean.webp)](https://255bits.github.io/patchling-examples/particlegan/demos/ocean/) | [![Mossy stone tiles with sliders and save buttons](docs/images/particlegan-moss.webp)](https://255bits.github.io/patchling-examples/particlegan/demos/moss/) | [![A glowing pool of firelight with sliders and a download button](docs/images/particlegan-campfire.webp)](https://255bits.github.io/patchling-examples/particlegan/demos/campfire/) |
 
 ## Integration help
 

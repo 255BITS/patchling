@@ -7,7 +7,10 @@ use std::fmt;
 #[cfg(feature = "http")]
 mod background;
 #[cfg(feature = "http")]
-pub use background::{openai_background_completion, CompletionWindow};
+pub use background::{
+    openai_background_completion, openai_background_with_checkpoint, reconnect_openai_background,
+    CompletionWindow,
+};
 
 /// The model for a request that names none.
 pub const DEFAULT_MODEL: &str = "tencent/hy4-flash";

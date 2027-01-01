@@ -11,6 +11,8 @@ Pass `{ forceLlm: true }` in JS to bypass the fast path. The transformation
 benchmark measures generation and application together across eight models.
 [NanoGPT transformation benchmark](models/)
 
+The [real repository benchmark](repos/README.md) checks whether a goal turned into a patch makes a project's own tests pass.
+
 The [rescued patch benchmark](rescued/README.md) compares Git, GNU patch, applyDiff and smartapply on recorded model output.
 
 ## Files

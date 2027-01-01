@@ -35,7 +35,7 @@ import { PatchError, checkArguments, safeMapPath, safePath } from './patch-synta
 import { diffToolPrompt, applySystemPrompt, applyRegionPrompt, applyReminder, modelUserPrompt } from './prompts.js';
 import { repairWithWindows } from './repair-window.js';
 import { getEnv, DEFAULT_MODEL } from './env.js';
-import { backgroundClient } from './background.js';
+import { backgroundClient, retrieveBackground } from './background.js';
 import { countTokens } from './filter.js';
 
 /**
@@ -240,6 +240,10 @@ export async function callLlmForDiff(systemPrompt, userPrompt, filesContent, mod
     onToken: tokensUntilAbort(onToken, opts.signal),
   }));
 
+  return parseProposal(response);
+}
+
+function parseProposal(response) {
   let fullResponse = assistantText(response).trim();
   const { promptTokens, completionTokens, totalTokens } = usageFrom(response);
   const [stripped] = swallowReasoning(fullResponse);
@@ -248,6 +252,20 @@ export async function callLlmForDiff(systemPrompt, userPrompt, filesContent, mod
   const diff = extractDiffBlocks(fullResponse).join('\n');
 
   return { fullResponse, diff, promptTokens, completionTokens, totalTokens };
+}
+
+/**
+ * Retrieve an accepted proposal using GET only. The token counts belong
+ * to the original generation. Repeated retrievals report the same usage.
+ * @param {string} responseId private value saved by openAIBackground.onAccepted
+ * @param {{ apiKey: string, baseUrl: string, signal?: AbortSignal,
+ *   completionWindow?: 'soonest'|'2h'|'8h', timeoutMs?: number }} opts
+ * @returns {Promise<{ diff: string, promptTokens: number, completionTokens: number, totalTokens: number }>}
+ */
+export async function reconnectOpenAIDiff(responseId, opts) {
+  const result = await retrieveBackground(responseId, opts);
+  const { diff, promptTokens, completionTokens, totalTokens } = parseProposal(result);
+  return { diff, promptTokens, completionTokens, totalTokens };
 }
 
 /**
@@ -262,8 +280,9 @@ export async function callLlmForDiff(systemPrompt, userPrompt, filesContent, mod
  * @param {number} [opts.maxTokens]
  * @param {string} [opts.apiKey]
  * @param {string} [opts.baseUrl]
- * @param {{completionWindow?: 'soonest'|'2h'|'8h', timeoutMs?: number}} [opts.openAIBackground]
- *   Poll one OpenAI proposal. Requires direct openAIOptions(). Stopping can leave a paid request running.
+ * @param {{completionWindow?: 'soonest'|'2h'|'8h', timeoutMs?: number,
+ *   onAccepted?: (responseId: string) => void | Promise<void>}} [opts.openAIBackground]
+ *   Poll one direct OpenAI proposal. Save its private ID in onAccepted before the first poll.
  * @param {string} [opts.prepend]    text prepended to the system prompt
  * @param {number} [opts.budgetTokens]
  * @param {Array}  [opts.images]

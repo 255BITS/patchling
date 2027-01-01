@@ -18,8 +18,13 @@
 - With `anchoredContext`, an end-of-file marker on an added line no longer selects the last of several copies.
 - `node benchmark/stale.js` applies edits to code that has changed since and counts right, refused and wrong results. CI fails if more go wrong.
 - `benchmark/differential.py` also compares `smartapply` in JavaScript and Python on the generated patches, which now include edits of renamed and copied code.
+- The Rust crate is on [crates.io](https://crates.io/crates/patchling). Install it with `cargo add patchling`.
+- The README, patchling.app and the package description now lead with offline patch application and a [comparison with alternatives](docs/alternatives.md). `smartapply` with an empty `apiKey` is documented as a supported local mode.
+- Added a [real repository benchmark](benchmark/repos/README.md): 12 tasks scored by each project's own tests in a container.
+- Save the ID of an OpenAI background proposal before the first poll with `openAIBackground.onAccepted` in JavaScript or `openai_background_with_checkpoint` in Rust. Read it again later with `reconnectOpenAIDiff` or `reconnect_openai_background`, which only send GET requests.
+- [patchling.app](https://patchling.app/#nanoodle) shows how nanoodle turns a sentence into a rewired workflow.
 
-## [0.3.7] — 2027-01-01 (unreleased)
+## [0.3.7] — 2027-01-01
 
 - Added [use cases with screenshots](docs/use-cases.md): moving water, floor tiles and firelight, each trained from one sentence.
 - The [runtime guide](https://patchling.app/#get) links to optional paid integration help for JavaScript and Python.

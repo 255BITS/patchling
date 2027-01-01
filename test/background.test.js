@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { generateDiff, openAIOptions, filterRelevant } from '../src/index.js';
+import { generateDiff, reconnectOpenAIDiff, openAIOptions, filterRelevant } from '../src/index.js';
 import { setEnv } from '../src/env.js';
 
 const url = 'https://api.openai.com/v1/responses';
@@ -161,4 +161,55 @@ test('stopping a wait leaves the submitted proposal alone', async t => {
   c.abort();
   await assert.rejects(pending, { name: 'AbortError' });
   assert.deepEqual(calls, [url, url]);
+});
+
+test('persist the private ID before polling and reconnect without a second submission', async t => {
+  const { requests } = stub(t, [accepted, new Error('lost read'), accepted, final, final]);
+  const controller = new AbortController();
+  let stored;
+  await assert.rejects(generate({
+    async onAccepted(id) {
+      await Promise.resolve();
+      assert.equal(requests.length, 1);
+      stored = id;
+      controller.abort();
+    },
+  }, { signal: controller.signal }));
+  assert.equal(stored, accepted.id);
+  const expected = { diff: patch + '\n', promptTokens: 125, completionTokens: 50, totalTokens: 175 };
+  assert.deepEqual(await reconnectOpenAIDiff(stored, openAIOptions(options)), expected);
+  assert.deepEqual(await reconnectOpenAIDiff(stored, openAIOptions(options)), expected);
+  assert.deepEqual(requests.map(r => r.method), ['POST', 'GET', 'GET', 'GET', 'GET']);
+  for (const r of requests.slice(1)) {
+    assert.equal(r.url, url + '/' + stored);
+    assert.equal(r.body, undefined);
+    assert.equal(r.redirect, 'manual');
+  }
+});
+
+test('reconnect rejects invalid handles and never follows redirects or changed IDs', async t => {
+  const { requests } = stub(t, [new Response(null, { status: 307 }), { ...final, id: 'resp_other' },
+    { ...final, status: 'cancelled' }, new Response(null, { status: 410 })]);
+  const direct = openAIOptions(options);
+  for (const id of ['', null, undefined, false, '../test', 'resp_private?query', 'resp_' + 'a'.repeat(241)]) {
+    await assert.rejects(reconnectOpenAIDiff(id, direct), /Invalid OpenAI/);
+  }
+  await assert.rejects(reconnectOpenAIDiff(accepted.id, { ...direct, baseUrl: 'https://elsewhere.example/' }));
+  await assert.rejects(generate({ onAccepted: true }), /onAccepted/);
+  assert.equal(requests.length, 0);
+  for (let i = 0; i < 4; i++) {
+    await assert.rejects(reconnectOpenAIDiff(accepted.id, direct),
+      err => !err.message.includes(accepted.id) && !err.message.includes('resp_other'));
+  }
+  assert.deepEqual(requests.map(r => r.method), ['GET', 'GET', 'GET', 'GET']);
+});
+
+test('a rejected checkpoint callback stops after one POST and a lost POST has no callback', async t => {
+  const { requests } = stub(t, [accepted, new Error('lost submission'), final]);
+  const saved = [];
+  await assert.rejects(generate({ onAccepted(id) { saved.push(id); throw Error('disk full'); } }), /disk full/);
+  await assert.rejects(generate({ onAccepted(id) { saved.push(id); } }), /confirm submission/);
+  assert.equal(await generate({ onAccepted(id) { saved.push(id); } }), patch + '\n');
+  assert.deepEqual(saved, [accepted.id, accepted.id]);
+  assert.deepEqual(requests.map(r => r.method), ['POST', 'POST', 'POST']);
 });

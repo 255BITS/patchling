@@ -132,7 +132,7 @@ const tracked = 'https://github.com/255BITS/patchling/blob/main/';
 const anchors = text => new Set([...text.matchAll(/^#+ (.+)$/gm)]
   .map(([, title]) => title.toLowerCase().replace(/[^\p{L}\p{N} _-]/gu, '').replaceAll(' ', '-')));
 
-for (const page of ['README.md', 'rust/README.md', 'AGENTS.md', 'docs/executor-contract.md', 'docs/use-cases.md', 'landing/llms.txt']) {
+for (const page of ['README.md', 'rust/README.md', 'AGENTS.md', 'docs/executor-contract.md', 'docs/alternatives.md', 'docs/use-cases.md', 'landing/llms.txt']) {
   test(`links to this repository in ${page} resolve`, () => {
     const links = [...read(page).matchAll(/\]\(([^)\s]+)\)/g)].map(match => match[1])
       .map(link => (link.startsWith(tracked) ? [link.slice(tracked.length), ''] : [link, dirname(page)]))

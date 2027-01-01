@@ -1,0 +1,243 @@
+{
+  "pychord-omitted-notes": {
+    "failToPass": [
+      "test.test_analyzer.TestFindChordsFromNotes > test_find_chords_with_omitted_degree"
+    ],
+    "failedBefore": 1,
+    "passedBefore": 109,
+    "passed": 110,
+    "seconds": 5,
+    "refusesReference": {},
+    "promptBytes": 14805,
+    "patchBytes": 2876,
+    "visibleBytes": {
+      "pychord/analyzer.py": 2382,
+      "pychord/quality.py": 10310
+    },
+    "hunks": {
+      "pychord/analyzer.py": 3,
+      "pychord/quality.py": 0
+    }
+  },
+  "babelfish-script-before-region": {
+    "failToPass": [
+      "tests.test_language > test_fromietf_with_script_before_country"
+    ],
+    "failedBefore": 1,
+    "passedBefore": 50,
+    "passed": 51,
+    "seconds": 3,
+    "refusesReference": {},
+    "promptBytes": 8684,
+    "patchBytes": 1255,
+    "visibleBytes": {
+      "babelfish/language.py": 7539
+    },
+    "hunks": {
+      "babelfish/language.py": 1
+    }
+  },
+  "mistletoe-reference-semicolon": {
+    "failToPass": [
+      "test.test_html_renderer.TestHtmlRendererFootnotes > test_footnote_link_keeps_reference_without_semicolon",
+      "test.test_html_renderer.TestHtmlRendererFootnotes > test_link_title_keeps_escaped_reference"
+    ],
+    "failedBefore": 2,
+    "passedBefore": 358,
+    "passed": 360,
+    "seconds": 5,
+    "refusesReference": {},
+    "promptBytes": 12887,
+    "patchBytes": 1587,
+    "visibleBytes": {
+      "mistletoe/span_token.py": 11067
+    },
+    "hunks": {
+      "mistletoe/span_token.py": 2
+    }
+  },
+  "send2trash-orphan-info": {
+    "failToPass": [
+      "tests.test_plat_other > test_trash_cross_device_retry[False]",
+      "tests.test_plat_other > test_trash_cross_device_retry[True]",
+      "tests.test_plat_other > test_trash_move_rename_failure[13]",
+      "tests.test_plat_other > test_trash_move_rename_failure[18]",
+      "tests.test_plat_other > test_trash_move_rename_failure_preserves_error_if_cleanup_fails"
+    ],
+    "failedBefore": 5,
+    "passedBefore": 19,
+    "passed": 24,
+    "seconds": 2,
+    "refusesReference": {},
+    "promptBytes": 7916,
+    "patchBytes": 1072,
+    "visibleBytes": {
+      "send2trash/plat_other.py": 6662
+    },
+    "hunks": {
+      "send2trash/plat_other.py": 2
+    }
+  },
+  "depbisect-unverified-removals": {
+    "failToPass": [
+      "tests.test_minimality.MinimalityTests > test_budget_only",
+      "tests.test_minimality.MinimalityTests > test_cached_unknown_and_skipped_removal",
+      "tests.test_minimality.MinimalityTests > test_full_cache_at_budget"
+    ],
+    "failedBefore": 3,
+    "passedBefore": 37,
+    "passed": 40,
+    "seconds": 2,
+    "refusesReference": {},
+    "promptBytes": 16301,
+    "patchBytes": 4339,
+    "visibleBytes": {
+      "depbisect/core.py": 4510,
+      "depbisect/__main__.py": 9726
+    },
+    "hunks": {
+      "depbisect/core.py": 2,
+      "depbisect/__main__.py": 3
+    }
+  },
+  "semver-empty-parts": {
+    "failToPass": [
+      "tests.test_bump > test_bump_empty_build",
+      "tests.test_bump > test_bump_empty_prerelease",
+      "tests.test_bump > test_next_version_with_empty_prerelease"
+    ],
+    "failedBefore": 3,
+    "passedBefore": 775,
+    "passed": 778,
+    "seconds": 4,
+    "refusesReference": {},
+    "promptBytes": 40215,
+    "patchBytes": 1576,
+    "visibleBytes": {
+      "src/semver/version.py": 37634
+    },
+    "hunks": {
+      "src/semver/version.py": 4
+    }
+  },
+  "ipaddr-subnet-match-method": {
+    "failToPass": [
+      "ipaddr > supports subnetMatch as an instance method on IPv4",
+      "ipaddr > supports subnetMatch as an instance method on IPv6"
+    ],
+    "failedBefore": 2,
+    "passedBefore": 76,
+    "passed": 78,
+    "seconds": 5,
+    "refusesReference": {},
+    "promptBytes": 37300,
+    "patchBytes": 928,
+    "visibleBytes": {
+      "lib/ipaddr.js": 35296
+    },
+    "hunks": {
+      "lib/ipaddr.js": 2
+    }
+  },
+  "url-template-unusual-values": {
+    "failToPass": [
+      "uri-template.Untrusted values that used to throw > counts prefix lengths in characters, not UTF-16 code units",
+      "uri-template.Untrusted values that used to throw > expands values that cannot be converted to a string like other objects",
+      "uri-template.Untrusted values that used to throw > replaces lone surrogates with U+FFFD"
+    ],
+    "failedBefore": 3,
+    "passedBefore": 49,
+    "passed": 52,
+    "seconds": 4,
+    "refusesReference": {},
+    "promptBytes": 6106,
+    "patchBytes": 2952,
+    "visibleBytes": {
+      "lib/url-template.js": 4818
+    },
+    "hunks": {
+      "lib/url-template.js": 5
+    }
+  },
+  "obsohtml-integration-points": {
+    "failToPass": [
+      "`checkMarkup` on text and code > Checks HTML in SVG’s `desc` and `title` and in MathML’s text elements"
+    ],
+    "failedBefore": 1,
+    "passedBefore": 75,
+    "passed": 76,
+    "seconds": 8,
+    "refusesReference": {
+      "anchored": "ambiguous"
+    },
+    "promptBytes": 14908,
+    "patchBytes": 5377,
+    "visibleBytes": {
+      "src/index.js": 13449
+    },
+    "hunks": {
+      "src/index.js": 6
+    }
+  },
+  "node-build-skip-prereleases": {
+    "failToPass": [
+      "skips prereleases",
+      "writes a definition for each release"
+    ],
+    "failedBefore": 2,
+    "passedBefore": 27,
+    "passed": 29,
+    "seconds": 5,
+    "refusesReference": {},
+    "promptBytes": 6299,
+    "patchBytes": 1582,
+    "visibleBytes": {
+      "index.js": 1114,
+      "src/scraper-nodejs_org.js": 2308,
+      "src/scraper.js": 1414
+    },
+    "hunks": {
+      "index.js": 1,
+      "src/scraper-nodejs_org.js": 1,
+      "src/scraper.js": 0
+    }
+  },
+  "agent-comms-stale-time": {
+    "failToPass": [
+      "time after a claim went stale never counts, also when the same person comes back"
+    ],
+    "failedBefore": 1,
+    "passedBefore": 24,
+    "passed": 25,
+    "seconds": 2,
+    "refusesReference": {},
+    "promptBytes": 11306,
+    "patchBytes": 2898,
+    "visibleBytes": {
+      "dashboard/lib/state.js": 9917
+    },
+    "hunks": {
+      "dashboard/lib/state.js": 4
+    }
+  },
+  "cheapgen-rejected-price-batch": {
+    "failToPass": [
+      "prices --check: a fal batch rejected because one endpoint has no price > the other endpoints are asked one by one and checked; the one without a record is unchecked"
+    ],
+    "failedBefore": 1,
+    "passedBefore": 43,
+    "passed": 44,
+    "seconds": 3,
+    "refusesReference": {},
+    "promptBytes": 17907,
+    "patchBytes": 5272,
+    "visibleBytes": {
+      "src/providers/fal.js": 8400,
+      "src/pricing/check.js": 7841
+    },
+    "hunks": {
+      "src/providers/fal.js": 2,
+      "src/pricing/check.js": 2
+    }
+  }
+}
