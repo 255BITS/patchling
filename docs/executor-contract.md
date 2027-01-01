@@ -391,23 +391,31 @@ and the differential test check this.
 
 The result has `files`, `hunks` and `refusedPatch` (`refused_patch` in Python).
 
-- `hunks` has one report for every hunk of the reply, in its order. That includes hunks above the first file
-  header, outside the code fences or for a missing file. A creation, a deletion and a SEARCH or
-  whole-file block count as one hunk, and so does a file section without one. The list is empty if the reply
-  has no edit at all.
-- `refusedPatch` has the refused hunks as a patch for the returned files, with line numbers to match. Hunks that
-  name no file come first. An edit that was cut off stays cut off. An unreadable reply is returned as it is.
-- If the map has only one file, a hunk without a file header belongs to it, unless the hunk only adds lines.
+- `hunks` has one report for every edit of the reply, in its order, whatever its format. That includes edits
+  above the first file header, outside the code fences, without a `@@` line or for a missing file. A creation, a
+  deletion and a SEARCH or whole-file block count as one hunk, and so does a file section without one. The list
+  is empty only if the reply has no edit at all.
+- `refusedPatch` has the refused hunks as a patch for the returned files, with line numbers to match. Each keeps the
+  lines that name its file. Hunks that name no file come first, then those without a complete header.
+  An edit that was cut off stays cut off. An unreadable reply is returned as it is.
+- **Correct a refused hunk before you apply it again.** One that was outside the fences or that an earlier hunk ruled out
+  can fit without a correction.
+- If the map has only one file, a hunk that names no file belongs to it, unless the hunk only adds lines. A single
+  `--- a/x` or `+++ b/x` line, an `Index:` line, a path line such as `**x.js**` and the file of the edits above all count as a
+  name. If that is another file, the hunk is refused as `no_file_header`.
 - Hunks for a file are matched against its text before the section, and never change the same line. Each section sees the
   result of the one before.
+- A hunk that repeats an earlier one of its section is `already_there`. An insertion next to another change is refused
+  as `maybe_already_there` if one of them holds all the lines that the other adds.
+- A hunk that changes nothing is `already_there` if the file has its lines. Its `line` is null. Otherwise it is refused.
 
 | Field of a report | Content |
 | --- | --- |
-| `path`, `index` | The file, or null if the reply does not name it. The number of the hunk for this path, from 1. |
+| `path`, `index` | The file, or null if the reply does not name it. It can be a file that is not in the map. The number of the hunk for this path, from 1. |
 | `text` | The hunk as it stands in the reply |
 | `status` | `applied`, `already_there` or `refused` |
 | `method` | The loosest method that it needed. See below. |
-| `line` | Its first line in the returned file |
+| `line` | Its first line in the returned file, or that of the hunk that it repeats |
 | `declared` | The line that its header names, moved along with the edits above it. Null without a number. |
 | `offset` | How far below the declared line it fitted. Negative if above. |
 | `places` | Every line where it could go |
@@ -425,9 +433,10 @@ The result has `files`, `hunks` and `refusedPatch` (`refused_patch` in Python).
 `accept` lists the methods to accept besides `exact`. The default is `whitespace`, `names` and `context`. If a hunk
 needs another one, its reason is `not_accepted`, and `method` and `places` tell what would have worked.
 
-The places come from the same rules as in `smartapply`, without the model. Three checks are stricter.
+The places come from the same rules as in `smartapply`, without the model. Some checks are stricter.
 An edit block and an insertion that only its line number can place are refused too if their lines may already be there.
-So is a file section without a hunk. A byte order mark stays at the start of the file.
+So is a file section without a hunk. A fence below a path line is no whole file if it holds a diff, unless the path
+ends in `.diff`, `.patch` or `.rej`. A byte order mark stays at the start of the file.
 
 The reasons are those of a [plan](#plans), except `prior_section`, and these:
 
@@ -440,10 +449,10 @@ The reasons are those of a [plan](#plans), except `prior_section`, and these:
 | `malformed_hunk` | The hunk cannot be read | `invalid_patch` |
 | `no_hunk` | No hunk follows the file header | `invalid_patch` |
 | `cut_off` | The reply ends before the edit is complete | `invalid_patch` |
-| `no_file_header` | No header names the file, and the map does not settle it | `invalid_patch` |
-| `outside_fence` | The hunk is outside the diff fences | `invalid_patch` |
-| `unsupported_section` | A broken file section, or a rename, copy, link or binary patch | `invalid_patch` |
-| `unreadable_reply` | The reply mixes formats or has an incomplete edit | `invalid_patch` |
+| `no_file_header` | No complete header names the file, and the map does not settle it | `invalid_patch` |
+| `outside_fence` | The edit is outside the patch or its fences | `invalid_patch` |
+| `unsupported_section` | A broken file section, a rename, copy, link or binary patch, or a whole-file block that holds a diff | `invalid_patch` |
+| `unreadable_reply` | The reply mixes formats, or has an edit that is incomplete or has no usable form, such as an indented diff | `invalid_patch` |
 | `elided_file` | A whole-file block leaves out part of the file | `invalid_patch` |
 
 For `unsafe_path`, `missing_file`, `already_exists` and `incomplete_deletion` the reason is the same as the code.

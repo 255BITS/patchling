@@ -26,6 +26,11 @@ test('localOnly refuses what needs a model and makes no request', async t => {
   }
 });
 
+test('localOnly does not edit a place that the label after @@ rules out', async () => {
+  const source = { f: 'one\nx = 1\nclass A:\ny = 2\n' };
+  await assert.rejects(smartapply('--- a/f\n+++ b/f\n@@ class A:\n-x = 1\n+x = 9\n', source, { localOnly: true }), { code: 'no_match', path: 'f' });
+});
+
 test('localOnly and forceLlm exclude each other', async () => {
   await assert.rejects(smartapply(fits, files, { localOnly: true, forceLlm: true }), TypeError);
 });

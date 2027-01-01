@@ -13,17 +13,25 @@ export function contentLines(text: any, literalCR: any): any;
  * @throws {PatchError} for ambiguous Git paths, unsupported operations or malformed envelopes
  */
 export function parseDiffPerFile(diffText: string): Array<[string, string]>;
-/** The text of a hunk in a reply that has no usable structure around it. @param {string[]} lines @param {number} i */
-export function looseHunk(lines: string[], i: number): string;
+/**
+ * Every edit in a reply that readReply() refuses, or in the text beside a patch. A patch can also be indented.
+ * @param {string} text
+ * @param {(path: string | null) => string | undefined} lookup
+ */
+export function looseEdits(text: string, lookup: (path: string | null) => string | undefined): LooseEdit[];
 /**
  * One file section of a reply. Only a caller that reports on each hunk gets the error of a
- * section that cannot be used. `bare` marks the body of an Update File, without header lines.
- * @typedef {[path: string, patch: string, error?: PatchError | null, bare?: boolean]} Section
+ * section that cannot be used. `bare` marks hunks without a complete header, as in an Update File.
+ * `label` is a line above them that names a file all the same.
+ * @typedef {[path: string, patch: string, error?: PatchError | null, bare?: boolean, label?: Label | null]} Section
+ * @typedef {{name: string, line: string}} Label
  */
 /**
- * What that caller also gets in place of an error. `cutOff` tells that rows can be missing
- * at the end. `beside` holds the hunks outside the patch fences.
- * @typedef {{cutOff: boolean, beside: {before: number, text: string}[]}} Salvage
+ * What that caller also gets in place of an error. `cutOff` tells that rows can be missing at the
+ * end, `fenced` that the patch is the content of fences. `outside` collects the text that belongs to
+ * no section, with the number of edits above it.
+ * @typedef {{lookup: (path: string | null) => string | undefined, cutOff: boolean, fenced: boolean,
+ *   outside: {before: number, lines: string[]}[]}} Salvage
  */
 /**
  * `lookup` returns a file's current text. It settles headers which could also be
@@ -43,8 +51,10 @@ export function parsePatchGroups(diffText: string, options?: ParseOptions): Arra
  * @param {string} diffText
  * @param {{lookup: (path: string | null) => string | undefined, ambiguous: Set<string>, unnamed: boolean}} options
  *   `unnamed` allows SEARCH blocks without a path.
- * @returns {{sections: Section[], format: 'unified' | 'envelope' | 'blocks'} & Salvage}
- * @throws {PatchError} if the formats are mixed or an edit block is incomplete
+ * @returns {{sections: Section[], format: 'unified' | 'envelope' | 'blocks', cutOff: boolean,
+ *   beside: (LooseEdit & {before: number, follows: string | null})[]}} `beside` holds the edits outside the sections, with the
+ *   number of those above them and the file of the last one.
+ * @throws {PatchError} if the formats are mixed, or an edit is incomplete or has no usable form
  */
 export function readReply(diffText: string, { lookup, ambiguous, unnamed }: {
     lookup: (path: string | null) => string | undefined;
@@ -53,7 +63,12 @@ export function readReply(diffText: string, { lookup, ambiguous, unnamed }: {
 }): {
     sections: Section[];
     format: "unified" | "envelope" | "blocks";
-} & Salvage;
+    cutOff: boolean;
+    beside: (LooseEdit & {
+        before: number;
+        follows: string | null;
+    })[];
+};
 export function hunkOffset(header: any): number;
 /**
  * Apply a single-file unified diff or edit block to `originalContent`.
@@ -301,19 +316,42 @@ export class DriftIndex extends LineIndex {
     sites(form: (line: string) => string, block: string[], from: number): Generator<number, void, unknown>;
 }
 /**
- * One file section of a reply. Only a caller that reports on each hunk gets the error of a
- * section that cannot be used. `bare` marks the body of an Update File, without header lines.
+ * One edit in text without a usable structure. `path` is the file that the text names, and `head`
+ * the lines that name it. They are `complete` if they are a header that every function can read.
  */
-export type Section = [path: string, patch: string, error?: PatchError | null, bare?: boolean];
+export type LooseEdit = {
+    path: string | null;
+    head: string[];
+    complete: boolean;
+    text: string;
+};
 /**
- * What that caller also gets in place of an error. `cutOff` tells that rows can be missing
- * at the end. `beside` holds the hunks outside the patch fences.
+ * One file section of a reply. Only a caller that reports on each hunk gets the error of a
+ * section that cannot be used. `bare` marks hunks without a complete header, as in an Update File.
+ * `label` is a line above them that names a file all the same.
+ */
+export type Section = [path: string, patch: string, error?: PatchError | null, bare?: boolean, label?: Label | null];
+/**
+ * One file section of a reply. Only a caller that reports on each hunk gets the error of a
+ * section that cannot be used. `bare` marks hunks without a complete header, as in an Update File.
+ * `label` is a line above them that names a file all the same.
+ */
+export type Label = {
+    name: string;
+    line: string;
+};
+/**
+ * What that caller also gets in place of an error. `cutOff` tells that rows can be missing at the
+ * end, `fenced` that the patch is the content of fences. `outside` collects the text that belongs to
+ * no section, with the number of edits above it.
  */
 export type Salvage = {
+    lookup: (path: string | null) => string | undefined;
     cutOff: boolean;
-    beside: {
+    fenced: boolean;
+    outside: {
         before: number;
-        text: string;
+        lines: string[];
     }[];
 };
 /**

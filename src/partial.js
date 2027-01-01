@@ -1,13 +1,13 @@
 /** Apply each hunk that fits and report on every one. Nothing here calls a model. */
 import {
   ALREADY_THERE, DriftIndex, END_OF_FILE, HUNK_HEADER_RE, WORD, applySinglePatch, checkOperation, contentLines,
-  driftCopies, dropsNewline, fileLookup, hasGitIndex, hasLiteralCR, hasText, isHunk, locateExact, looseHunk, placeDrifted,
-  hunkOffset, readHunks, readReply, replacementBody, replayHunks, sectionKind,
+  driftCopies, dropsNewline, fileLookup, hasGitIndex, hasLiteralCR, hasText, hunkOffset, isHunk, locateExact, placeDrifted,
+  looseEdits, readHunks, readReply, replacementBody, replayHunks, sectionKind,
 } from './applydiff.js';
 import { changedRows, diagnose, findSites, gapCheck, repeated } from './anchored.js';
-import { SEARCH, applyEditBlocks, elidesFile, locateBlock, readEditBlocks } from './editblocks.js';
+import { BlockFile, elidesFile, locateBlock, readEditBlocks } from './editblocks.js';
 import { blockSites, indexedSites, worthIndexing } from './line-index.js';
-import { PatchError, checkArguments, headerPair, lineFraming, safeMapPath, trim, trimEnd } from './patch-syntax.js';
+import { PatchError, checkArguments, headerPair, lineFraming, safeMapPath, startsPatch, trim, trimEnd } from './patch-syntax.js';
 import { splitLines } from './text.js';
 
 /** @typedef {'exact' | 'whitespace' | 'names' | 'context' | 'line_number'} PartialMethod */
@@ -31,10 +31,10 @@ const REASONS = {
   malformed_hunk: ['invalid_patch', 'The hunk cannot be read.'],
   no_hunk: ['invalid_patch', 'No hunk follows the file header.'],
   cut_off: ['invalid_patch', 'The reply ends before this edit is complete.'],
-  no_file_header: ['invalid_patch', 'No header names the file.'],
-  outside_fence: ['invalid_patch', 'The hunk is outside the patch fences.'],
+  no_file_header: ['invalid_patch', 'No complete header names the file.'],
+  outside_fence: ['invalid_patch', 'The edit is outside the patch or its fences.'],
   unsupported_section: ['invalid_patch', 'The file section is invalid, or a rename, copy, link or binary patch.'],
-  unreadable_reply: ['invalid_patch', 'The reply mixes formats or has an incomplete edit.'],
+  unreadable_reply: ['invalid_patch', 'The reply mixes formats, or has an edit that is incomplete or has no usable form.'],
   elided_file: ['invalid_patch', 'The whole-file block leaves out part of the file.'],
   unsafe_path: ['unsafe_path', 'The path is unsafe.'],
   missing_file: ['missing_file', 'The file is missing.'],
@@ -90,32 +90,53 @@ export function applyPartial(diffText, files, { accept } = {}) {
     reply = readReply(diffText, { lookup, ambiguous, unnamed: only !== null });
   } catch (error) {
     if (!(error instanceof PatchError)) throw error;
-    const items = unreadable(diffText).map(text => newItem(null, text));
+    const edits = looseEdits(diffText.replace(/^\ufeff/, ''), lookup);
+    const items = (edits.length ? edits : [{ path: null, text: diffText }]).map(looseItem);
     for (const item of items) refuse(item, 'unreadable_reply');
     return { files: { ...files }, hunks: number(items), refusedPatch: diffText };
   }
 
-  /** @type {Map<string, {text: string | undefined, items: Item[], moved: boolean}>} */
+  /**
+   * `rows` and `index` keep the file split while SEARCH blocks change it.
+   * @type {Map<string, {text: string | undefined, rows: BlockFile | null, index: DriftIndex | null, items: Item[], moved: boolean}>}
+   */
   const states = new Map();
+  const stateOf = path => {
+    if (!states.has(path)) states.set(path, { text: lookup(path), rows: null, index: null, items: [], moved: false });
+    return states.get(path);
+  };
+  // No edit outside the patch is applied, but its line numbers follow the others.
+  const beside = reply.beside.map(({ follows, ...edit }) => {
+    // With one file, an edit without a name would be read as an edit of it.
+    if (edit.path === null && only !== null && follows !== null && follows !== only) {
+      edit = { ...edit, path: follows, head: ['`' + follows + '`'] };
+    }
+    const item = looseItem(edit);
+    refuse(item, 'outside_fence');
+    if (edit.path !== null && lookup(edit.path) !== undefined) stateOf(edit.path).items.push(item);
+    return { ...edit, item };
+  });
   const blocks = reply.format === 'blocks';
-  const sections = reply.sections.map(([named, patch, error = null, bare = false], at) => {
-    const path = named ?? (error ? error.path ?? null : only);
+  const sections = reply.sections.map(([named, patch, error = null, bare = false, label = null], at) => {
+    // A hunk without a header belongs to the only file, unless a line above it names another one.
+    const target = named ?? (error ? error.path ?? null : label === null || label.name === only ? only : null);
+    const path = target ?? (label === null || label.name === '/dev/null' ? null : label.name);
     const section = blocks ? { path, patch, head: [], hunks: [], items: [newItem(path, patch.slice(named === null ? 0 : patch.indexOf('\n') + 1))] }
-      : splitSection(path, patch, bare, reply.format === 'envelope');
+      : splitSection(path, patch, bare, reply.format === 'envelope', label);
+    section.label = named === null ? label : null;
     const last = at === reply.sections.length - 1 && reply.cutOff;
     const whole = !blocks && (!section.hunks.length || (!bare && sectionKind(patch) !== 'edit'));
-    const reason = error ? 'unsupported_section' : path === null ? 'no_file_header'
+    const reason = error ? 'unsupported_section' : target === null ? 'no_file_header'
       : !safeMapPath(path, lookup(path) !== undefined) ? 'unsafe_path' : ambiguous.has(path) ? 'ambiguous_path'
       : last && (whole || blocks) ? 'cut_off' : null;
     if (reason) {
       for (const item of section.items) refuse(item, reason);
       return { ...section, whole: whole || blocks || error !== null };
     }
-    if (!states.has(path)) states.set(path, { text: lookup(path), items: [], moved: false });
-    const state = states.get(path);
+    const state = stateOf(path);
     const open = last ? section.items.at(-1) : null;
     const placed = blocks ? applyBlock(state, patch, section.items[0], accepted)
-      : whole ? applyWhole(state, section, patch) : applyHunks(state, section, patch, { accepted, open, headerless: named === null });
+      : whole ? applyWhole(state, section, patch) : applyHunks(state, section, patch, { accepted, open, headerless: named === null && label === null });
     if (!placed) for (const item of state.items) Object.assign(item, { row: null, places: [] }); // The whole file is new.
     else if (placed.length) {
       const move = rowMap(placed);
@@ -126,22 +147,18 @@ export function applyPartial(diffText, files, { accept } = {}) {
   });
 
   const result = new Map(Object.entries(files));
-  for (const [path, { text, items }] of states) {
+  for (const [path, state] of states) {
+    const { items } = state, text = textOf(state);
     if (text !== undefined) result.set(path, text);
     else {
       result.delete(path);
       for (const item of items) item.row = null;
     }
   }
-  const beside = reply.beside.map(({ before, text }) => {
-    const item = newItem(null, text);
-    refuse(item, 'outside_fence');
-    return { before, item };
-  });
   return {
     files: Object.fromEntries(result),
-    hunks: number(inOrder(sections.flatMap(section => section.items), beside)),
-    refusedPatch: refusedPatch(sections, beside.map(({ item }) => item), reply.format === 'envelope'),
+    hunks: number(inOrder(sections, beside)),
+    refusedPatch: refusedPatch(sections, beside, reply.format),
   };
 }
 
@@ -151,7 +168,7 @@ export function applyPartial(diffText, files, { accept } = {}) {
  *   header: string | null, body: string[], hunk: import('./anchored.js').Hunk | null}} Item
  */
 function declaredRow(header) {
-  const match = header?.match(HUNK_HEADER_RE);
+  const match = (header && plainHeader(header))?.match(HUNK_HEADER_RE);
   return match?.[1] === undefined || !Number.isSafeInteger(Number(match[1])) ? null : hunkOffset(match);
 }
 
@@ -163,6 +180,13 @@ const newItem = (path, text, header = null, body = []) => ({
   },
   row: null, places: [], declared: declaredRow(header), header, body, hunk: null,
 });
+
+// An edit that no section holds.
+function looseItem({ path, text }) {
+  if (!text.startsWith('@@')) return newItem(path, text);
+  const [header, ...body] = text.split('\n');
+  return newItem(path, text, header, body);
+}
 
 /** @param {Item} item @param {string} reason @param {number[]} [places] */
 function refuse(item, reason, places = []) {
@@ -187,39 +211,30 @@ function number(items) {
   });
 }
 
-// A hunk outside the fences goes before the hunk that follows it in the reply.
-function inOrder(items, beside) {
+// An edit outside the patch goes before the hunk or block that follows it in the reply.
+function inOrder(sections, beside) {
   const sorted = [];
-  let hunks = 0, next = 0;
-  for (const item of items) {
-    if (item.header?.startsWith('@@')) {
-      while (beside[next]?.before <= hunks) sorted.push(beside[next++].item);
-      hunks++;
+  let above = 0, next = 0;
+  for (const { items } of sections) {
+    const isCounted = item => item.header?.startsWith('@@') || !items.some(({ header }) => header?.startsWith('@@'));
+    for (const item of items) {
+      while (beside[next]?.before <= above) sorted.push(beside[next++].item);
+      sorted.push(item);
+      above += Number(isCounted(item));
     }
-    sorted.push(item);
   }
   return [...sorted, ...beside.slice(next).map(({ item }) => item)];
-}
-
-function unreadable(diffText) {
-  const lines = splitLines(diffText);
-  const starts = [...lines.keys()].filter(i => lines[i] === SEARCH || lines[i].startsWith('@@'));
-  return !starts.length ? [diffText] : starts.map((start, i) => {
-    if (lines[start] !== SEARCH) return looseHunk(lines, start);
-    const block = lines.slice(start, starts[i + 1]), end = block.indexOf('>>>>>>> REPLACE');
-    return block.slice(0, end < 0 ? undefined : end + 1).join('\n');
-  });
 }
 
 /**
  * Split a section into its header lines and its hunks. Changed rows above the first header
  * line are a hunk as well. A section without any is one item.
  */
-function splitSection(path, patch, bare, envelope) {
+function splitSection(path, patch, bare, envelope, label) {
   const lines = contentLines(patch, hasLiteralCR(patch));
   const found = lines.findIndex(isHunk), first = found < 0 ? lines.length : found;
   const pair = lines.slice(0, first).findIndex((_, i) => headerPair(lines, i));
-  let start = bare ? 0 : pair < 0 ? first : pair + 2;
+  let start = bare ? Number(label !== null) : pair >= 0 ? pair + 2 : found >= 0 && patch.startsWith('*** ') ? 1 : first;
   // A misspelled header such as "++++ b/x" or a mail signature is no changed row.
   if (!lines.slice(start, first).some(row => bare ? /^[-+]/.test(row) : /^(?:\+(?!\+)|-(?!-))/.test(row))) start = first;
   const starts = [...start < first ? [start] : [], ...[...lines.keys()].filter(i => i === found || (i > first && lines[i].startsWith('@@')))];
@@ -228,7 +243,9 @@ function splitSection(path, patch, bare, envelope) {
     const body = withoutBlankTail(header, lines.slice(at + Number(header !== null), starts[i + 1]));
     return newItem(path, [...header === null ? [] : [header], ...body].join('\n'), header, body);
   });
-  const section = { path, patch: lines.join('\n'), head: lines.slice(0, start), hunks: items, items: items.length ? items : [newItem(path, lines.join('\n'))] };
+  // The parser adds this line to a Git deletion without hunks.
+  const shown = lines.filter((line, i) => i !== 1 || line !== '+++ /dev/null' || !lines[0].startsWith('diff --git '));
+  const section = { path, patch: lines.join('\n'), head: lines.slice(0, start), hunks: items, items: items.length ? items : [newItem(path, shown.join('\n'))] };
   if (envelope && !bare && !patch.startsWith('***')) {
     // Show an Add or Delete File as it stands in the reply, not as the section that it was translated to.
     const directive = `*** ${sectionKind(patch) === 'create' ? 'Add' : 'Delete'} File: ${path}`, [{ body }] = section.items;
@@ -359,6 +376,7 @@ function applyHunks(state, { items }, patch, { accepted, open, headerless }) {
     comments: literalCR || git ? null : gapCheck(source, lines),
   };
   const placed = [];
+  const own = new Map(); // The change that each hunk made, or repeats
   let floor = 0, highest = -1;
   for (const item of items) {
     const { hunk } = item;
@@ -374,7 +392,18 @@ function applyHunks(state, { items }, patch, { accepted, open, headerless }) {
       if (item.body.some(row => row && !/^[-+ \\]/.test(row) && trimEnd(row) !== END_OF_FILE)) {
         refuse(item, 'malformed_hunk');
         item.hunk = null;
-      } else settle(item, 'already_there', null);
+      } else {
+        const reason = missesRows(old, file, placed);
+        if (reason) refuse(item, reason);
+        else settle(item, 'already_there', null);
+      }
+      continue;
+    }
+    // A reply can repeat a hunk. With the same line number, it means the same place.
+    const twin = hunk.bare ? undefined : placed.find(({ item: { hunk: other } }) => !other.bare && other.hint === hunk.hint && sameRows(other.ops, hunk.ops));
+    if (twin) {
+      settle(item, 'already_there', twin.item.row, twin.item.places);
+      own.set(item, twin);
       continue;
     }
     if (headerless && !old.length) {
@@ -384,14 +413,16 @@ function applyHunks(state, { items }, patch, { accepted, open, headerless }) {
     }
     // Once a hunk for this file is missing, the numbers of a later section are off.
     const numbered = !hunk.bare && !state.moved;
-    const site = place(numbered || hunk.bare ? hunk : { ...hunk, bare: true, label: '' }, file, numbered && hunk.hint < highest ? 0 : floor, placed);
+    const site = place(numbered || hunk.bare ? hunk : { ...hunk, bare: true, label: '' }, file, numbered && hunk.hint < highest ? 0 : floor);
     if (numbered) highest = Math.max(highest, hunk.hint);
-    if (site.reason) {
-      refuse(item, site.reason, site.places);
+    const { reason, same } = site.ops ? conflict(placed, site) : site;
+    if (reason) {
+      refuse(item, reason, reason === 'overlapping_hunk' ? [] : site.places);
       continue;
     }
-    if (!site.ops) {
-      settle(item, 'already_there', site.row);
+    if (same || !site.ops) {
+      settle(item, 'already_there', site.row, site.places);
+      own.set(item, same);
       continue;
     }
     const needs = METHODS.filter(method => site.needs.has(method));
@@ -403,7 +434,9 @@ function applyHunks(state, { items }, patch, { accepted, open, headerless }) {
     settle(item, 'applied', site.row, site.places);
     item.report.names = site.names ?? [];
     const { from, to, ops } = site;
-    placed.push({ from, to, added: ops.filter(op => op.kind !== 'del').length, hint: from, ops, item, drifted: !!site.drifted });
+    const region = { from, to, added: ops.filter(op => op.kind !== 'del').length, hint: from, ops, item, drifted: !!site.drifted };
+    own.set(item, region);
+    placed.push(region);
     floor = Math.max(floor, to);
   }
   // An insertion goes above a change that starts at the same row.
@@ -416,7 +449,6 @@ function applyHunks(state, { items }, patch, { accepted, open, headerless }) {
     }
     state.text = mark + text;
   }
-  const own = new Map(placed.map(region => [region.item, region]));
   if (placed.length) {
     const move = rowMap(placed);
     for (const item of items) relocate(item, move, own.get(item));
@@ -426,7 +458,44 @@ function applyHunks(state, { items }, patch, { accepted, open, headerless }) {
   return placed;
 }
 
-const overlaps = (placed, { from, to }) => placed.some(other => from < other.to && other.from < to);
+const sameRows = (a, b) => a.length === b.length
+  && a.every((op, i) => op.kind === b[i].kind && op.text === b[i].text && !op.noNewline === !b[i].noNewline);
+
+/**
+ * Compare the place of a hunk with the changes of the earlier ones.
+ * @param {any[]} placed
+ * @param {{from?: number, to?: number, ops?: import('./anchored.js').Operation[]}} site
+ * @returns {{reason?: string, same?: Region}} why it cannot be applied, or the change that it repeats
+ */
+function conflict(placed, { from, to, ops }) {
+  const added = rows => rows.filter(op => op.kind === 'add').map(op => op.text);
+  const holds = (rows, part) => part.some(hasText) && rows.some((_, i) => part.every((text, k) => rows[i + k] === text));
+  for (const other of placed) {
+    if (from > other.to || other.from > to) continue;
+    if (from === other.from && to === other.to && sameRows(ops, other.ops)) return { same: other };
+    if (from < other.to && other.from < to) return { reason: 'overlapping_hunk' };
+    // Next to each other, an insertion can repeat lines of the other change.
+    const [now, before] = [added(ops), added(other.ops)];
+    if ((from === to && holds(before, now)) || (other.from === other.to && holds(now, before))) return { reason: 'maybe_already_there' };
+  }
+  return {};
+}
+
+/** A hunk that changes nothing is there if the file has its rows. @returns {string | undefined | false} why it is not */
+function missesRows(old, { index, lines, indexed }, placed) {
+  const block = old.map(op => op.text);
+  const places = [...indexed ? indexedSites(index, block, 0) : blockSites(lines, block)];
+  if (!places.length) return missingReason(index, old);
+  return places.every(row => placed.some(other => row < other.to && other.from < row + block.length)) && 'overlapping_hunk';
+}
+
+/** Say why the old rows are nowhere in the file. */
+function missingReason(index, old) {
+  /** @type {Partial<import('./anchored.js').HunkDecision>} */
+  const record = {};
+  diagnose(index, old, record);
+  return record.reason === 'ambiguous_match' ? 'no_anchor' : record.reason;
+}
 
 /**
  * Find the one place of a hunk in the original file. Hunks are in order, so a place after the
@@ -434,15 +503,14 @@ const overlaps = (placed, { from, to }) => placed.some(other => from < other.to 
  * @param {import('./anchored.js').Hunk} hunk
  * @param {{index: DriftIndex, lines: string[], indexed: boolean, unterminated: boolean, comments: (() => boolean) | null}} file
  * @param {number} floor
- * @param {Region[]} placed
- * @returns {{reason?: string, places?: number[], row?: number, from?: number, to?: number, ops?: import('./anchored.js').Operation[],
+ * @returns {{reason?: string, same?: Region, places?: number[], row?: number, from?: number, to?: number, ops?: import('./anchored.js').Operation[],
  *   needs?: Set<string>, names?: [string, string][], drifted?: boolean}} Without `ops` its result is already there.
  */
-function place(hunk, file, floor, placed) {
+function place(hunk, file, floor) {
   const { index, lines, indexed, unterminated } = file;
   const { ops } = hunk;
   const old = ops.filter(op => op.kind !== 'add');
-  if (!old.length) return placeInsertion(hunk, file, placed);
+  if (!old.length) return placeInsertion(hunk, file);
   const block = old.map(op => op.text);
   const exact = [...indexed ? indexedSites(index, block, 0) : blockSites(lines, block)];
   /** @type {PatchError | undefined} */
@@ -450,8 +518,7 @@ function place(hunk, file, floor, placed) {
   for (const cursor of new Set([0, floor])) {
     try {
       const start = locateExact(hunk, index, cursor, indexed, unterminated);
-      const site = { row: start, places: exact, needs: new Set(['exact']), ...trimContext(ops, start, unterminated) };
-      return overlaps(placed, site) ? { reason: 'overlapping_hunk' } : site;
+      return { row: start, places: exact, needs: new Set(['exact']), ...trimContext(ops, start, unterminated) };
     } catch (error) {
       if (!(error instanceof PatchError)) throw error;
       if (error.reason === ALREADY_THERE) return { reason: 'maybe_already_there', places: exact };
@@ -468,8 +535,7 @@ function place(hunk, file, floor, placed) {
   if (post.length) return ops.some(op => op.kind !== 'del' && hasText(op.text)) ? { row: post[0].start } : { reason: 'maybe_already_there', places: [post[0].start] };
   if (hits.length) {
     const [{ start, ops: aligned }] = hits;
-    const site = { row: start, places: [start], needs: new Set(['context']), ...trimContext(aligned, start, unterminated) };
-    return overlaps(placed, site) ? { reason: 'overlapping_hunk' } : site;
+    return { row: start, places: [start], needs: new Set(['context']), ...trimContext(aligned, start, unterminated) };
   }
 
   let unclear = false;
@@ -480,9 +546,8 @@ function place(hunk, file, floor, placed) {
       if (site?.ops) {
         const first = ops.findIndex(op => op.kind !== 'context');
         const row = site.rows[0] ?? Math.max(0, site.start - first);
-        const found = { from: site.start, to: site.end, ops: site.ops, row, places: site.places.map(at => Math.max(0, at - site.start + row)),
+        return { from: site.start, to: site.end, ops: site.ops, row, places: site.places.map(at => Math.max(0, at - site.start + row)),
           names: site.names, needs: driftMethods(ops, site, lines), drifted: true };
-        return overlaps(placed, found) ? { reason: 'overlapping_hunk' } : found;
       }
       unclear = site !== null;
     } catch (error) {
@@ -493,25 +558,21 @@ function place(hunk, file, floor, placed) {
   if (unclear) return { reason: 'unclear_names' };
   const copies = driftCopies(hunk, index, floor);
   if (copies.length) return { reason: 'ambiguous_match', places: copies };
-  /** @type {Partial<import('./anchored.js').HunkDecision>} */
-  const record = {};
-  diagnose(index, old, record);
-  return { reason: record.reason === 'ambiguous_match' ? 'no_anchor' : record.reason };
+  return { reason: missingReason(index, old) };
 }
 
 /**
  * Without old rows only an empty file, its end or a line number can locate an insertion.
  * @param {import('./anchored.js').Hunk} hunk
  */
-function placeInsertion({ hint, ops, bare, atEnd }, { lines, unterminated }, placed) {
+function placeInsertion({ hint, ops, bare, atEnd }, { lines, unterminated }) {
   const numbered = lines.length > 0 && !bare;
   if (hint > lines.length + 1 || (lines.length && bare && !atEnd)) return { reason: 'no_anchor' };
   const row = lines.length && bare ? lines.length : Math.min(hint, lines.length);
   const there = at => at >= 0 && ops.every((op, i) => op.text === lines[at + i]);
   if (ops.some(op => hasText(op.text)) && (there(row) || there(row - ops.length))) return { reason: 'maybe_already_there', places: [row] };
-  const site = { from: row, to: row, row, places: [row], ops: trimContext(ops, row, unterminated).ops,
+  return { from: row, to: row, row, places: [row], ops: trimContext(ops, row, unterminated).ops,
     needs: new Set([numbered ? 'line_number' : 'exact']) };
-  return overlaps(placed, site) ? { reason: 'overlapping_hunk' } : site;
 }
 
 // Two hunks can share context rows, so only the changed part is written.
@@ -562,49 +623,58 @@ function blankEnd(text) {
   return end;
 }
 
+/** Whether a whole-file block holds a diff, although its file is none. @param {string} patch the path, the fence and the rows */
+function holdsDiff(patch) {
+  const [path, fence, ...text] = splitLines(patch), rows = text.slice(0, -1).filter(trim);
+  if (!rows.length || /\.(?:diff|patch|rej)`$/i.test(path)) return false;
+  return (/^[`~]+[ \t]*(?:diff|patch)[ \t]*$/.test(fence) && rows.some(row => /^[-+@]/.test(row))) || rows[0].startsWith('@@') || startsPatch(rows, 0)
+    || (rows.every(row => /^[-+ \\@]/.test(row)) && rows.some((row, i) => row[0] === '-' && rows[i + 1]?.[0] === '+'));
+}
+
 /** Apply one whole-file or SEARCH/REPLACE block. @returns {Region[] | null} null if the whole file is new */
 function applyBlock(state, patch, item, accepted) {
-  const { text } = state;
   const [edit] = readEditBlocks(patch, true);
   const { search, replacement } = edit;
-  const write = (method, row, places) => {
+  const isAccepted = (method, places) => {
     item.report.method = method;
-    if (!accepted.has(method)) return refuse(item, 'not_accepted', places);
-    settle(item, 'applied', row, places);
-    state.text = applyEditBlocks(text ?? '', [edit]);
+    if (!accepted.has(method)) refuse(item, 'not_accepted', places);
+    return accepted.has(method);
   };
   if (!search?.length) {
+    const text = textOf(state);
     if (text === replacement) settle(item, 'already_there', 0);
     else if (search && text) refuse(item, 'already_exists');
+    else if (!search && holdsDiff(patch)) refuse(item, 'unsupported_section');
     else if (text && elidesFile(text, [edit])) refuse(item, 'elided_file');
-    else write('exact', 0);
-    return state.text === text ? [] : null;
-  }
-  if (text === undefined) {
-    refuse(item, 'missing_file');
-    return [];
-  }
-  const lines = splitLines(text), added = splitLines(replacement);
-  const index = new DriftIndex(lines, false);
-  const exact = [...blockSites(lines, search)];
-  const site = locateBlock(lines, search, added);
-  if (!site) {
-    const ops = blockOps(search, added);
-    const { post } = findSites(index, { hint: 0, ops, ranges: null, bare: true }, { unterminated: false, comments: null, indexed: false }, 0);
-    const copies = exact.length ? exact : [...index.sites(blankEnds, search, 0)];
-    if (site === false) refuse(item, 'ambiguous_match', copies);
-    else if (post.length === 1 && !added.some(hasText)) refuse(item, 'maybe_already_there', [post[0].start]);
-    else if (post.length === 1) settle(item, 'already_there', post[0].start);
-    else {
-      /** @type {Partial<import('./anchored.js').HunkDecision>} */
-      const record = {};
-      diagnose(index, ops.filter(op => op.kind !== 'add'), record);
-      refuse(item, record.reason === 'ambiguous_match' ? 'no_anchor' : record.reason);
+    else if (isAccepted('exact')) {
+      settle(item, 'applied', 0);
+      Object.assign(state, { text: replacement, rows: null, index: null });
+      return null;
     }
     return [];
   }
-  const { start } = site, end = start + search.length;
-  const ops = blockOps(lines.slice(start, end), site.replacement);
+  if (state.text === undefined) {
+    refuse(item, 'missing_file');
+    return [];
+  }
+  state.rows ??= new BlockFile(state.text);
+  const { lines } = state.rows, added = splitLines(replacement);
+  const site = locateBlock(lines, search, added);
+  if (!site) {
+    // The next block that fits nowhere needs the same index, if the file stays as it is.
+    state.index ??= new DriftIndex(lines, false);
+    const ops = blockOps(search, added);
+    const { post } = findSites(state.index, { hint: 0, ops, ranges: null, bare: true }, { unterminated: false, comments: null, indexed: false }, 0);
+    if (site === false) {
+      const exact = [...blockSites(lines, search)];
+      refuse(item, 'ambiguous_match', exact.length ? exact : [...state.index.sites(blankEnds, search, 0)]);
+    } else if (post.length === 1 && !added.some(hasText)) refuse(item, 'maybe_already_there', [post[0].start]);
+    else if (post.length === 1) settle(item, 'already_there', post[0].start);
+    else refuse(item, missingReason(state.index, ops.filter(op => op.kind !== 'add')));
+    return [];
+  }
+  const { start } = site, end = start + search.length, old = lines.slice(start, end);
+  const ops = blockOps(old, site.replacement);
   const { from, to } = changedRows(ops, { start, end });
   if (ops.every(op => op.kind === 'context')) {
     settle(item, 'already_there', start);
@@ -614,10 +684,16 @@ function applyBlock(state, patch, item, accepted) {
     refuse(item, 'maybe_already_there', [start]);
     return [];
   }
-  write(exact.length ? 'exact' : 'whitespace', start, exact.length ? exact : [start]);
-  if (state.text === text) return [];
-  return [{ from, to, added: to - from + site.replacement.length - search.length }];
+  if (!isAccepted(search.every((row, i) => row === old[i]) ? 'exact' : 'whitespace', [start])) return [];
+  settle(item, 'applied', start);
+  const count = site.replacement.length;
+  state.rows.replace(site, search.length);
+  state.index = null;
+  return [{ from, to, added: to - from + count - search.length }];
 }
+
+/** @param {{text: string | undefined, rows: BlockFile | null}} state */
+const textOf = ({ text, rows }) => rows ? rows.text : text;
 
 const blankEnds = text => text.slice(0, blankEnd(text)).replace(/^[ \t]+/, '');
 
@@ -634,35 +710,57 @@ function blockOps(search, replacement) {
   ];
 }
 
-/** Write the refused hunks for the returned files. Those without a file come first, where no header claims them. */
-function refusedPatch(sections, beside, envelope) {
-  const named = [], unnamed = beside.map(({ report }) => report.text);
+/**
+ * Write the refused hunks for the returned files. Those without a file come first, where no header
+ * claims them, and then those with only a label.
+ */
+function refusedPatch(sections, beside, format) {
+  const envelope = format === 'envelope';
+  /** @type {string[][]} */
+  const [unnamed, labelled, named] = [[], [], []];
   /** @type {Map<string, number>} */
   const shifts = new Map();
-  for (const { path, patch, head, hunks, items, whole } of sections) {
+  const write = (path, item) => {
+    const { text, shift } = writeHunk(item, shifts.get(path) ?? 0);
+    shifts.set(path, shift);
+    return text;
+  };
+  for (const { path, patch, head, items, whole, label } of sections) {
     const refused = items.filter(({ report }) => report.status === 'refused' && report.path === path);
     unnamed.push(...items.filter(({ report }) => report.path !== path).map(({ report }) => report.text));
     if (!refused.length) continue;
     const kind = envelope && !patch.startsWith('*** ') ? sectionKind(patch) : null;
+    if (format === 'blocks' && !patch.startsWith('`')) { // A block whose file is not in its own text
+      named.push(`${label === null || label.name === path ? '`' + path + '`' : label.line}\n${patch}`);
+      continue;
+    }
     if (whole && !kind) {
       named.push(patch);
       continue;
     }
-    const texts = whole ? items.flatMap(({ body }) => body) : refused.map(item => {
-      const { text, shift } = writeHunk(item, shifts.get(path) ?? 0);
-      shifts.set(path, shift);
-      return text;
-    });
+    const texts = whole ? items.flatMap(({ body }) => body) : refused.map(item => write(path, item));
     const header = path === null || head.length && !envelope ? head
       : envelope ? [`*** ${{ create: 'Add', delete: 'Delete' }[whole ? kind : ''] ?? 'Update'} File: ${path}`]
       : [`--- ${headerName('a/' + path)}`, `+++ ${headerName('b/' + path)}`];
-    (header.length ? named : unnamed).push([...header, ...texts].join('\n'));
+    (!header.length ? unnamed : label ? labelled : named).push([...header, ...texts].join('\n'));
+  }
+  for (const { path, head, complete, text, item } of beside) {
+    const header = envelope && complete && item.header !== null ? [`*** Update File: ${path}`] : head;
+    (complete ? named : header.length ? labelled : unnamed).push([...header, item.header === null ? text : write(path, item)].join('\n'));
   }
   const cutOff = sections.at(-1)?.items.at(-1).report.reason === 'cut_off';
+  const looksComplete = patch => {
+    try {
+      return !readReply(patch, { lookup: () => undefined, ambiguous: new Set(), unnamed: true }).cutOff;
+    } catch (error) {
+      if (!(error instanceof PatchError)) throw error;
+      return false; // Nobody can apply it as it is.
+    }
+  };
   const texts = envelope && named.length ? ['*** Begin Patch', ...named, ...cutOff ? [] : ['*** End Patch']] : named;
-  const patch = [...unnamed, ...texts].map(text => text.endsWith('\n') ? text : text + '\n').join('');
+  const patch = [...unnamed, ...labelled, ...texts].map(text => text.endsWith('\n') ? text : text + '\n').join('');
   // An edit that was cut off must not look complete. An open fence tells so.
-  return cutOff && !readReply(patch, { lookup: () => undefined, ambiguous: new Set(), unnamed: true }).cutOff ? '```diff\n' + patch : patch;
+  return cutOff && looksComplete(patch) ? '```diff\n' + patch : patch;
 }
 
 // Git quotes a path that a header line could not hold as it is.
@@ -673,16 +771,21 @@ function headerName(path) {
 }
 
 /** @param {Item} item @param {number} shift how many lines the refused hunks above it add */
-function writeHunk({ report, header, hunk, declared }, shift) {
-  if (!hunk) return { text: header === null ? '@@\n' + report.text : report.text, shift };
+function writeHunk({ report, header, body, hunk, declared }, shift) {
+  const line = header === null ? '@@' : plainHeader(header) ?? trim(header), match = line.match(HUNK_HEADER_RE);
+  const numbers = (old, next) => {
+    const at = (start, rows) => `${start + Number(rows > 0)},${rows}`;
+    return line.replace(HUNK_HEADER_RE, `@@ -${at(declared, old)} +${at(declared + shift, next)} @@`);
+  };
+  if (!hunk) {
+    // The counts stay as they are, since the rows do not tell them.
+    const [old, next] = [match?.[2], match?.[4]].map(count => Number(count ?? 1));
+    if (declared === null || (declared === declaredRow(header) && !shift)) return { text: header === null ? '@@\n' + report.text : report.text, shift };
+    return { text: [numbers(old, next), ...body].join('\n'), shift: shift + next - old };
+  }
   const count = kind => hunk.ops.filter(op => op.kind !== kind).length;
   const old = count('add'), next = count('del');
-  let line = header === null ? '@@' : trim(header);
-  if (!hunk.bare) {
-    const at = (start, rows) => `${start + Number(rows > 0)},${rows}`;
-    line = line.replace(HUNK_HEADER_RE, `@@ -${at(declared, old)} +${at(declared + shift, next)} @@`);
-  }
   const rows = hunk.ops.flatMap(({ kind, text, noNewline }) =>
     [{ add: '+', del: '-', context: ' ' }[kind] + text, ...noNewline ? ['\\ No newline at end of file'] : []]);
-  return { text: [line, ...rows, ...hunk.atEnd ? [END_OF_FILE] : []].join('\n'), shift: shift + next - old };
+  return { text: [hunk.bare ? header === null ? line : trim(header) : numbers(old, next), ...rows, ...hunk.atEnd ? [END_OF_FILE] : []].join('\n'), shift: shift + next - old };
 }

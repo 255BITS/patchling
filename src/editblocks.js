@@ -5,7 +5,7 @@ import { splitLinesKeepEnds } from './text.js';
 
 export const SEARCH = '<<<<<<< SEARCH';
 const DIVIDER = '=======';
-const REPLACE = '>>>>>>> REPLACE';
+export const REPLACE = '>>>>>>> REPLACE';
 const MARKERS = new Set([SEARCH, DIVIDER, REPLACE]);
 const eol = /(?:\r\n|\r|\n)$/;
 const withoutEol = (line) => line.replace(eol, '');
@@ -18,7 +18,7 @@ function blankEnd(text) {
 const trimBlankEnd = text => text.slice(0, blankEnd(text));
 const unifiedStart = /^(?:diff --git |a\/[^ \t\v\f]+[ \t\v\f]+b\/|---?[ \t\v\f]|@@|\*\*\* Begin Patch$)/;
 
-const FENCE = /^(`{3,}|~{3,})([^`~]*)$/;
+export const FENCE = /^(`{3,}|~{3,})([^`~]*)$/;
 const PLAIN = /^[\p{L}\p{N}_./@+\-]+$/u;
 const ROUTE = /^[\p{L}\p{N}_./@+\-[\]()$~#=,&]+$/u;
 const EXTENSION = /\.[0-9]*[A-Za-z][A-Za-z0-9]*$/;
@@ -39,16 +39,43 @@ function filename(label) {
 function namesFile(line) {
   const text = trim(line).replace(/[`*]{1,3}$/, '');
   if (text.endsWith(':') || text.startsWith('<') || text.includes('://')) return false;
+  return namesPath(text);
+}
+
+export function namesPath(text) {
   const slash = text.includes('/');
   return /[ \t]/.test(text) ? slash && EXTENSION.test(text) : slash || EXTENSION.test(text);
 }
 
+// A line that only names a file, such as `### \`g.js\``, `**File: g.js**` or `In g.js:`.
+const LABEL = new RegExp('^(?:(?:#{1,6}|>|\\*|[0-9]+[.)])[ \\t]+)*(?:\\*\\*)?'
+  + '(?:(?:and )?(?:in|file|filename|path|edit|update|patch)\\b:?(?:\\*\\*)?:?[ \\t]+)?(?:\\*\\*)?'
+  + '(?:`([^`]+)`|([^ \\t`*:]+))(?:\\*\\*)?(?:[ \\t]*\\([^()]*\\))?[:,]?(?:\\*\\*)?$', 'i');
+
+/**
+ * The file that a label above an edit names. readEditBlocks() accepts fewer forms, since there
+ * the label selects the file to write. This one tells that an edit belongs to another file.
+ * @param {string} line
+ * @param {(path: string) => string | undefined} lookup returns the text of a file in the map
+ */
+export function labelName(line, lookup) {
+  const match = /^[-+ \\@]/.test(line) ? null : LABEL.exec(trim(line));
+  if (!match) return null;
+  const name = (match[1] ?? match[2]).replace(/^\.\//, '');
+  if (lookup(name) !== undefined) return name;
+  if (/[\x00-\x1f]|:\/\//.test(name) || (match[1] === undefined && !ROUTE.test(name))) return null;
+  return namesPath(name) ? name : null;
+}
+
 // The path in an info string, after the language or alone.
-function infoTarget(info) {
+export function infoTarget(info) {
   return info.match(/^[^ \t\v\f]+[ \t\v\f]+([^\n]+)$/)?.[1] ?? (/[./]/.test(info) ? info : '');
 }
 
-/** @typedef {{path: string | null, search: string[] | null, replacement: string, patch: string}} EditBlock */
+/**
+ * `row` is the line of the reply where the block starts, without the path above it.
+ * @typedef {{path: string | null, search: string[] | null, replacement: string, patch: string, row: number}} EditBlock
+ */
 
 /**
  * Return null for other diff formats, [] for incomplete edit syntax.
@@ -74,7 +101,7 @@ export function readEditBlocks(text, singleFile = false, patches = undefined, co
     const divider = pos++;
     while (pos < limit && !MARKERS.has(lines[pos])) pos++;
     if (lines[pos] !== REPLACE || pos >= limit) return -1;
-    edits.push({ path, search: lines.slice(start + 1, divider), replacement: raw(divider + 1, pos),
+    edits.push({ path, row: start, search: lines.slice(start + 1, divider), replacement: raw(divider + 1, pos),
       patch: (path === null ? '' : quotePath(path) + '\n') + raw(start, pos + 1) });
     return pos + 1;
   }
@@ -166,7 +193,7 @@ export function readEditBlocks(text, singleFile = false, patches = undefined, co
           if (body < 0) return [];
         }
       } else {
-        edits.push({ path, search: null, replacement: raw(i + 1, end),
+        edits.push({ path, row: i, search: null, replacement: raw(i + 1, end),
           patch: quotePath(path) + '\n' + raw(i, end + 1) });
       }
     } else if (edits.length) return []; // Often the rest of a file that holds a fence itself.
@@ -313,26 +340,48 @@ export function locateBlock(lines, search, replacement) {
  */
 export function applyEditBlocks(original, edits) {
   if (!edits.length || edits.some(e => e.path !== edits[0].path)) throw new PatchError('Expected edit blocks for one file');
-  // Keep the file split across blocks. Doing that once per block made many
-  // small edits to a large file quadratic.
-  let source = splitLinesKeepEnds(original || '');
-  let lines = source.map(withoutEol);
+  const file = new BlockFile(original || '');
   for (const { search, replacement } of edits) {
     if (search === null || !search.length) {
       // An empty SEARCH denotes creation. Refuse to overwrite or append to a populated file.
-      if (search !== null && source.length) {
+      if (search !== null && file.lines.length) {
         throw new PatchError('Empty SEARCH conflicts with a populated file', { code: 'already_exists' });
       }
-      source = splitLinesKeepEnds(replacement);
-      lines = source.map(withoutEol);
+      file.split(replacement);
       continue;
     }
-    const match = locateBlock(lines, search, splitLinesKeepEnds(replacement).map(withoutEol));
+    const match = locateBlock(file.lines, search, splitLinesKeepEnds(replacement).map(withoutEol));
     if (!match) {
       throw new PatchError('SEARCH did not identify a unique target', { code: match === false ? 'ambiguous' : 'no_match' });
     }
-    const { start, replacement: added } = match;
-    const end = start + search.length;
+    file.replace(match, search.length);
+  }
+  return file.text;
+}
+
+/**
+ * A file that stays split across its blocks. Doing that once per block made many small edits to a
+ * large file quadratic.
+ */
+export class BlockFile {
+  /** @param {string} text */
+  constructor(text) {
+    this.split(text);
+  }
+
+  /** @param {string} text */
+  split(text) {
+    this.source = splitLinesKeepEnds(text);
+    this.lines = this.source.map(withoutEol);
+  }
+
+  get text() {
+    return this.source.join('');
+  }
+
+  /** @param {{start: number, replacement: string[]}} match @param {number} count */
+  replace({ start, replacement: added }, count) {
+    const { source } = this, end = start + count;
     const ending = source[start].match(eol)?.[0] ?? source[0].match(eol)?.[0] ?? '\n';
     const terminated = eol.test(source[end - 1]);
     const rows = added.map((s, i) => s + (i < added.length - 1 || terminated ? ending : ''));
@@ -340,15 +389,11 @@ export function applyEditBlocks(original, edits) {
       rows.pop();
       added.pop();
     }
-    source = replaceRows(source, start, end, rows);
-    lines = replaceRows(lines, start, end, added);
+    this.source = replaceRows(source, start, end, rows);
+    this.lines = replaceRows(this.lines, start, end, added);
     // A CR row can now meet a bare LF row and become one CRLF row.
-    if ([start, start + rows.length].some(i => source[i - 1]?.endsWith('\r') && source[i]?.startsWith('\n'))) {
-      source = splitLinesKeepEnds(source.join(''));
-      lines = source.map(withoutEol);
-    }
+    if ([start, start + rows.length].some(i => this.source[i - 1]?.endsWith('\r') && this.source[i]?.startsWith('\n'))) this.split(this.text);
   }
-  return source.join('');
 }
 
 function replaceRows(rows, start, end, added) {

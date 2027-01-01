@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Added `applyPartial(diff, files)`, which applies each hunk that fits and reports on every one.** It works offline. A report has the status, the method, the line, the distance from the declared line, other possible places, rewritten names and a stable reason. The refused hunks come back as a patch, ready for a model or a person. `accept` selects the methods, for example `['whitespace']`. Python has the same function as `apply_partial`. [When to use it](README.md#which-function-to-call)
+- **Added `applyPartial(diff, files)`, which applies each hunk that fits and reports on every one.** It works offline. A report has the status, the method, the line, the distance from the declared line, other possible places, rewritten names and a stable reason. Every edit in the reply has a report, also outside the code fences. One that names another file is never applied to the only file of the map. The refused hunks come back as a patch, ready for a model or a person. `accept` selects the methods, for example `['whitespace']`. Python has the same function as `apply_partial`. [When to use it](README.md#which-function-to-call)
 - `smartapply` and `smartapplyDetailed` accept `localOnly: true`, which never asks a model. An edit that no local step can place is refused as `no_match` or `ambiguous`.
 - **A key from the environment or `setEnv` is no longer passed to a client of your own.** `callLlm` in `generateDiff`, `filterRelevant`, `callLlmForDiff` and `callLlmForApply` gets `apiKey` only if you pass one. The exported `callLlm` now looks up `PATCHLING_LLM_API_KEY` itself, so a wrapper around it keeps working, unless it sets `fetchImpl`. Then pass the key yourself.
 - **`applyDiff` and `smartapply` refuse edits that they used to report as applied:**
