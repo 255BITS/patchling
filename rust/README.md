@@ -4,14 +4,12 @@ Apply an edit to a snapshot of UTF-8 files. Inspect the new snapshot, run your
 checks and decide whether to keep it. The local applier has no runtime
 dependencies and makes no network requests or filesystem writes.
 
-This crate lives in the Patchling source tree. It needs Rust 1.90, the oldest version tested. Use a local path dependency
-pointing to this directory in your project's `Cargo.toml`. The default features also build for
-`wasm32-unknown-unknown`. The `http` feature does not.
-
-```toml
-[dependencies]
-patchling = { path = "../patchling/rust" }
+```sh
+cargo add patchling
 ```
+
+It needs Rust 1.90, the oldest version tested. The default features also build for
+`wasm32-unknown-unknown`. The `http` feature does not.
 
 ## Which function to call
 

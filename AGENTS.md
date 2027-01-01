@@ -2,8 +2,8 @@
 
 One patch executor in three languages. It applies diffs from people or language
 models to a map of text files and refuses when it is unsure. This repository
-holds JavaScript (`src/`, npm package `patchling`) and Rust (`rust/`, source
-only). Python lives in [patchling-py](https://github.com/255BITS/patchling-py).
+holds JavaScript (`src/`, npm package `patchling`) and Rust (`rust/`, crate
+`patchling`). Python lives in [patchling-py](https://github.com/255BITS/patchling-py).
 
 ## Which function to call
 
