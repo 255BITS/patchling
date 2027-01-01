@@ -257,10 +257,16 @@ export function elidesFile(original, edits) {
   return found.some(line => !known.has(trim(line)));
 }
 
-// Use exact lines first. With indentation drift, require one uniform prefix
-// across every nonblank line. Internal spaces (including string literals)
-// remain significant. Two candidate sites at the same tier are ambiguous (false).
-function locate(lines, search, replacement) {
+/**
+ * Use exact lines first. With indentation drift, require one uniform prefix
+ * across every nonblank line. Internal spaces (including string literals)
+ * remain significant. Two candidate sites at the same tier are ambiguous (false).
+ * @param {string[]} lines
+ * @param {string[]} search
+ * @param {string[]} replacement
+ * @returns {{start: number, replacement: string[]} | false | null}
+ */
+export function locateBlock(lines, search, replacement) {
   let exact = null;
   for (const start of blockSites(lines, search)) {
     if (exact) return false;
@@ -321,7 +327,7 @@ export function applyEditBlocks(original, edits) {
       lines = source.map(withoutEol);
       continue;
     }
-    const match = locate(lines, search, splitLinesKeepEnds(replacement).map(withoutEol));
+    const match = locateBlock(lines, search, splitLinesKeepEnds(replacement).map(withoutEol));
     if (!match) {
       throw new PatchError('SEARCH did not identify a unique target', { code: match === false ? 'ambiguous' : 'no_match' });
     }

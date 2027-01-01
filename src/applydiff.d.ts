@@ -1,3 +1,6 @@
+export function hasLiteralCR(patch: any): any;
+export function hasGitIndex(patch: any): any;
+export function contentLines(text: any, literalCR: any): any;
 /**
  * Parse unified diffs, Aider SEARCH/REPLACE edits, or path-labelled whole-file blocks.
  *
@@ -10,17 +13,48 @@
  * @throws {PatchError} for ambiguous Git paths, unsupported operations or malformed envelopes
  */
 export function parseDiffPerFile(diffText: string): Array<[string, string]>;
+/** The text of a hunk in a reply that has no usable structure around it. @param {string[]} lines @param {number} i */
+export function looseHunk(lines: string[], i: number): string;
+/**
+ * One file section of a reply. Only a caller that reports on each hunk gets the error of a
+ * section that cannot be used. `bare` marks the body of an Update File, without header lines.
+ * @typedef {[path: string, patch: string, error?: PatchError | null, bare?: boolean]} Section
+ */
+/**
+ * What that caller also gets in place of an error. `cutOff` tells that rows can be missing
+ * at the end. `beside` holds the hunks outside the patch fences.
+ * @typedef {{cutOff: boolean, beside: {before: number, text: string}[]}} Salvage
+ */
 /**
  * `lookup` returns a file's current text. It settles headers which could also be
  * content, or name a real a/ or b/ directory. `ambiguous` collects unsettled paths.
  * `complete` tells that the text cannot be cut off.
- * @typedef {{anchored?: boolean, lookup?: (path: string | null) => string | undefined, ambiguous?: Set<string>, complete?: boolean}} ParseOptions
+ * @typedef {{anchored?: boolean, lookup?: (path: string | null) => string | undefined, ambiguous?: Set<string>, complete?: boolean,
+ *   salvage?: Salvage}} ParseOptions
  * @param {string} diffText
  * @param {ParseOptions} [options]
  * @returns {Array<[string,string[]]>}
  * @throws {PatchError} Anchored callers never get an empty list for a refused reply.
  */
 export function parsePatchGroups(diffText: string, options?: ParseOptions): Array<[string, string[]]>;
+/**
+ * Read a reply for a caller that reports on each hunk. Sections stay in order, one for each
+ * edit block. One that cannot be used does not stop the others.
+ * @param {string} diffText
+ * @param {{lookup: (path: string | null) => string | undefined, ambiguous: Set<string>, unnamed: boolean}} options
+ *   `unnamed` allows SEARCH blocks without a path.
+ * @returns {{sections: Section[], format: 'unified' | 'envelope' | 'blocks'} & Salvage}
+ * @throws {PatchError} if the formats are mixed or an edit block is incomplete
+ */
+export function readReply(diffText: string, { lookup, ambiguous, unnamed }: {
+    lookup: (path: string | null) => string | undefined;
+    ambiguous: Set<string>;
+    unnamed: boolean;
+}): {
+    sections: Section[];
+    format: "unified" | "envelope" | "blocks";
+} & Salvage;
+export function hunkOffset(header: any): number;
 /**
  * Apply a single-file unified diff or edit block to `originalContent`.
  *
@@ -54,10 +88,55 @@ export function applyExact(originalContent: string, patch: string): string | nul
  */
 export function replayPatch(originalContent: string, patch: string): string;
 /**
+ * @param {string[]} patchLines
+ * @param {boolean} indexed whether a Git index line vouches for the counts
+ * @param {ReplayOptions} [options]
+ * @param {string} [operation]
+ */
+export function readHunks(patchLines: string[], indexed: boolean, { anchored, trustCounts }?: ReplayOptions, operation?: string): import("./anchored.js").Hunk[];
+/**
+ * Locate a hunk at or after `cursor` by its exact old rows.
+ * @param {import('./anchored.js').Hunk} hunk
+ * @param {LineIndex} index
+ * @param {number} cursor
+ * @param {boolean} indexed whether to build the index for this search
+ * @param {boolean} unterminated whether the file lacks a final line break
+ */
+export function locateExact(hunk: import("./anchored.js").Hunk, index: LineIndex, cursor: number, indexed: boolean, unterminated: boolean): any;
+/**
+ * Whether a marker on the last added row removes the final line break. If the last
+ * old row is marked in a terminated file, that is a mistake, and so is its copy on
+ * the new row. But a diff repeats a row only to change the line break.
+ * @param {import('./anchored.js').Operation[]} ops
+ * @param {boolean} unterminated whether the file lacks a final line break
+ */
+export function dropsNewline(ops: import("./anchored.js").Operation[], unterminated: boolean): boolean;
+/**
+ * @param {string} originalContent
+ * @param {string} patch
+ * @param {ReplayOptions} [options]
+ * @returns {string | null} null only for an anchored hunk without a match
+ * @throws {PatchError}
+ */
+export function applySinglePatch(originalContent: string, patch: string, options?: ReplayOptions): string | null;
+/**
+ * Write out hunks whose old rows are in the file, at the rows that `locate` returns.
+ * @param {string} original
+ * @param {string[]} lines
+ * @param {{hint: number, ops: import('./anchored.js').Operation[]}[]} hunks
+ * @param {boolean} literalCR
+ * @param {(hunk: any, cursor: number) => number} locate
+ */
+export function replayHunks(original: string, lines: string[], hunks: {
+    hint: number;
+    ops: import("./anchored.js").Operation[];
+}[], literalCR: boolean, locate: (hunk: any, cursor: number) => number): any;
+/**
  * Check a per-file patch for deletion without interpreting literal edit-block content.
  * @param {string} patch
  */
 export function isDeletionPatch(patch: string): boolean;
+export function sectionKind(patch: any): "edit" | "delete" | "create";
 /**
  * Check a parsed section before either deterministic replay or model repair.
  * An explicit creation must not prepend to a populated file. A deletion with
@@ -152,6 +231,7 @@ export function parsePatchHunks(patch: string): Array<{
  * @returns {boolean}
  */
 export function diffOutputViolatesIntent(originalContent: string, updatedContent: string, patch: string): boolean;
+export function replacementBody(text: any): any;
 /**
  * Check rows of a model's reply against the added rows of one hunk. `start` is the file
  * row where the run of changes with row `k` begins. `key` is the form to compare.
@@ -160,6 +240,37 @@ export function diffOutputViolatesIntent(originalContent: string, updatedContent
  * @returns {(k: number, line: string, start: number, key: (line: string) => string) => boolean}
  */
 export function rowCheck(ops: import("./anchored.js").Operation[], index: DriftIndex): (k: number, line: string, start: number, key: (line: string) => string) => boolean;
+/**
+ * Place the changed rows of one drifted hunk at or after `cursor`. `ops` keeps the file's own
+ * rows between the changes, never the stale context. It is missing if the evidence does not
+ * settle the names.
+ * @param {import('./anchored.js').Hunk | ReturnType<typeof parsePatchHunks>[number]} hunk
+ * @param {DriftIndex} index
+ * @param {number} cursor
+ * @returns {{start?: number, end?: number, rows?: (number | undefined)[], ops?: {kind: string, text: string}[],
+ *   names?: [string, string][], places?: number[]} | null} `names` holds each word that was rewritten
+ * @throws {PatchError} if the added rows may already be there, since a repair cannot tell either
+ */
+export function placeDrifted(hunk: import("./anchored.js").Hunk | ReturnType<typeof parsePatchHunks>[number], index: DriftIndex, cursor: number): {
+    start?: number;
+    end?: number;
+    rows?: (number | undefined)[];
+    ops?: {
+        kind: string;
+        text: string;
+    }[];
+    names?: [string, string][];
+    places?: number[];
+} | null;
+/**
+ * The places that a drifted hunk fits equally well, as the rows of its first old row. Empty
+ * unless there are several. They explain a refusal and never authorize an edit.
+ * @param {import('./anchored.js').Hunk} hunk
+ * @param {DriftIndex} index
+ * @param {number} cursor
+ * @returns {number[]}
+ */
+export function driftCopies(hunk: import("./anchored.js").Hunk, index: DriftIndex, cursor: number): number[];
 /**
  * Last deterministic smartapply step, shared with Python's apply_changes_only.
  * Each hunk must have a unique best deletion site or sufficiently matching
@@ -170,7 +281,13 @@ export function rowCheck(ops: import("./anchored.js").Operation[], index: DriftI
  * @returns {string | null}
  */
 export function applyChangesOnly(original: string, patch: string): string | null;
+export const END_OF_FILE: "*** End of File";
+export const HUNK_HEADER_RE: RegExp;
+export const ALREADY_THERE: "already_there";
+export function isHunk(line: any): boolean;
 export function fileLookup(files: Record<string, string>): (path: string | null) => string | undefined;
+export const WORD: RegExp;
+export function hasText(text: any): boolean;
 /** The other forms in which the looser matchers compare the lines of one file. */
 export class DriftIndex extends LineIndex {
     /** @param {string[]} lines @param {boolean} indexed whether many hunks search them */
@@ -184,6 +301,22 @@ export class DriftIndex extends LineIndex {
     sites(form: (line: string) => string, block: string[], from: number): Generator<number, void, unknown>;
 }
 /**
+ * One file section of a reply. Only a caller that reports on each hunk gets the error of a
+ * section that cannot be used. `bare` marks the body of an Update File, without header lines.
+ */
+export type Section = [path: string, patch: string, error?: PatchError | null, bare?: boolean];
+/**
+ * What that caller also gets in place of an error. `cutOff` tells that rows can be missing
+ * at the end. `beside` holds the hunks outside the patch fences.
+ */
+export type Salvage = {
+    cutOff: boolean;
+    beside: {
+        before: number;
+        text: string;
+    }[];
+};
+/**
  * `lookup` returns a file's current text. It settles headers which could also be
  * content, or name a real a/ or b/ directory. `ambiguous` collects unsettled paths.
  * `complete` tells that the text cannot be cut off.
@@ -193,6 +326,7 @@ export type ParseOptions = {
     lookup?: (path: string | null) => string | undefined;
     ambiguous?: Set<string>;
     complete?: boolean;
+    salvage?: Salvage;
 };
 /**
  * `trustCounts` reads `++` rows literally in every exactly counted hunk.
@@ -213,10 +347,13 @@ export type AnchoredPlan = {
 /**
  * A drifted hunk in place. `rows` holds a file row for each operation: that of an
  * old row, or the one an added row goes above. It is undefined for stale context.
+ * `places` holds the row of the first change at every place that competed.
  */
 export type Placement = {
     rows: (number | undefined)[];
     shift: (text: string) => string | null;
+    places: number[];
 };
 import { LineIndex } from './line-index.js';
+import { PatchError } from './patch-syntax.js';
 import { anchorHunks } from './anchored.js';

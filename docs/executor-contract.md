@@ -377,6 +377,75 @@ These differ on purpose. Do not swap one for another without reading this.
 - `applyDiff` and `smartapply` in JavaScript, and `smartapply` in Python, accept an unusual path
   if the map already has that key. Paths into `.git` are always refused.
 
+### Apply what fits
+
+`applyPartial(diff, files, { accept })` in JavaScript and `apply_partial(diff, files, accept=...)` in
+Python apply each hunk that fits and report on every one. They never call a model or change the
+input map. Both give the same result. A
+[second fixture](https://github.com/255BITS/patchling/blob/main/test/fixtures/partial-patches.json)
+and the differential test check this.
+
+**Rust does not have this function**, since new features for Rust are paused. `plan_anchored` is the closest.
+
+The result has `files`, `hunks` and `refusedPatch` (`refused_patch` in Python).
+
+- `hunks` has one report for every hunk of the reply, in its order. That includes hunks above the first file
+  header, outside the code fences or for a missing file. A creation, a deletion and a SEARCH or
+  whole-file block count as one hunk, and so does a file section without one. The list is empty if the reply
+  has no edit at all.
+- `refusedPatch` has the refused hunks as a patch for the returned files, with line numbers to match. Hunks that
+  name no file come first. An edit that was cut off stays cut off. An unreadable reply is returned as it is.
+- If the map has only one file, a hunk without a file header belongs to it, unless the hunk only adds lines.
+- Hunks for a file are matched against its text before the section, and never change the same line. Each section sees the
+  result of the one before.
+
+| Field of a report | Content |
+| --- | --- |
+| `path`, `index` | The file, or null if the reply does not name it. The number of the hunk for this path, from 1. |
+| `text` | The hunk as it stands in the reply |
+| `status` | `applied`, `already_there` or `refused` |
+| `method` | The loosest method that it needed. See below. |
+| `line` | Its first line in the returned file |
+| `declared` | The line that its header names, moved along with the edits above it. Null without a number. |
+| `offset` | How far below the declared line it fitted. Negative if above. |
+| `places` | Every line where it could go |
+| `names` | Names rewritten in its added lines, as pairs of old and new |
+| `code`, `reason`, `message` | Why it was refused, or null. The message can change. |
+
+| `method` | What differs from the file |
+| --- | --- |
+| `exact` | Nothing except the line number. Always accepted. |
+| `whitespace` | Spaces and tabs |
+| `names` | Names that the file has changed since |
+| `context` | Unchanged lines. The removed lines are still there, apart from spacing and names. |
+| `line_number` | Nothing confirms the place of an insertion except its line number. Accepted only on request. |
+
+`accept` lists the methods to accept besides `exact`. The default is `whitespace`, `names` and `context`. If a hunk
+needs another one, its reason is `not_accepted`, and `method` and `places` tell what would have worked.
+
+The places come from the same rules as in `smartapply`, without the model. Three checks are stricter.
+An edit block and an insertion that only its line number can place are refused too if their lines may already be there.
+So is a file section without a hunk. A byte order mark stays at the start of the file.
+
+The reasons are those of a [plan](#plans), except `prior_section`, and these:
+
+| `reason` | Meaning | Code |
+| --- | --- | --- |
+| `maybe_already_there` | The added lines may already be in the file | `ambiguous` |
+| `ambiguous_path` | The header can name two files of the map | `ambiguous` |
+| `unclear_names` | The file may have renamed a name that the added lines use | `no_match` |
+| `not_accepted` | It fits only with a method that the caller did not accept | `no_match` |
+| `malformed_hunk` | The hunk cannot be read | `invalid_patch` |
+| `no_hunk` | No hunk follows the file header | `invalid_patch` |
+| `cut_off` | The reply ends before the edit is complete | `invalid_patch` |
+| `no_file_header` | No header names the file, and the map does not settle it | `invalid_patch` |
+| `outside_fence` | The hunk is outside the diff fences | `invalid_patch` |
+| `unsupported_section` | A broken file section, or a rename, copy, link or binary patch | `invalid_patch` |
+| `unreadable_reply` | The reply mixes formats or has an incomplete edit | `invalid_patch` |
+| `elided_file` | A whole-file block leaves out part of the file | `invalid_patch` |
+
+For `unsafe_path`, `missing_file`, `already_exists` and `incomplete_deletion` the reason is the same as the code.
+
 ## Parser details
 
 You need this section to write another implementation, or to find out why a

@@ -24,6 +24,19 @@ export function isParsedEditBlock(patch: string): boolean;
  */
 export function elidesFile(original: string, edits: EditBlock[]): boolean;
 /**
+ * Use exact lines first. With indentation drift, require one uniform prefix
+ * across every nonblank line. Internal spaces (including string literals)
+ * remain significant. Two candidate sites at the same tier are ambiguous (false).
+ * @param {string[]} lines
+ * @param {string[]} search
+ * @param {string[]} replacement
+ * @returns {{start: number, replacement: string[]} | false | null}
+ */
+export function locateBlock(lines: string[], search: string[], replacement: string[]): {
+    start: number;
+    replacement: string[];
+} | false | null;
+/**
  * Apply all blocks for one file in order, or throw without partial edits.
  * @param {string} original
  * @param {EditBlock[]} edits

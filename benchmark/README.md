@@ -32,7 +32,7 @@ node benchmark/run.js --smart --reviewed
 
 ## Edits of code that has changed
 
-`node benchmark/stale.js` takes files from the [recorded corpus](rescued/README.md), writes a small diff for each, and then changes the file as other work would. The script makes both changes, so it knows the right result. It calls no model. An edit that `smartapply` would send to one counts as refused. Each row has 1,500 cases:
+`node benchmark/stale.js` takes files from the [recorded corpus](rescued/README.md), writes a small diff for each, and then changes the file as other work would. The script makes both changes, so it knows the right result. It calls no model. An edit that `smartapply` would send to one counts as refused. `applyPartial` gives the same wrong results as `smartapply`, and finds 301 of the repeated insertions and 31 more of the damaged diffs right. Each row has 1,500 cases:
 
 | Case | `applyDiff` right | refused | wrong | `smartapply` right | refused | wrong | wrong in 0.3.7, each |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -51,7 +51,7 @@ Nearly all wrong results that remain have one cause: the old lines changed, and 
 
 ## Reproduce the cross-language checks
 
-From the JS checkout, install Rust and the matching Python checkout in your virtual environment. Run `python benchmark/differential.py` to compare JavaScript, Python and Rust. It checks the files, error codes, paths and planned hunks of the anchored executors on every fixture and on 3,000 generated patches. `--cases N` and `--seed N` select others. For JavaScript and Python it also compares the smartapply file maps, per-path outcomes and requests for model repair, on the fixtures and on the generated patches. Many of these edit code that has changed since: renamed names, other context, copies and wrong line numbers. The test intercepts the repair calls. The [portable fixtures](../test/fixtures/portable-patches.json) also check the expected output or refusal independently, so the same error in both engines still fails.
+From the JS checkout, install Rust and the matching Python checkout in your virtual environment. Run `python benchmark/differential.py` to compare JavaScript, Python and Rust. It checks the files, error codes, paths and planned hunks of the anchored executors on every fixture and on 3,000 generated patches. `--cases N` and `--seed N` select others. For JavaScript and Python it also compares the smartapply file maps, per-path outcomes and requests for model repair, on the fixtures and on the generated patches. Many of these edit code that has changed since: renamed names, other context, copies and wrong line numbers. The test intercepts the repair calls. It compares the files, reports and refused patch of `applyPartial` too, which Rust does not have. The [portable fixtures](../test/fixtures/portable-patches.json) also check the expected output or refusal independently, so the same error in both engines still fails.
 
 Run `cargo test --manifest-path rust/Cargo.toml --locked --test conformance` to check Rust against those same portable cases, the file transitions, edit blocks, local line-ending fixtures and generation prompts. The Rust checks exclude the JS and Python model repair pipeline.
 

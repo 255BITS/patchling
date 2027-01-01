@@ -1,6 +1,6 @@
 // Batch on stdin so every runtime always receives the same cases.
 import { readFileSync } from 'node:fs';
-import { applyAnchored, PatchError, planAnchored, smartapplyDetailed, SmartApplyError } from '../src/index.js';
+import { applyAnchored, applyPartial, PatchError, planAnchored, smartapplyDetailed, SmartApplyError } from '../src/index.js';
 
 async function smart({ name, original, diff, refused }) {
   const fallback = [];
@@ -79,6 +79,7 @@ for (const example of JSON.parse(readFileSync(0, 'utf8'))) {
     }),
     applied: anchored(() => ({ files: applyAnchored(diff, original) })),
     planned: anchored(() => planAnchored(diff, original)),
+    partial: applyPartial(diff, original, { accept: example.accept }),
   });
 }
 process.stdout.write(JSON.stringify(results));

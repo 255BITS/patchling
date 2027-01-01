@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Added `applyPartial(diff, files)`, which applies each hunk that fits and reports on every one.** It works offline. A report has the status, the method, the line, the distance from the declared line, other possible places, rewritten names and a stable reason. The refused hunks come back as a patch, ready for a model or a person. `accept` selects the methods, for example `['whitespace']`. Python has the same function as `apply_partial`. [When to use it](README.md#which-function-to-call)
 - **`applyDiff` and `smartapply` refuse edits that they used to report as applied:**
   - A hunk whose old lines occur more than once if its line number names none of these places. It used to edit the nearest one. `smartapply` asks the model, which can cost money, or refuses with `anchoredContext`.
   - An insertion that is already there, for example with context on one side only, or on both sides where the file still fits the hunk. It used to be added again. `smartapply` reports `ambiguous` and makes no request, also for a replacement whose result is already there. Rust's `apply_diff` and `smartapply` refuse an insertion with context on one side too. An insertion without any unchanged line is still added again.

@@ -9,6 +9,7 @@ only). Python lives in [patchling-py](https://github.com/255BITS/patchling-py).
 
 - Portable and offline: `applyAnchored` / `apply_anchored`. Preview with
   `planAnchored` / `plan_anchored`. Same files or same error `code` in all three.
+- Apply what fits and report on every hunk, also offline: `applyPartial` / `apply_partial`. Not in Rust.
 - `applyDiff` and `smartapply` differ by language. Python `apply_diff` writes to
   disk. JavaScript and Python `smartapply` can call a paid model.
 
@@ -21,6 +22,7 @@ instead of copying it.
 | Path | Role |
 | --- | --- |
 | `src/applydiff.js` | Unified diffs and envelopes: parse, check operations, apply, match changed context and names. `applyAnchored`, `planAnchored`, `applyDiff` |
+| `src/partial.js` | `applyPartial`: one report for each hunk, built on the matchers above |
 | `src/anchored.js` | Anchored matcher, labels, hunk reasons |
 | `src/line-index.js` | Row index used when a patch has many hunks |
 | `src/editblocks.js` | SEARCH/REPLACE and whole-file blocks |
@@ -66,6 +68,7 @@ that repository checked out next to this one.
 - A matching change needs a shared fixture row plus JS, Python and Rust. Add the
   row to `test/fixtures/executor-contract.json`, copy the file unchanged to
   `tests/fixtures/` in patchling-py, change all three, then run the differential test.
+  `test/fixtures/partial-patches.json` does the same for `applyPartial`, without Rust.
   Update the contract and the `CHANGELOG.md` of both repositories. The
   [Python commands](https://github.com/255BITS/patchling-py/blob/main/AGENTS.md#commands) are there.
 - Before you add a rule, run the patch through all three. It may already be

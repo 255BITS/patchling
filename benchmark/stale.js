@@ -4,7 +4,8 @@
  * Each case takes a file from the recorded corpus, writes a small diff for it, then
  * changes the file the way other work would, or damages the diff. The right
  * result is known, since the script makes both changes itself. Nothing here calls a model.
- * A hunk that smartapply would send to one counts as refused.
+ * A hunk that smartapply would send to one counts as refused. For applyPartial, one refused hunk
+ * makes the whole case refused.
  *
  *   drift      other edits within four rows of the target
  *   rename     a name of the hunk renamed in the whole file, or only near the hunk
@@ -24,11 +25,12 @@
 
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { applyDiff, smartapplyDetailed } from '../src/index.js';
+import { applyDiff, applyPartial, smartapplyDetailed } from '../src/index.js';
 
 const LIMITS = {
   applyDiff: { drift: 7, rename: 3, part: 0, both: 4, target: 11, copies: 0, repeated: 2, 'cut off': 25 },
   smartapply: { drift: 14, rename: 6, part: 0, both: 6, target: 71, copies: 0, repeated: 2, 'cut off': 25 },
+  applyPartial: { drift: 14, rename: 6, part: 0, both: 6, target: 71, copies: 0, repeated: 2, 'cut off': 25 },
 };
 const DEFAULTS = { cases: 1500, seed: 1 };
 
@@ -202,9 +204,13 @@ const APPLIERS = {
     const result = await smartapplyDetailed(diff, map, { apiKey: 'unused', callLlmForApply: async () => { throw new Error('model'); } }).catch(() => null);
     return result && !result.results.some(row => row.status === 'failed') ? result.files.f : null;
   },
+  applyPartial(map, diff) {
+    const { files: after, hunks } = applyPartial(diff, map);
+    return hunks.some(row => row.status === 'refused') ? null : after.f;
+  },
 };
 
-const width = 12;
+const width = 13;
 console.log(`${cases} cases for each mode, seed ${seed}\n`);
 console.log(['function', 'mode', 'right', 'refused', 'wrong', 'limit'].map(name => name.padEnd(width)).join(''));
 const exceeded = [], fixed = cases === DEFAULTS.cases && seed === DEFAULTS.seed;

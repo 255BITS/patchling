@@ -1,9 +1,11 @@
 """Compare the checked-out Python package with the JS and Rust implementations beside this file.
 
-smartapply runs on every case too, in JavaScript and Python. Its model requests are intercepted.
+smartapply and apply_partial run on every case too, in JavaScript and Python. Model requests of
+smartapply are intercepted.
 """
 
 import argparse
+from dataclasses import asdict
 import difflib
 import json
 from pathlib import Path
@@ -11,7 +13,7 @@ import subprocess
 import sys
 from unittest.mock import patch
 
-from patchling import PatchError, SmartApplyError, apply_anchored, plan_anchored, smartapply_detailed
+from patchling import PatchError, SmartApplyError, apply_anchored, apply_partial, plan_anchored, smartapply_detailed
 
 import patch_cases
 
@@ -39,6 +41,12 @@ def cases():
         raise ValueError("Empty portable fixture")
     for row in portable:
         yield {"name": "portable/" + row["id"], "portable": True, **row}
+
+    partial = json.loads((FIXTURES.parent / "partial-patches.json").read_bytes())["cases"]
+    if not partial:
+        raise ValueError("Empty fixture for apply_partial")
+    for row in partial:
+        yield {"name": "partial/" + row["id"], "smart": False, **row}
 
     for fixture in sorted(FIXTURES.glob("*.json")):
         data = fixture.read_bytes()
@@ -128,6 +136,13 @@ def anchored(call):
         return {"code": exc.code, "path": exc.path}
 
 
+def partial(example):
+    result = apply_partial(example["diff"], example["original"], accept=example.get("accept"))
+    # JSON has no tuples.
+    hunks = json.loads(json.dumps([asdict(hunk) for hunk in result.hunks]))
+    return {"files": result.files, "hunks": hunks, "refusedPatch": result.refused_patch}
+
+
 def evaluate(example):
     diff, original = example["diff"], example["original"]
 
@@ -139,7 +154,7 @@ def evaluate(example):
     if example.get("generated"):
         result = {"smart": outcome(example), "careful": outcome(example, anchored_context=True)}
     return {**result, "applied": anchored(lambda: {"files": apply_anchored(diff, original)}),
-            "planned": anchored(planned)}
+            "planned": anchored(planned), "partial": partial(example)}
 
 
 def comparable(outcome):
@@ -202,6 +217,7 @@ def main():
     js = runtime(["node", str(BENCHMARK / "differential.mjs")], examples)
     rust = runtime(RUST, examples)
     failures = file_patches = fallbacks = accepted = 0
+    hunks = {"applied": 0, "already_there": 0, "refused": 0}
     for example, js_result, rust_result in zip(examples, js, rust, strict=True):
         py_result = evaluate(example)
         failed = unexpected(example, py_result)
@@ -215,6 +231,10 @@ def main():
             file_patches += len(js_smart.get("outcomes", {}))
             fallbacks += len(js_smart.get("fallback", []))
             failed |= report(f"{label} of {example['name']!r}", {"JS": js_smart, "Python": py_result[kind]})
+        failed |= report(f"partial result of {example['name']!r}",
+                         {"JS": js_result["partial"], "Python": py_result["partial"]})
+        for hunk in js_result["partial"]["hunks"]:
+            hunks[hunk["status"]] += 1
         accepted += "files" in js_result["applied"]
         for kind in ("applied", "planned"):
             outcomes = {"JS": js_result[kind], "Python": py_result[kind], "Rust": rust_result[kind]}
@@ -227,7 +247,8 @@ def main():
             if example.get("generated"):
                 print("Input:", json.dumps({"original": example["original"], "diff": example["diff"]}))
     print(f"{fixed} fixed and {len(examples) - fixed} generated cases, {accepted} applied anchored, "
-          f"{file_patches} smart file patches, {fallbacks} JS smartapply fallbacks, {failures} divergent cases")
+          f"{file_patches} smart file patches, {fallbacks} JS smartapply fallbacks, "
+          f"{hunks['applied']} of {sum(hunks.values())} hunks applied one by one, {failures} divergent cases")
     return int(failures > 0)
 
 

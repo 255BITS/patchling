@@ -2,7 +2,7 @@
 
 > Applies diffs and other edits from language models to a map of text files. Written in JavaScript, Python and Rust. It works offline, refuses an edit when it is unsure, and gives each refusal a code.
 
-To apply a patch, call `applyAnchored(diff, files)` in JavaScript or `apply_anchored(diff, files)` in Python and Rust. It never calls a model or writes to disk. It returns a new map, or an error with a code such as `no_match` or `ambiguous`. Use `planAnchored` or `plan_anchored` to see the reason for each hunk.
+To apply a patch, call `applyAnchored(diff, files)` in JavaScript or `apply_anchored(diff, files)` in Python and Rust. It never calls a model or writes to disk. It returns a new map, or an error with a code such as `no_match` or `ambiguous`. Use `planAnchored` or `plan_anchored` to see the reason for each hunk. To keep the hunks that fit when others do not, use `applyPartial` in JavaScript or `apply_partial` in Python. It also returns the refused hunks as a patch.
 
 `smartapply` in JavaScript and Python can call a paid model when no local match is found. Python `apply_diff` writes to disk.
 

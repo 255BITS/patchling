@@ -37,6 +37,7 @@ same error code in all three. [Full contract](docs/executor-contract.md)
 | --- | --- | --- | --- |
 | **Portable.** Offline, all or error | `applyAnchored(diff, files)` | `apply_anchored(diff, files)` | `apply_anchored(diff, &files)` |
 | **Preview.** Same rules, per-hunk reasons | `planAnchored(diff, files)` | `plan_anchored(diff, files)` | `plan_anchored(diff, &files)` |
+| **Partial.** Offline, applies each hunk that fits | `applyPartial(diff, files)` | `apply_partial(diff, files)` | Not available |
 | **Strict.** Offline, differs by language | `applyDiff(files, diff)` returns `{ changed, files }` | `apply_diff(directory, diff)` **writes to disk**, returns `bool` | `apply_diff(diff, &files)` returns `Result` |
 | **Smart.** Looser local repairs | `smartapply(diff, files)` calls a **paid model** if no local match | `smartapply(diff, files)` calls a **paid model** if no local match | `smartapply(diff, &files)` never calls a model |
 
@@ -644,6 +645,40 @@ is `[start, count]`. Here `Save` appears only in `staged.labels` and
 shifts the unresolved block down one row. After review, resolve the
 pending edit in the original input map and plan the same diff again.
 [All fields and reasons](docs/executor-contract.md#plans)
+
+### `applyPartial(diffText, files, opts?) → { files, hunks, refusedPatch }`
+
+Apply every hunk that fits and get a report on each one. It works offline and
+never changes `files`.
+
+```js
+import { applyPartial } from 'patchling';
+
+const files = { 'game.js': 'let speed = 1;\nlet lives = 3;\n' };
+const reply = '--- a/game.js\n+++ b/game.js\n'
+  + '@@\n-let speed = 1;\n+let speed = 2;\n@@\n-let score = 0;\n+let score = 9;\n';
+const { files: updated, hunks, refusedPatch } = applyPartial(reply, files);
+console.log(updated['game.js'].split('\n')[0]); // let speed = 2;
+console.log(hunks.map(hunk => hunk.status));    // ['applied', 'refused']
+console.log(hunks[1].reason, hunks[1].message); // no_anchor No single place in the file looks like the old lines.
+if (refusedPatch) console.log(`These edits did not fit. Correct them:\n${refusedPatch}`);
+```
+
+| If a hunk does not fit | Use |
+| --- | --- |
+| Keep the others, and show the rest to a person or a model | `applyPartial` |
+| Change nothing and throw an error | `applyAnchored` |
+| Let a paid model repair it | `smartapply` |
+
+`hunks` is empty if the reply has no edit. `refusedPatch` holds the refused hunks
+as a patch for the returned files, or an empty string. `hunk.places` lists every line where a hunk could go, so you can
+let the user choose if there are several.
+
+`opts.accept` lists the ways in which a hunk may differ from the file. The default is
+`['whitespace', 'names', 'context']`. Use `['whitespace']` to accept only exact
+lines and other spacing, or `[]` for exact lines only. Add `'line_number'` for
+inserted lines that only their line number can place.
+[All fields, methods and reasons](docs/executor-contract.md#apply-what-fits)
 
 ### `PatchError`
 
