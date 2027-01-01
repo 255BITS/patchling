@@ -8,10 +8,11 @@
  *
  *   drift      other edits within four rows of the target
  *   rename     a name of the hunk renamed in the whole file, or only near the hunk
+ *   part       the same, but a key, a property or a whole string keeps the old name
  *   both       drift and rename together
  *   target     the row to edit has changed, so nothing may be applied
  *   copies     the old rows occur twice, and half of the line numbers name no copy
- *   repeated   the edit is in the file already, with context on one side only
+ *   repeated   an insertion is in the file already, with context on one side or both
  *   cut off    the diff stops inside its last hunk, or in an open fence
  *
  * The exit status is 1 if a mode has more wrong results than its limit below.
@@ -26,8 +27,8 @@ import { parseArgs } from 'node:util';
 import { applyDiff, smartapplyDetailed } from '../src/index.js';
 
 const LIMITS = {
-  applyDiff: { drift: 7, rename: 3, both: 2, target: 22, copies: 0, repeated: 0, 'cut off': 20 },
-  smartapply: { drift: 15, rename: 9, both: 22, target: 90, copies: 0, repeated: 0, 'cut off': 20 },
+  applyDiff: { drift: 7, rename: 3, part: 0, both: 4, target: 11, copies: 0, repeated: 2, 'cut off': 25 },
+  smartapply: { drift: 14, rename: 6, part: 0, both: 6, target: 71, copies: 0, repeated: 2, 'cut off': 25 },
 };
 const DEFAULTS = { cases: 1500, seed: 1 };
 
@@ -111,20 +112,27 @@ function results({ kind, next }, now, added) {
   return Array.from({ length: Math.max(end, 0) + 1 }, (_, i) => put(at + 1 + i, at + 1 + i));
 }
 
+const word = name => `(?<![A-Za-z0-9_])${name}(?![A-Za-z0-9_])`;
+// A use of a name that a rename can leave alone.
+const KEPT = name => new RegExp(`(?<=\\.|->|["'\`])${word(name)}|${word(name)}(?=["'\`]|[ \\t]*:(?!:)|=(?![=>]))`);
+
 function moved(mode) {
   const edit = proposal();
   const now = edit.old.map((row, i) => ({ text: row, target: i === edit.at }));
   let { added, next } = edit;
   if (mode !== 'drift') {
-    const names = [...new Set(edit.rows.filter(row => row[0] !== '+').join('\n').match(NAME))].filter(name => !KEYWORDS.has(name));
-    if (!names.length) return moved(mode);
+    const shown = edit.rows.filter(row => row[0] !== '+').join('\n');
+    let names = [...new Set(shown.match(NAME))].filter(name => !KEYWORDS.has(name));
+    if (mode === 'part') names = names.filter(name => KEPT(name).test(shown) && shown.replace(new RegExp(KEPT(name), 'g'), '').match(word(name)));
+    if (!names.length) return null;
     const name = pick(names), whole = random() < 0.5;
-    const rename = row => row.replace(new RegExp(`(?<![A-Za-z0-9_])${name}(?![A-Za-z0-9_])`, 'g'), name + 'New');
+    const use = new RegExp(mode === 'part' ? `${KEPT(name).source}|(${word(name)})` : `(${word(name)})`, 'g');
+    const rename = row => row.replace(use, (found, other) => other ? name + 'New' : found);
     now.forEach((row, i) => { if (whole || Math.abs(i - edit.at) <= 15) row.text = rename(row.text); });
     added = added.map(rename);
     next = next === undefined ? next : rename(next);
   }
-  if (mode !== 'rename') drift(now);
+  if (mode === 'drift' || mode === 'both') drift(now);
   return { file: text(now.map(row => row.text)), diff: edit.diff, right: results({ ...edit, next }, now, added) };
 }
 
@@ -149,9 +157,24 @@ function copies() {
   return { file: text(now), diff: patch(hunk(rows, start + 1)), right: [text(now.toSpliced(start, block.length, ...side('-')))] };
 }
 
+/** Another function, section or rule between two others. Its blank line lets the hunk fit once more. */
+function sectionTwice() {
+  const old = pick(files), at = pick([...old.keys()].filter(i => i > 2 && i < old.length - 5 && !old[i].trim()));
+  if (at === undefined || [1, 2].some(i => !/[A-Za-z0-9]/.test(old[at + i]))) return null;
+  const context = pick([1, 2, 3]), above = old.slice(at - context + 1, at + 1), next = old.slice(at + 1, at + 1 + context);
+  const added = [suffixed(old[at + 1]), ...random() < 0.5 ? [suffixed(old[at + 2])] : [], ''];
+  const now = [...old.slice(0, at + 1), ...added, ...old.slice(at + 1)].map(row => ({ text: row }));
+  // Half of the files have changed since, which hides the result of the hunk.
+  const other = pick([at - 1, at + added.length + 2, at + added.length + 3]);
+  if (random() < 0.5) now[other].text = changed(now[other].text);
+  const rows = [...above.map(row => ' ' + row), ...added.map(row => '+' + row), ...next.map(row => ' ' + row)];
+  return { file: text(now.map(row => row.text)), diff: patch(hunk(rows, at - context + 2)), right: [text(now.map(row => row.text))] };
+}
+
 function repeated() {
+  if (random() < 0.5) return sectionTwice();
   const edit = proposal(pick([[3, 0], [0, 3], [1, 0], [0, 1]]));
-  if (edit.kind !== 'insert') return repeated();
+  if (edit.kind !== 'insert') return null;
   // The old row is context too. Without context below, it is above the added one.
   const rows = edit.next === undefined ? edit.rows : [...edit.rows.slice(1, 2), ' ' + edit.next];
   const now = [...edit.old.slice(0, edit.at + 1), ...edit.added, ...edit.old.slice(edit.at + 1)];
@@ -172,7 +195,7 @@ function cutOff() {
   return { file: text(old), diff: random() < 0.25 ? '```diff\n' + diff : diff, right: [text(now)] };
 }
 
-const MODES = { drift: () => moved('drift'), rename: () => moved('rename'), both: () => moved('both'), target: targetChanged, copies, repeated, 'cut off': cutOff };
+const MODES = { drift: () => moved('drift'), rename: () => moved('rename'), part: () => moved('part'), both: () => moved('both'), target: targetChanged, copies, repeated, 'cut off': cutOff };
 const APPLIERS = {
   applyDiff: (map, diff) => { const result = applyDiff(map, diff); return result.changed ? result.files.f : null; },
   async smartapply(map, diff) {
@@ -186,7 +209,13 @@ console.log(`${cases} cases for each mode, seed ${seed}\n`);
 console.log(['function', 'mode', 'right', 'refused', 'wrong', 'limit'].map(name => name.padEnd(width)).join(''));
 const exceeded = [], fixed = cases === DEFAULTS.cases && seed === DEFAULTS.seed;
 for (const [mode, make] of Object.entries(MODES)) {
-  const made = Array.from({ length: cases }, make);
+  state = seed;  // A new mode then changes no other.
+  const made = Array.from({ length: cases }, () => {
+    for (;;) {
+      const found = make();
+      if (found) return found;
+    }
+  });
   for (const [name, apply] of Object.entries(APPLIERS)) {
     const count = { right: 0, refused: 0, wrong: 0 };
     for (const { file, diff, right } of made) {

@@ -1,4 +1,4 @@
-import { applyPatchToFile, parsePatchHunks } from './applydiff.js';
+import { DriftIndex, applyPatchToFile, parsePatchHunks, rowCheck } from './applydiff.js';
 import { splitLines, splitLinesKeepEnds, stripBadOutput } from './text.js';
 
 const RADIUS = 60;
@@ -47,8 +47,9 @@ function locate(ops, positions, lines, keys) {
   return { start, end: start + old.length };
 }
 
+// `^` would also match after a CR, which is part of a row in a patch with LF endings.
 function planWindows(raw, patch) {
-  if (/^[ \t]+@@/m.test(patch)) return null;
+  if (/(?<![^\n])[ \t]+@@/.test(patch)) return null;
   const lines = raw.map(withoutEnding);
   const positions = new Map();
   const keys = raw.map(anchorKey);
@@ -56,11 +57,11 @@ function planWindows(raw, patch) {
     if (!positions.has(key)) positions.set(key, []);
     positions.get(key).push(i);
   });
-  const windows = [];
+  const windows = [], index = new DriftIndex(lines, false);
   let cursor = 0;
-  for (const hunk of patch.split(/(?=^@@)/m).filter(part => part.startsWith('@@'))) {
+  for (const hunk of patch.split(/(?<![^\n])(?=@@)/).filter(part => part.startsWith('@@'))) {
     // Joined patches for the same path can contain fresh file headers.
-    if (/^(?:diff --git |--- [^\n]*\n\+\+\+ )/m.test(hunk)) return null;
+    if (/(?<![^\n])(?:diff --git |--- [^\n]*\n\+\+\+ )/.test(hunk)) return null;
     const parsed = parsePatchHunks(hunk);
     if (parsed?.length !== 1) return null;
     const { ops } = parsed[0];
@@ -75,7 +76,7 @@ function planWindows(raw, patch) {
     const row = span.start - left + 1;
     const newCount = ops.filter(op => op.kind !== 'del').length;
     const localPatch = [`@@ -${row},${span.end - span.start} +${row},${newCount} @@${section}`, ...body].join('\n');
-    windows.push({ ...span, left, right, ops, localPatch });
+    windows.push({ ...span, left, right, ops, localPatch, allows: rowCheck(ops, index) });
   }
   return windows.length ? windows : null;
 }
@@ -84,7 +85,7 @@ function planWindows(raw, patch) {
 // lines from the original bytes so mixed line endings survive the splice.
 function replacement(raw, win, response) {
   const lines = splitLines(response);
-  const { left, right, start, end, ops } = win;
+  const { left, right, start, end, ops, allows } = win;
   const addedCount = ops.filter(op => op.kind === 'add').length;
   const contextCount = ops.filter(op => op.kind === 'context').length;
   if (lines.length !== start - left + contextCount + addedCount + right - end) return null;
@@ -92,12 +93,13 @@ function replacement(raw, win, response) {
   for (let pos = left; pos < start; pos++) {
     if (lines[i++] !== withoutEnding(raw[pos])) return null;
   }
-  let pos = start;
+  let pos = start, run = start;
   const result = [];
-  for (const op of ops) {
+  for (const [k, op] of ops.entries()) {
+    if (op.kind === 'context') run = pos + 1;
     if (op.kind === 'add') {
       const added = lines[i++];
-      if (anchorKey(added) !== anchorKey(op.text)) return null;
+      if (!allows(k, added, run, anchorKey)) return null;
       const neighbor = raw[Math.max(start, pos - 1)];
       const ending = neighbor.match(/(?:\r\n|\r|\n)$/)?.[0]
         ?? raw[pos - 2]?.match(/(?:\r\n|\r|\n)$/)?.[0] ?? '\n';

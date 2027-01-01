@@ -143,7 +143,8 @@ export function parsePatchHunks(patch: string): Array<{
  *
  * Aligned hunks use file-side additions and deletions, including indentation
  * shifts and identifier translations. For unaligned hunks, fuzzy matching
- * is limited to the named edits. Every surviving line stays in order.
+ * is limited to the named edits. Every surviving line stays in order. An added
+ * line follows a renamed name as far as the old rows around it show the new one.
  *
  * @param {string} originalContent
  * @param {string} updatedContent
@@ -151,6 +152,14 @@ export function parsePatchHunks(patch: string): Array<{
  * @returns {boolean}
  */
 export function diffOutputViolatesIntent(originalContent: string, updatedContent: string, patch: string): boolean;
+/**
+ * Check rows of a model's reply against the added rows of one hunk. `start` is the file
+ * row where the run of changes with row `k` begins. `key` is the form to compare.
+ * @param {import('./anchored.js').Operation[]} ops
+ * @param {DriftIndex} index
+ * @returns {(k: number, line: string, start: number, key: (line: string) => string) => boolean}
+ */
+export function rowCheck(ops: import("./anchored.js").Operation[], index: DriftIndex): (k: number, line: string, start: number, key: (line: string) => string) => boolean;
 /**
  * Last deterministic smartapply step, shared with Python's apply_changes_only.
  * Each hunk must have a unique best deletion site or sufficiently matching
@@ -162,6 +171,18 @@ export function diffOutputViolatesIntent(originalContent: string, updatedContent
  */
 export function applyChangesOnly(original: string, patch: string): string | null;
 export function fileLookup(files: Record<string, string>): (path: string | null) => string | undefined;
+/** The other forms in which the looser matchers compare the lines of one file. */
+export class DriftIndex extends LineIndex {
+    /** @param {string[]} lines @param {boolean} indexed whether many hunks search them */
+    constructor(lines: string[], indexed: boolean);
+    indexed: boolean;
+    /** @type {Map<(line: string) => string, LineIndex>} */
+    views: Map<(line: string) => string, LineIndex>;
+    /** @param {(line: string) => string} form */
+    view(form: (line: string) => string): LineIndex;
+    /** @param {(line: string) => string} form @param {string[]} block @param {number} from */
+    sites(form: (line: string) => string, block: string[], from: number): Generator<number, void, unknown>;
+}
 /**
  * `lookup` returns a file's current text. It settles headers which could also be
  * content, or name a real a/ or b/ directory. `ambiguous` collects unsettled paths.
@@ -197,4 +218,5 @@ export type Placement = {
     rows: (number | undefined)[];
     shift: (text: string) => string | null;
 };
+import { LineIndex } from './line-index.js';
 import { anchorHunks } from './anchored.js';

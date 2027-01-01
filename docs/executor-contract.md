@@ -159,7 +159,12 @@ These are `invalid_patch`:
 - A whole-file block for a file with text if one of its lines is a comment that stands for the rest, such as
   `// ... existing code ...`, `# rest of the file unchanged` or `<!-- ... -->`. Such a line starts
   with a comment sign, followed by an ellipsis or by several words that only say that code is left out.
+  A bare `...` at the left margin counts too. Further in, it is a statement in Python.
   A line that the file already has does not count.
+
+**A complete patch can look cut off.** One whose last hunk ends in a `+` or `-` row, with a header that
+counts one added row too many, has the same numbers as one that lost that row. It is refused too. A closed
+fence or an unchanged row below the change avoids that.
 
 **These are not noticed:** a patch cut off in the context below a change or between two hunks, changes lost in equal numbers, a new file cut off,
 a last row that lacks its end, and a whole file that leaves text out without saying so.
@@ -347,13 +352,19 @@ These differ on purpose. Do not swap one for another without reading this.
 - All of them refuse a hunk whose result [may already be there](#matching), as in rule 5, for example an
   insertion with context on only one side that is applied twice. `smartapply` reports it as `ambiguous` and
   makes no request, since a model cannot tell either. **An insertion without any old row is added again.**
+  So is an edit whose old rows occur a second time in the file, if they fit there.
+- The looser repairs of `smartapply` refuse two more kinds of hunk in the same way. In one, the whole result is in the
+  file but the old rows are not. In the other, several inserted rows are already between their context or beside it.
 - `smartapply` in JavaScript and Python tries looser local repairs, then sends
   the text to the configured provider, which can cost money. JavaScript calls are async.
   `anchoredContext: true` or `anchored_context=True` tries the anchored rules first.
   An ambiguous hunk is then refused. Other mismatches can still cause a model call.
-- The looser repairs accept stale context and names that the file has changed since. An added row takes a new
-  name only if the old rows at that place show it, and keeps a name that is still in use there. If they do not
-  settle the name or the place, the model is asked.
+- The looser repairs accept stale context and names that the file has changed since. Each use of a name
+  counts on its own: `size`, `.size`, `size:`, `size=` and `"size"` can change or stay independently. An added row
+  takes a new name only if the old rows at that place show it for that use. If they do not settle the name or
+  the place, the model is asked. Its reply must then have the names that are settled.
+- The looser repairs never use the line number to choose a place. If it names another place that resembles the old rows,
+  the model is asked, since the rows that fit can be a copy.
 - With that option, an end-of-file marker on an added row does not select one of several copies. A hunk with one is
   `ambiguous` if its line number does not name that copy. So is one whose marker on an old row contradicts
   the copy at its line number. `applyAnchored` lets the marker decide, as in [rule 7](#matching).

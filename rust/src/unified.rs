@@ -261,8 +261,8 @@ fn trailing(lines: &[&str]) -> Option<usize> {
 // Counts alone do not show that a reply stops in the middle of an edit, since
 // models miscount often. But then they miss the same number of old and new rows,
 // because the context is wrong. Lost changes make these numbers differ, or leave
-// only context. A new file has no old rows to compare. A deletion has to match
-// the whole file.
+// only context. A hunk for a new or empty file (`-0,0`) has no old rows to
+// compare. A deletion has to match the whole file.
 fn cut_off(patch: &Patch<'_>) -> bool {
     let Some(hunk) = patch
         .hunks
@@ -271,7 +271,7 @@ fn cut_off(patch: &Patch<'_>) -> bool {
     else {
         return false;
     };
-    let Some([[_, old], [_, new]]) = hunk.ranges.filter(|[old, _]| old[1] > 0) else {
+    let Some([[_, old], [_, new]]) = hunk.ranges.filter(|[old, _]| *old != [0, 0]) else {
         return false;
     };
     let missing = |count: usize, other: char| {

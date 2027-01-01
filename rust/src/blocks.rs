@@ -325,22 +325,39 @@ fn until<'b>(input: &mut &[Row<'b>], marker: &str) -> Result<Vec<Row<'b>>, Patch
 
 const COMMENTS: [&str; 10] = ["//", "#", "--", ";", "%", "/*", "*", "<!--", "{/*", "(*"];
 const ELISION: &str = " the rest remainder remaining of this your file code class function \
-    functions method methods content contents lines is are remain remains stay stays keep \
-    unchanged same as before here omitted for brevity existing previous other and ";
+    functions method methods content contents lines component script style styles html css \
+    template module page section import imports test tests implementation logic is are remain \
+    remains stay stays keep unchanged unmodified untouched same as before here omitted for \
+    brevity existing previous other and ";
 
 // A comment in place of code, such as "// ... existing code ..." or
-// "# rest of the file unchanged".
-fn is_elision(line: &str) -> bool {
+// "# rest of the file unchanged". A bare ellipsis counts only at the left margin.
+// Further in, it is a statement in Python.
+fn is_elision(row: &str) -> bool {
+    let dots = ["...", "\u{2026}"];
+    if dots.contains(&row.trim_end_matches([' ', '\t'])) {
+        return true;
+    }
+    let line = row.trim_matches(SPACE);
     if !COMMENTS.iter().any(|leader| line.starts_with(leader)) {
         return false;
     }
     let body = line.trim_start_matches(|c| "-/#;%*<!{( \t".contains(c));
-    let dots = ["...", "\u{2026}"];
-    let code = |c: char| c.is_ascii_alphanumeric() || "_$[{".contains(c);
-    if dots
-        .iter()
-        .any(|s| body.strip_prefix(s).is_some_and(|t| !t.starts_with(code)))
-    {
+    let word_end = |c: char| !c.is_ascii_alphanumeric() && c != '_';
+    let code = |c: char| !word_end(c) || "$[{".contains(c);
+    // "# ... and then retry" continues the sentence of an earlier comment.
+    let goes_on = |text: &str| {
+        let words = text.trim_start_matches([' ', '\t']);
+        let word = words.split(word_end).next().unwrap_or("");
+        words.len() < text.len()
+            && ["and", "or", "but", "then", "so", "to"]
+                .iter()
+                .any(|name| word.eq_ignore_ascii_case(name))
+    };
+    if dots.iter().any(|s| {
+        body.strip_prefix(s)
+            .is_some_and(|t| !t.starts_with(code) && !goes_on(t))
+    }) {
         return true;
     }
     let words = body
@@ -348,32 +365,36 @@ fn is_elision(line: &str) -> bool {
         .filter(|word| !word.is_empty())
         .map(|word| format!(" {} ", word.to_ascii_lowercase()));
     let telling = |word: &str| {
-        ["rest", "remainder", "unchanged", "same", "omitted"]
-            .iter()
-            .any(|name| word.eq_ignore_ascii_case(name))
+        [
+            "rest",
+            "remainder",
+            "unchanged",
+            "unmodified",
+            "untouched",
+            "same",
+            "omitted",
+            "existing",
+        ]
+        .iter()
+        .any(|name| word.eq_ignore_ascii_case(name))
     };
     words.clone().count() > 1
         && words.into_iter().all(|word| ELISION.contains(&word))
-        && (dots.iter().any(|s| body.contains(s))
-            || body
-                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-                .any(telling))
+        && (dots.iter().any(|s| body.contains(s)) || body.split(word_end).any(telling))
 }
 
 /// Whether a whole-file block stands for more than it holds. A comment that
 /// the file already has is no evidence.
 pub fn elides_file(original: &str, replacement: &str) -> bool {
-    let trimmed = |text| {
-        rows(text, false)
-            .into_iter()
-            .map(|row| row.text.trim_matches(SPACE))
-    };
-    let mut found = trimmed(replacement)
+    let lines = |text| rows(text, false).into_iter().map(|row| row.text);
+    let mut found = lines(replacement)
         .filter(|line| is_elision(line))
         .peekable();
     found.peek().is_some() && {
-        let known: HashSet<_> = trimmed(original).collect();
-        found.any(|line| !known.contains(line))
+        let known: HashSet<_> = lines(original)
+            .map(|line| line.trim_matches(SPACE))
+            .collect();
+        found.any(|line| !known.contains(line.trim_matches(SPACE)))
     }
 }
 

@@ -3,12 +3,14 @@
 ## Unreleased
 
 - **`applyDiff` and `smartapply` refuse edits that they used to report as applied:**
-  - A hunk whose old lines occur more than once if its line number names none of these places. It used to edit the nearest one. `smartapply` asks the model, or refuses with `anchoredContext`.
-  - An insertion that is already there, for example with context on one side only. It used to be added again. `smartapply` reports `ambiguous` and makes no request. Rust's `apply_diff` and `smartapply` refuse it too. An insertion without any unchanged line is still added again.
+  - A hunk whose old lines occur more than once if its line number names none of these places. It used to edit the nearest one. `smartapply` asks the model, which can cost money, or refuses with `anchoredContext`.
+  - An insertion that is already there, for example with context on one side only, or on both sides where the file still fits the hunk. It used to be added again. `smartapply` reports `ambiguous` and makes no request, also for a replacement whose result is already there. Rust's `apply_diff` and `smartapply` refuse an insertion with context on one side too. An insertion without any unchanged line is still added again.
 - **All functions in JavaScript, Python and Rust refuse [incomplete replies](docs/executor-contract.md#incomplete-replies) as `invalid_patch`:**
-  - A patch that stops in the middle of an edit: a diff fence that is never closed, or a last hunk that has no change left, or that ends in a `+` or `-` line and does not lack the same number of old and new lines. An ordinary miscount still applies.
-  - A whole-file block for an existing file with a comment in place of code, such as `// ... rest of the file unchanged ...`. It used to replace the file.
-- `smartapply` follows a renamed name only if the old lines at that place show it. One stale context line no longer renames correct new lines, and an insertion below a renamed line no longer lands above it. More edits of renamed code apply without a model.
+  - A patch that stops in the middle of an edit: a diff fence that is never closed, or a last hunk that has no change left, or that ends in a `+` or `-` line and does not lack the same number of old and new lines. Most miscounted patches still apply. One is refused if its last hunk ends in a `+` or `-` line and its header counts one added line too many.
+  - A whole-file block for an existing file with a line in place of code, such as `// ... rest of the file unchanged ...`, `// existing imports` or a bare `...`. It used to replace the file.
+- `smartapply` follows a renamed name only if the old lines at that place show it. It looks at each use on its own, so a key, a keyword argument or a property can keep the old name. One stale context line no longer renames correct new lines, and an insertion below a renamed line no longer lands above it. More edits of renamed code apply without a model. If the lines do not settle a name, the model is asked.
+- `smartapply` accepts a model reply that follows a renamed name, and refuses one with the old name where the file settles the new one.
+- `smartapply` asks the model if the line number names another place that resembles the old lines. It used to edit the copy that fits.
 - `smartapply` reports `missing_file` for an edit of a file that is not in the map. It used to ask the model.
 - With `anchoredContext`, an end-of-file marker on an added line no longer selects the last of several copies.
 - `node benchmark/stale.js` applies edits to code that has changed since and counts right, refused and wrong results. CI fails if more go wrong.

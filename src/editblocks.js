@@ -225,15 +225,20 @@ function quotePath(path) {
 
 const COMMENT = /^(?:\/\/|#|--|;|%|\/\*|\*|<!--|\{\/\*|\(\*)/;
 const ELISION = new Set(('the rest remainder remaining of this your file code class function functions method methods '
-  + 'content contents lines is are remain remains stay stays keep unchanged same as before here omitted for brevity '
-  + 'existing previous other and').split(' '));
-const TELLING = /\.{3}|\u2026|\b(?:rest|remainder|unchanged|same|omitted)\b/i;
+  + 'content contents lines component script style styles html css template module page section import imports test tests '
+  + 'implementation logic is are remain remains stay stays keep unchanged unmodified untouched same as before here '
+  + 'omitted for brevity existing previous other and').split(' '));
+const TELLING = /\.{3}|\u2026|\b(?:rest|remainder|unchanged|unmodified|untouched|same|omitted|existing)\b/i;
 
 // A comment in place of code, such as `// ... existing code ...` or `# rest of the file unchanged`.
-function isElision(line) {
+// A bare ellipsis counts only at the left margin. Further in, it is a statement in Python.
+function isElision(row) {
+  if (/^(?:\.{3}|\u2026)[ \t\r\n]*$/.test(row)) return true;
+  const line = trim(row);
   if (!COMMENT.test(line)) return false;
   const body = line.replace(/^[-/#;%*<!{( \t]+/, '');
-  if (/^(?:\.{3}|\u2026)(?![A-Za-z0-9_$[{])/.test(body)) return true;
+  // `# ... and then retry` continues the sentence of an earlier comment.
+  if (/^(?:\.{3}|\u2026)(?![A-Za-z0-9_$[{])(?![ \t]+(?:and|or|but|then|so|to)\b)/i.test(body)) return true;
   const words = body.match(/[A-Za-z]+/g) ?? [];
   return words.length > 1 && words.every(word => ELISION.has(word.toLowerCase())) && TELLING.test(body);
 }
@@ -245,11 +250,11 @@ function isElision(line) {
  * @param {EditBlock[]} edits
  */
 export function elidesFile(original, edits) {
-  const rows = text => splitLinesKeepEnds(text).map(trim);
-  const found = edits.filter(edit => edit.search === null).flatMap(edit => rows(edit.replacement).filter(isElision));
+  const found = edits.filter(edit => edit.search === null)
+    .flatMap(edit => splitLinesKeepEnds(edit.replacement).filter(isElision));
   if (!found.length) return false;
-  const known = new Set(rows(original));
-  return found.some(line => !known.has(line));
+  const known = new Set(splitLinesKeepEnds(original).map(trim));
+  return found.some(line => !known.has(trim(line)));
 }
 
 // Use exact lines first. With indentation drift, require one uniform prefix

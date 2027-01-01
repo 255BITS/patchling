@@ -537,8 +537,8 @@ function readHeader(line) {
  * Refuse a text that stops in the middle of an edit. Counts alone do not show it,
  * since models miscount often. But then they miss the same number of old and new
  * rows, because the context is wrong. Lost changes make these numbers differ, or
- * leave only context. A new file has no old rows to compare. A deletion has to
- * match the whole file.
+ * leave only context. A hunk for a new or empty file (`-0,0`) has no old rows to
+ * compare. A deletion has to match the whole file.
  * @param {string} text
  * @throws {PatchError}
  */
@@ -549,7 +549,8 @@ function refuseCutOff(text) {
   let start = end - 1;
   while (start > 0 && !lines[start].startsWith('@@')) start--;
   const header = lines[start]?.match(HUNK_HEADER_RE);
-  if (!header || header[1] === undefined || header[3] === undefined || header[2] === '0') return;
+  if (!header || header[1] === undefined || header[3] === undefined) return;
+  if (header[2] === '0' && !Number(header[1])) return;
   if (DELETE_HEADER.test(lines[start - 1] ?? '')) return;
   const rows = lines.slice(start + 1, end).filter(row => row[0] !== '\\');
   const missing = (count, marker) => Number(count ?? 1) - rows.filter(row => row[0] !== marker).length;
@@ -869,9 +870,10 @@ const ALREADY_THERE = 'already_there';
 
 /** @param {string[]} lines @param {import('./anchored.js').Operation[]} ops @param {{start: number, end: number}} site */
 function refuseRepeated(lines, ops, site) {
-  if (!repeated(lines, ops, site).length) return;
-  throw new PatchError('The added lines may already be there', { code: 'ambiguous', reason: ALREADY_THERE });
+  if (repeated(lines, ops, site).length) throw alreadyThere();
 }
+
+const alreadyThere = () => new PatchError('The added lines may already be there', { code: 'ambiguous', reason: ALREADY_THERE });
 
 /**
  * Whether a marker on the last added row removes the final line break. If the last
@@ -1391,55 +1393,76 @@ function takeOne(budget, text) {
 
 /**
  * True when `updatedLines` is `originalLines` with only the budgeted `-`
- * lines removed and the budgeted `+` lines inserted, in an order that keeps
- * every surviving line in its original relative order.
+ * lines removed and the `+` lines of the hunks inserted, in an order that keeps
+ * every surviving line in its original relative order. An added line can have
+ * the names that the file uses now, and must have them where that is certain.
  *
  * @param {string[]} originalLines
  * @param {string[]} updatedLines
  * @param {Map<string, number>} delCounts
- * @param {string[]} additions
+ * @param {{ops: import('./anchored.js').Operation[]}[]} hunks
  * @returns {boolean}
  */
-function isPlusMinusEdit(originalLines, updatedLines, delCounts, additions) {
+function isPlusMinusEdit(originalLines, updatedLines, delCounts, hunks) {
   const delLeft = new Map(delCounts);
-  const addLeft = lineCounts(additions.map(changeKey));
+  const index = new DriftIndex(originalLines, false);
+  // Added rows by their text and by their shape, the next one last.
+  const additions = [], waiting = new Map();
+  const list = key => waiting.get(key) ?? waiting.set(key, []).get(key);
+  const shapeOf = text => 'shape ' + changeKey(text.replace(WORD, '\0'));
+  for (const { ops } of hunks) {
+    const allows = rowCheck(ops, index);
+    for (const [k, { kind, text }] of ops.entries()) if (kind === 'add') additions.push({ text, k, allows, used: false });
+  }
+  for (const add of [...additions].reverse()) for (const key of [changeKey(add.text), shapeOf(add.text)]) list(key).push(add);
+  let left = additions.length;
+  // `start` is the original row where this run of changes begins.
+  const takeAdded = (line, start) => {
+    for (const key of [changeKey(line), shapeOf(line)]) {
+      const rows = list(key);
+      while (rows.at(-1)?.used) rows.pop();
+      for (let n = rows.length - 1; n >= 0; n--) {
+        if (rows[n].used || !rows[n].allows(rows[n].k, line, start, changeKey)) continue;
+        rows[n].used = true;
+        left--;
+        return true;
+      }
+    }
+    return false;
+  };
   let i = 0;
   let j = 0;
-  while (i < originalLines.length && j < updatedLines.length) {
-    if (originalLines[i] === updatedLines[j]) {
+  let start = null;
+  while (i < originalLines.length || j < updatedLines.length) {
+    if (i < originalLines.length && originalLines[i] === updatedLines[j]) {
       i += 1;
       j += 1;
+      start = null;
       continue;
     }
-    if (takeOne(addLeft, changeKey(updatedLines[j]))) {
+    start ??= i;
+    if (j < updatedLines.length && takeAdded(updatedLines[j], start)) {
       j += 1;
       continue;
     }
-    if (takeOne(delLeft, originalLines[i])) {
+    if (i < originalLines.length && takeOne(delLeft, originalLines[i])) {
       i += 1;
       continue;
     }
     return false;
   }
-  while (i < originalLines.length) {
-    if (!takeOne(delLeft, originalLines[i])) return false;
-    i += 1;
-  }
-  while (j < updatedLines.length) {
-    if (!takeOne(addLeft, changeKey(updatedLines[j]))) return false;
-    j += 1;
-  }
   // A model may echo the input or return just the deletion half of an
   // edit. Every requested change must be accounted for. A line removed
   // and added back verbatim can already have matched as a surviving line.
-  if (!delLeft.size) return !addLeft.size;
+  if (!delLeft.size) return !left;
   const present = lineCounts(originalLines);
-  for (const text of additions) {
-    if (delLeft.has(text) && takeOne(present, text) && takeOne(addLeft, changeKey(text))) {
+  for (const { text, used } of additions) {
+    if (!used && delLeft.has(text) && takeOne(present, text)) {
+      left--;
       takeOne(delLeft, text);
     }
   }
-  return !delLeft.size && !addLeft.size;
+  return !delLeft.size && !left;
 }
 
 /**
@@ -1602,7 +1625,8 @@ function modelDeletions(hunks, originalLines) {
  *
  * Aligned hunks use file-side additions and deletions, including indentation
  * shifts and identifier translations. For unaligned hunks, fuzzy matching
- * is limited to the named edits. Every surviving line stays in order.
+ * is limited to the named edits. Every surviving line stays in order. An added
+ * line follows a renamed name as far as the old rows around it show the new one.
  *
  * @param {string} originalContent
  * @param {string} updatedContent
@@ -1611,18 +1635,13 @@ function modelDeletions(hunks, originalLines) {
  */
 export function diffOutputViolatesIntent(originalContent, updatedContent, patch) {
   const hunks = parsePatchHunks(patch);
-  const additions = [];
   const bodySize = (text) => [...text.replace(/\s/g, '')].length;
   const oldSize = bodySize(originalContent || '');
   let expectedSize = oldSize;
   for (const hunk of hunks || []) {
     for (const { kind, text } of hunk.ops) {
-      if (kind === 'del') {
-        expectedSize -= bodySize(text);
-      } else if (kind === 'add') {
-        additions.push(text);
-        expectedSize += bodySize(text);
-      }
+      if (kind === 'del') expectedSize -= bodySize(text);
+      else if (kind === 'add') expectedSize += bodySize(text);
     }
   }
 
@@ -1640,7 +1659,7 @@ export function diffOutputViolatesIntent(originalContent, updatedContent, patch)
     return expected.length !== updatedLines.length || expected.some((line, i) => line !== updatedLines[i]);
   }
   const deletions = modelDeletions(hunks, originalLines);
-  return !isPlusMinusEdit(originalLines, updatedLines, lineCounts(deletions), additions);
+  return !isPlusMinusEdit(originalLines, updatedLines, lineCounts(deletions), hunks);
 }
 
 // Trim blanks at both ends, then semicolons. A /[ \t]+$/ search is quadratic
@@ -1661,7 +1680,7 @@ const hasText = text => /[A-Za-z0-9]/.test(text);
 const shape = text => replacementBody(text).replace(WORD, '\0');
 
 /** The other forms in which the looser matchers compare the lines of one file. */
-class DriftIndex extends LineIndex {
+export class DriftIndex extends LineIndex {
   /** @param {string[]} lines @param {boolean} indexed whether many hunks search them */
   constructor(lines, indexed) {
     super(lines);
@@ -1706,6 +1725,30 @@ function indentShift(pairs) {
  * @typedef {{rows: (number | undefined)[], shift: (text: string) => string | null}} Placement
  */
 
+/**
+ * Whether the file holds the whole result of a hunk, but not its old rows. A hunk which
+ * removes rows needs context above and below its changes. Without it, its result says little.
+ */
+function alreadyApplied(ops, index) {
+  const side = other => ops.filter(op => op.kind !== other).map(op => op.text);
+  const held = op => op.kind === 'context' && (hasText(op.text) || ops.every(other => other.kind !== 'del'));
+  const found = rows => !index.sites(replacementBody, rows, 0).next().done;
+  return ops.some(op => op.kind === 'add' && hasText(op.text))
+    && (ops.some(op => op.kind === 'del') ? held(ops[0]) && held(ops.at(-1)) : ops.some(held))
+    && found(side('del')) && !found(side('add'));
+}
+
+/** Whether an insertion of several rows is between its own context, from `from` to `to`, or beside it. */
+function addedBetween(ops, index, from, to) {
+  /** @type {string[][]} */
+  const runs = [];
+  ops.forEach((op, k) => {
+    if (op.kind === 'add') ops[k - 1]?.kind === 'add' ? runs.at(-1).push(op.text) : runs.push([op.text]);
+  });
+  return ops.every(op => op.kind !== 'del') && runs.every(run => run.length > 1 && run.some(hasText)
+    && index.sites(replacementBody, run, Math.max(0, from - run.length)).next().value <= to);
+}
+
 /** For each start, how many old rows are there. A row with many copies tells nothing. */
 function countFits(old, index) {
   const bodies = index.view(replacementBody), fits = new Map();
@@ -1716,9 +1759,13 @@ function countFits(old, index) {
   return fits;
 }
 
+// A row with more new names than this is other code, not renamed code.
+const MAX_RENAMED = 2;
+
 /**
- * Find a hunk whose context differs only by consistently renamed names. One with
- * separate changes has to use such a name in an added row.
+ * Find a hunk whose context differs only by renamed names. A name has one new name,
+ * but can also stay in some places, such as a key. The fewest new names win. A hunk
+ * with separate changes has to use such a name in an added row.
  * @returns {Placement | null}
  */
 function renamedSite(hunk, index, cursor) {
@@ -1738,22 +1785,22 @@ function renamedSite(hunk, index, cursor) {
       if (!same(start, i) && (kind === 'del' || bodies.at(wanted[i]).length)) return false;
       const to = words(index.lines[start + i]);
       return words(text).every((word, j) => {
-        if (!names.has(word) && !sources.has(to[j])) {
-          names.set(word, to[j]);
-          sources.set(to[j], word);
-        }
-        return names.get(word) === to[j] && sources.get(to[j]) === word;
-      });
+        const name = to[j];
+        if (!sources.has(name)) sources.set(name, word);
+        if (name !== word && !names.has(word)) names.set(word, name);
+        return sources.get(name) === word && (name === word || names.get(word) === name);
+      }) && names.size <= MAX_RENAMED;
     });
     const shift = fits && indentShift(old.map((op, i) => [op.text, index.lines[start + i]]));
     if (shift) found.push({ start, end: start + old.length, shift, names });
-    if (found.length > 1 && !hunk.bare) return null;
   }
+  const fewest = found.reduce((least, site) => Math.min(least, site.names.size), MAX_RENAMED);
+  found = found.filter(site => site.names.size === fewest);
   if (hunk.bare) found = narrowSites(found.map(site => ({ ...site, ...changedRows(ops, site) })), hunk, index);
   if (found.length !== 1) return null;
   let { start: at, names, shift } = found[0];
   const changed = [...ops.keys()].filter(k => ops[k].kind !== 'context');
-  const renames = op => op.kind === 'add' && words(op.text).some(word => (names.get(word) ?? word) !== word);
+  const renames = op => op.kind === 'add' && words(op.text).some(word => names.has(word));
   if (changed.length <= changed.at(-1) - changed[0] && !ops.some(renames)) return null;
   return { rows: ops.map(op => op.kind === 'add' ? at : at++), shift };
 }
@@ -1771,6 +1818,25 @@ function changedElsewhere(ops, start, index) {
   const resembles = at => old.every(({ kind, text }, i) => kind === 'context'
     || anchorScore(trivialKey(text), keys[at + i] ?? '', IDENT_PAIR_MIN) > IDENT_PAIR_MIN);
   return fits.some(([at, count]) => count > here && !near(at) && resembles(at));
+}
+
+/**
+ * Whether the line number names another place where every old row resembles the one
+ * there, and at least one differs only in its names. Then the rows that fit can be another
+ * copy, and the target has changed. A line number never selects a place here.
+ */
+function namedElsewhere(hunk, rows, index) {
+  const { hint, bare, ops } = hunk;
+  const old = ops.filter(op => op.kind !== 'add').map(op => op.text);
+  if (bare || !old.length) return false;
+  const change = ops.findIndex(op => op.kind !== 'context');
+  const start = rows[change] - ops.slice(0, change).length;
+  const keys = index.view(trivialKey).lines, wanted = old.map(trivialKey);
+  const resembles = at => at >= 0 && at + old.length <= keys.length
+    && wanted.every((key, i) => anchorScore(key, keys[at + i], IDENT_PAIR_MIN) > IDENT_PAIR_MIN)
+    && old.some((text, i) => hasText(text) && shape(text) === shape(index.lines[at + i]));
+  // Models miscount lines by about this much.
+  return [0, -1, 1, -2, 2, -3, 3].some(offset => Math.abs(hint + offset - start) > old.length && resembles(hint + offset));
 }
 
 /**
@@ -1895,65 +1961,143 @@ function insertionSite(hunk, index, cursor) {
   return { rows, shift: text => text };
 }
 
-/** Pair stale context with the file rows beside those already matched. */
-function pairStaleContext(ops, rows, index) {
+/**
+ * Pair the old rows with file rows, from the changes outwards. A row which was matched
+ * far from its neighbours belongs to other code. It is paired again or left out.
+ */
+function pairContext(ops, rows, index) {
   const keys = index.view(trivialKey).lines;
-  const paired = [...rows];
-  const old = [...ops.keys()].filter(k => ops[k].kind !== 'add');
+  const paired = rows.map((row, k) => ops[k].kind === 'context' ? undefined : row);
   for (const step of [1, -1]) {
     let at, reach = 3;
-    for (const k of step > 0 ? old : old.reverse()) {
-      if (paired[k] === undefined && at !== undefined && hasText(ops[k].text)) {
-        const key = trivialKey(ops[k].text);
-        let best, bestScore = IDENT_PAIR_MIN;
+    for (let k = step > 0 ? 0 : ops.length - 1; ops[k]; k += step) {
+      const { kind, text } = ops[k];
+      if (kind !== 'context') {
+        [at, reach] = [rows[k] + (step < 0 ? -1 : Number(kind === 'del')), 3];
+        continue;
+      }
+      if (at === undefined) continue;
+      if (paired[k] === undefined && Math.abs(rows[k] - at) <= reach) paired[k] = rows[k];
+      if (paired[k] === undefined && hasText(text)) {
+        const key = trivialKey(text);
+        let bestScore = IDENT_PAIR_MIN;
         for (let i = at; i >= 0 && i < keys.length && Math.abs(i - at) <= reach; i += step) {
           const score = anchorScore(key, keys[i], bestScore);
-          if (score > bestScore) [best, bestScore] = [i, score];
+          if (score > bestScore) [paired[k], bestScore] = [i, score];
         }
-        paired[k] = best;
       }
-      if (paired[k] !== undefined) [at, reach] = [paired[k] + step, 3];
-      else reach++;
+      if (paired[k] === undefined) reach++;
+      else [at, reach] = [paired[k] + step, 3];
     }
   }
   return paired;
 }
 
+const LEAD = /(?:\.|->|::|-)$/, KEY = /[ \t]*:(?!:)/y, TAIL = /=(?![=>])|-/y;
+const signAt = (sign, text, at) => { sign.lastIndex = at; return sign.exec(text)?.[0] ?? ''; };
+
 /**
- * Translate names in the added rows that the file has renamed since the diff was
- * made. The file rows which hold the old rows are the evidence. Null if it does
- * not settle a name which both the old and the added rows use.
- * @returns {Map<string, string> | null}
+ * The words of a row with the signs that tell how each is used: as a member (`.word`),
+ * as a key or keyword argument (`word:`, `word=`), beside a dash or as a whole string.
+ * A rename can leave one of these uses alone.
+ * @param {string} text
  */
-function renamedNames(ops, placed, index) {
+function uses(text) {
+  return Array.from(text.matchAll(WORD), ({ 0: word, index }) => {
+    const end = index + word.length, before = text[index - 1];
+    const quoted = '"\'`'.includes(before ?? ' ') && text[end] === before;
+    const lead = quoted ? '"' : LEAD.exec(text.slice(Math.max(0, index - 2), index))?.[0] ?? '';
+    return { word, use: lead + word + (signAt(KEY, text, end + Number(quoted)) ? ':' : signAt(TAIL, text, end)) };
+  });
+}
+
+/**
+ * The names that the added rows need where the file has renamed some since the diff was
+ * made. The file rows which hold the old rows are the evidence, for each use of a name on
+ * its own. A use without an entry keeps its name. One name is certain. With none or
+ * several, the evidence does not settle it.
+ * @param {import('./anchored.js').Operation[]} ops
+ * @param {(number | undefined)[]} placed the file row of each operation, as in a Placement
+ * @param {DriftIndex} index
+ * @returns {Map<string, string[]>}
+ */
+function currentNames(ops, placed, index) {
   const { lines } = index;
-  const wordsOf = kind => new Set(ops.filter(op => op.kind === kind).flatMap(op => words(op.text)));
-  const added = wordsOf('add'), removed = wordsOf('del'), context = wordsOf('context');
-  const unsettled = [...added].filter(word => context.has(word) && !removed.has(word));
+  const usesOf = test => ops.filter(test).flatMap(op => uses(op.text));
+  const wordsOf = list => new Set(list.map(({ word }) => word)), keysOf = list => new Set(list.map(({ use }) => use));
+  const added = usesOf(op => op.kind === 'add'), old = wordsOf(usesOf(op => op.kind !== 'add'));
+  // A removed row that is still in the file shows its own names.
+  const literal = keysOf(usesOf((op, k) => op.kind === 'del' && replacementBody(op.text) === replacementBody(lines[placed[k]] ?? '')));
+  const wanted = new Map(added.filter(({ word, use }) => old.has(word) && !literal.has(use)).map(({ word, use }) => [use, word]));
+  /** @type {Map<string, string[]>} */
   const names = new Map();
-  if (!unsettled.length) return names;
-  const kept = new Set(), targets = new Map();
-  const rows = pairStaleContext(ops, placed, index);
+  if (!wanted.size) return names;
+  /** @type {Map<string, {word: string, found: Set<string>}>} */
+  const seen = new Map();
+  const note = (use, word, name) => {
+    if (!seen.has(use)) seen.set(use, { word, found: new Set() });
+    seen.get(use).found.add(name);
+  };
+  const rows = pairContext(ops, placed, index);
   for (const [k, { kind, text }] of ops.entries()) {
-    if (kind === 'add' || rows[k] === undefined) continue;
-    const from = words(text), to = words(lines[rows[k]]);
-    for (const [i, word] of from.entries()) {
-      if (from.length === to.length ? to[i] === word : to.includes(word)) kept.add(word);
-      else if (from.length === to.length) targets.set(word, (targets.get(word) ?? new Set()).add(to[i]));
+    if (kind === 'add' || lines[rows[k]] === undefined) continue;
+    const from = uses(text), to = uses(lines[rows[k]]), there = keysOf(to);
+    for (const [i, { word, use }] of from.entries()) {
+      if (from.length === to.length) note(use, word, to[i].word);
+      else if (there.has(use)) note(use, word, word);
     }
   }
-  const at = placed.filter(row => row !== undefined); // In ascending order.
-  const nearby = new Set(lines.slice(Math.max(0, at[0] - 40), at.at(-1) + 40).flatMap(words));
-  for (const word of unsettled) {
-    if (kept.has(word)) continue;
-    const found = [...targets.get(word) ?? []];
-    // The changed rows ask for this name themselves.
-    if (found.length === 1 && removed.has(found[0]) && !added.has(found[0])) continue;
-    if (nearby.has(word) && !found.length) continue;
-    if (nearby.has(word) || found.length !== 1) return null;
-    names.set(word, found[0]);
+  const at = rows.filter(row => row !== undefined), first = Math.min(...at), last = Math.max(...at);
+  const inside = lines.slice(first, last + 1).flatMap(uses);
+  const sides = [lines.slice(Math.max(0, first - 40), first).reverse(), lines.slice(last + 1, last + 41)].map(side => side.map(uses));
+  const near = [inside, sides].flat(3), nearWords = wordsOf(near), nearUses = keysOf(near);
+  // The changed rows can ask for the new name themselves.
+  const removedWords = wordsOf(usesOf(op => op.kind === 'del')), addedWords = wordsOf(added);
+  const asked = name => removedWords.has(name) && !addedWords.has(name);
+  // Other code nearby can still use the old name. But then the next use of either name,
+  // above and below, has to show the new one.
+  const spreads = (use, name) => {
+    const next = sides.map(side => side.find(row => row.some(other => other.use === use || other.word === name))).filter(Boolean);
+    return next.length > 0 && ![inside, ...next].flat().some(other => other.use === use);
+  };
+  for (const [use, word] of wanted) {
+    const own = seen.get(use);
+    const found = own?.found ?? new Set([...seen.values()].filter(other => other.word === word).flatMap(other => [...other.found]));
+    const nearby = own ? nearUses.has(use) : nearWords.has(word), [name] = found;
+    if (found.size ? found.size === 1 && (name === word || asked(name)) : nearby) continue;
+    const settled = found.size === 1 && (!nearby || (own && spreads(use, name)));
+    names.set(use, settled ? [name] : [...new Set([...nearby ? [word] : [], ...found])]);
   }
   return names;
+}
+
+// A reply with a hunk at more offsets than this is only compared as it is written.
+const MAX_OFFSETS = 8;
+
+/**
+ * Check rows of a model's reply against the added rows of one hunk. `start` is the file
+ * row where the run of changes with row `k` begins. `key` is the form to compare.
+ * @param {import('./anchored.js').Operation[]} ops
+ * @param {DriftIndex} index
+ * @returns {(k: number, line: string, start: number, key: (line: string) => string) => boolean}
+ */
+export function rowCheck(ops, index) {
+  const oldAbove = [0], runs = [], known = new Map();
+  ops.forEach((op, k) => {
+    oldAbove.push(oldAbove[k] + Number(op.kind !== 'add'));
+    runs.push(k && op.kind !== 'context' && ops[k - 1].kind !== 'context' ? runs[k - 1] : k);
+  });
+  return (k, line, start, key) => {
+    const top = start - oldAbove[runs[k]], { text } = ops[k], same = key(text) === key(line);
+    if (!known.has(top)) {
+      if (known.size === MAX_OFFSETS) return same;
+      known.set(top, currentNames(ops, ops.map((op, i) => op.kind === 'context' ? undefined : top + oldAbove[i]), index));
+    }
+    const names = known.get(top), from = uses(text), to = words(line);
+    if (from.length !== to.length) return same;
+    return from.every(({ word, use }, i) => names.has(use) ? names.get(use).includes(to[i]) : to[i] === word)
+      && (same || key(text.replace(WORD, '\0')) === key(line.replace(WORD, '\0')));
+  };
 }
 
 /**
@@ -1978,10 +2122,12 @@ export function applyChangesOnly(original, patch) {
   for (const hunk of hunks) {
     const { ops } = hunk;
     if (ops.every(op => op.kind === 'context')) continue;
+    if (alreadyApplied(ops, index)) throw alreadyThere();
     const site = renamedSite(hunk, index, cursor)
       ?? (ops.some(op => op.kind === 'del') ? replacementSite : insertionSite)(hunk, index, cursor);
-    const names = site && renamedNames(ops, site.rows, index);
-    if (!names) return null;
+    if (!site || namedElsewhere(hunk, site.rows, index)) return null;
+    const names = currentNames(ops, site.rows, index);
+    if ([...names.values()].some(known => known.length !== 1)) return null;
     // Keep the file's own rows between the changes, never the stale context.
     const rows = [];
     let start = -1;
@@ -1993,12 +2139,14 @@ export function applyChangesOnly(original, patch) {
       else {
         const shifted = site.shift(text);
         if (shifted === null) return null;
-        rows.push({ kind, text: shifted.replace(WORD, word => names.get(word) ?? word) });
+        const all = uses(shifted);
+        rows.push({ kind, text: shifted.replace(WORD, word => names.get(all.shift().use)?.[0] ?? word) });
       }
     }
     if (hunk.bare && !narrowSites([{ start, end: cursor }], hunk, index).length) return null;
     const held = site.rows.filter((row, k) => ops[k].kind === 'context' && row !== undefined);
     const from = Math.min(start, held[0] ?? start), to = Math.max(cursor, (held.at(-1) ?? 0) + 1);
+    if (addedBetween(ops, index, from, to)) throw alreadyThere();
     const context = (from, to) => lines.slice(from, to).map(text => ({ kind: 'context', text }));
     refuseRepeated(lines, [...context(from, start), ...rows, ...context(cursor, to)], { start: from, end: to });
     placed.push({ hint: start, ops: rows });
