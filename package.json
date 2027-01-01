@@ -1,7 +1,7 @@
 {
   "name": "patchling",
   "version": "0.3.6",
-  "description": "Natural-language code transformation as a browser-first JS primitive: generateDiff turns a plain-English goal into a git diff, and smartapply melds it into your source even when git apply would reject it. Wired to NanoGPT. Formerly gptdiff-js.",
+  "description": "Applies the edits a language model wrote to your files, offline, including edits with wrong line numbers and sloppy context. For agents and editors, in Node and the browser.",
   "type": "module",
   "main": "src/index.js",
   "types": "./src/index.d.ts",

@@ -26,6 +26,7 @@
 - `benchmark/speed.py` times the anchored executor in JavaScript, Python and Rust on the same patches.
 - `benchmark/differential.py` compares the JavaScript, Python and Rust executors on every fixture and on generated patches.
 - Added one reference for the [executor contract](docs/executor-contract.md) and a table of matching functions in the three languages. The npm package includes the reference. Every JavaScript example in the README now runs on its own.
+- The README, patchling.app and the package description now lead with offline patch application and a [comparison with alternatives](docs/alternatives.md). `smartapply` with an empty `apiKey` is documented as a supported local mode.
 
 ## [0.3.6] — 2026-12-16
 
