@@ -4,6 +4,23 @@ import { splitLines, splitLinesKeepEnds, stripBadOutput } from './text.js';
 const RADIUS = 60;
 const anchorKey = line => line.trim().replaceAll("'", '"');
 const withoutEnding = (line) => line.replace(/(?:\r\n|\r|\n)$/, '');
+const MARKER = '\\ No newline at end of file';
+
+/**
+ * Whether the last line of this hunk loses its line break. If the last old row is
+ * marked in a terminated file, that is a mistake and does not ask for it. But a
+ * diff repeats a row only to change the line break.
+ * @param {string} hunk
+ * @param {boolean} terminated whether the file ends with a line break
+ */
+function endsUnterminated(hunk, terminated) {
+  const rows = hunk.split('\n');
+  const marked = rows.at(-1) === MARKER;
+  if (!terminated) return marked || !rows.includes(MARKER);
+  const added = i => rows[i].startsWith('+') || (rows[i] === MARKER && rows[i - 1].startsWith('+'));
+  const old = rows.filter((_, i) => !added(i));
+  return marked && (old.at(-1) !== MARKER || old.at(-2) === '-' + rows.at(-2).slice(1));
+}
 
 // Every recognizable old-side line must agree on the same offset. A stale
 // header, a repeated block or contradictory anchors cannot select a site.
@@ -98,8 +115,7 @@ function replacement(raw, win, response) {
     if (lines[i++] !== withoutEnding(raw[p])) return null;
   }
   if (end === raw.length && result.length && ops[ops.length - 1].kind === 'add'
-      && (win.localPatch.endsWith('\\ No newline at end of file')
-          || (!/[\r\n]$/.test(raw[end - 1]) && !win.localPatch.includes('\n\\ No newline at end of file')))) {
+      && endsUnterminated(win.localPatch, /[\r\n]$/.test(raw[end - 1]))) {
     result[result.length - 1] = withoutEnding(result[result.length - 1]);
   }
   return result.join('');
