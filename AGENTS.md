@@ -36,6 +36,7 @@ instead of copying it.
 | `test/fixtures/` | Cases shared by the languages |
 | `benchmark/differential.py` | Compares all three executors |
 | `benchmark/speed.py` | Times all three executors on the same patches |
+| `benchmark/repos/` | Goals from real commits, scored by each project's own tests in a container |
 | `landing/` | patchling.app, deployed as is ([deploy guide](docs/deploy.md)) |
 
 ## Commands
@@ -83,7 +84,7 @@ These call a provider with a real key. Do not run them unless the user asks:
 
 - `npm run test:live`, `npm run test:live:llm`, `npm run test:live:filter`
 - anything with `--live`, such as `node examples/review.mjs --live`
-- `node benchmark/models/run.js run`, and `benchmark/compare/run.js`
+- `node benchmark/repos/run.js run --live`, `node benchmark/models/run.js run`, and `benchmark/compare/run.js`
   with any method other than `offline`
 
 ## Never
