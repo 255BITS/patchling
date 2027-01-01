@@ -231,6 +231,11 @@ fn smartapply_refuses_context_from_another_block() {
     // Nothing in the file contradicts a function that it does not have.
     let updated = patchling::smartapply(&diff("pay"), &files).unwrap();
     assert_eq!(updated["f"], text.replace("True", "False"));
+    // A row of the function above says nothing against a place at the top level.
+    let text = "fn f() {\n    g();\n}\n// 1\n// 2\n// 3\n// 4\n// 5\n// 6\n// 7\n// 8\n// 9\n// 10\n// old\n";
+    let diff = "--- a/f\n+++ b/f\n@@ -2,4 +2,4 @@\n     g();\n }\n \n-// old\n+// new\n";
+    let updated = patchling::smartapply(diff, &Files::from([("f".into(), text.into())])).unwrap();
+    assert_eq!(updated["f"], text.replace("old", "new"));
 }
 
 #[test]

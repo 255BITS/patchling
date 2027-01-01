@@ -1314,8 +1314,8 @@ impl<'a> Hunk<'a> {
                 if ahead && row < start && (!near || depth < here) {
                     let closed = (row + 1..start).any(|i| {
                         let text = source[i].text;
-                        // Not deeper than the quoted row, or less deep than the edit
-                        !closer(text) && (indent(text) <= depth || indent(text) < here)
+                        // Not deeper than the quoted row, and less deep than the edit
+                        !closer(text) && indent(text) <= depth && indent(text) < here
                     });
                     if closed {
                         found = true;

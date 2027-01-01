@@ -51,6 +51,8 @@ for (const [name, original, diff, expected] of [
   ['an insertion below a row that changed is refused', 'class A {\n  die() {\n    this.dead = true;\n  }\n}\n', `${header}@@ -3,3 +3,4 @@\n     this.dead = true;\n   }; // end\n+  hop() {}\n }\n`, 'no_match'],
   ['an insertion above a row that did not change is placed', 'let speed = 1;\nlet lives = 3;\nfunction jump() {\n  hero.y -= 2;\n}\n', `${header}@@ -2,3 +2,4 @@\n let lives = 4; // three\n+let score = 0;\n function jump() {\n   hero.y -= 2;\n`,
     'let speed = 1;\nlet lives = 3;\nlet score = 0;\nfunction jump() {\n  hero.y -= 2;\n}\n'],
+  ['a top-level edit below the function in its context is placed', 'fn f() {\n    g();\n}\n// one\n// two\n// three\n// four\n// five\n// six\n// seven\n// eight\n// nine\n// ten\n// old\n', `${header}@@ -2,4 +2,4 @@\n     g();\n }\n \n-// old\n+// new\n`,
+    'fn f() {\n    g();\n}\n// one\n// two\n// three\n// four\n// five\n// six\n// seven\n// eight\n// nine\n// ten\n// new\n'],
   ['numbered hunks out of order are refused', 'x\na\ny\nx\na\ny\nx\na\ny\n', `${header}@@ -4,3 +4,3 @@\n x\n-a\n+b\n y\n@@ -1,3 +1,3 @@\n x\n-a\n+c\n y\n`, 'no_match'],
   ['a hunk in a fence below a path is applied', 'a\n', '`f.js`\n```diff\n@@ -1 +1 @@\n-a\n+b\n```\n', 'b\n'],
   ['a hunk without a path is refused', 'a\n', '```diff\n@@ -1 +1 @@\n-a\n+b\n```\n', 'invalid_patch'],
