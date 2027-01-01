@@ -26,7 +26,7 @@ Each of these pages started as one sentence. A model wrote diffs for the trainin
 | Python 3.10+ | `python -m pip install patchling` | [Sync and async APIs](https://github.com/255BITS/patchling-py/blob/main/docs/api.md), filesystem tools, CLI and MCP server |
 | Rust | [Use a local Cargo path](rust/README.md) | Native in-memory patch application, injected model clients and optional HTTP generation. Available from source |
 
-This guide covers Patchling 0.3.6. Run `npm ls patchling` to check the installed version. JavaScript uses zero runtime dependencies for the core. For Node, use the version in [`.nvmrc`](.nvmrc) or a supported range from [`package.json`](package.json).
+This guide covers Patchling 0.3.7. Run `npm ls patchling` to check the installed version. JavaScript uses zero runtime dependencies for the core. For Node, use the version in [`.nvmrc`](.nvmrc) or a supported range from [`package.json`](package.json).
 
 ### Which function to call
 

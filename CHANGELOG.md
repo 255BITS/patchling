@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [0.3.7] — 2027-01-01 (unreleased)
 
 - Added [use cases with screenshots](docs/use-cases.md): moving water, floor tiles and firelight, each trained from one sentence.
 - The [runtime guide](https://patchling.app/#get) links to optional paid integration help for JavaScript and Python.

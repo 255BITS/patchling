@@ -7,8 +7,8 @@ files give the same result in all three, or an error with the same code. A
 and a [differential test](https://github.com/255BITS/patchling/blob/main/benchmark/README.md#reproduce-the-cross-language-checks)
 check this. A damaged patch that neither covers could still differ. Please report it.
 
-The functions shipped in JavaScript 0.3.6. The error codes, `PatchError` and
-the label rules came later. See the
+The functions shipped in JavaScript 0.3.6 and Python 0.9.9. The error codes, `PatchError` and
+the label rules came in JavaScript 0.3.7 and Python 0.9.10. See the
 [changelog](https://github.com/255BITS/patchling/blob/main/CHANGELOG.md).
 
 ## Signatures
