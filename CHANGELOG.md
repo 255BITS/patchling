@@ -6,7 +6,7 @@
 - Save the ID of an OpenAI background proposal before the first poll with `openAIBackground.onAccepted` in JavaScript or `openai_background_with_checkpoint` in Rust. Read it again later with `reconnectOpenAIDiff` or `reconnect_openai_background`, which only send GET requests.
 - [patchling.app](https://patchling.app/#nanoodle) shows how nanoodle turns a sentence into a rewired workflow.
 
-## [0.3.7] — 2027-01-01 (unreleased)
+## [0.3.7] — 2027-01-01
 
 - Added [use cases with screenshots](docs/use-cases.md): moving water, floor tiles and firelight, each trained from one sentence.
 - The [runtime guide](https://patchling.app/#get) links to optional paid integration help for JavaScript and Python.
