@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## [0.4.0] — 2027-01-01 (unreleased)
+
+**Update if you apply model replies. A diff could overwrite the file that it was meant to change.** Every earlier version that we checked did this, without an error, if the reply had the file name in backticks on the line directly above the diff. The other changes stop more edits that were lost, or that landed in the wrong place, and were reported as applied.
+
+**Check before you update:** a key from the environment no longer reaches a `callLlm` of your own, and some replies that used to pass are now refused.
 
 - **Added `applyPartial(diff, files)`, which applies each hunk that fits and reports on every one.** It works offline. A report has the status, the method, the line, the distance from the declared line, other possible places, rewritten names and a stable reason. Every edit in the reply has a report, also outside the code fences. One that names another file is never applied to the only file of the map. The refused hunks come back as a patch, ready for a model or a person. `accept` selects the methods, for example `['whitespace']`. Python has the same function as `apply_partial`. [When to use it](README.md#which-function-to-call)
 - `smartapply` and `smartapplyDetailed` accept `localOnly: true`, which never asks a model. An edit that no local step can place is refused as `no_match` or `ambiguous`.

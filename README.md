@@ -43,7 +43,7 @@ Start with the first row. Move to the third if it refuses too many edits and you
 | **Preview.** Same rules, a reason for each hunk | `planAnchored(diff, files)` | `plan_anchored(diff, files)` | `plan_anchored(diff, &files)` |
 | **Recover more.** Offline, can edit the wrong place | `smartapply(diff, files, { apiKey: '' })` | `smartapply(diff, files, api_key="")` | No, see below |
 | **Ask a model** if there is no local match. Sends code and can cost money | `smartapply(diff, files)` with a key | `smartapply(diff, files)` with a key | No |
-| **Apply what fits.** Offline, reports on every hunk. After 0.3.7 and 0.9.10 | [`applyPartial(diff, files)`](#applypartialdifftext-files-opts---files-hunks-refusedpatch-) | `apply_partial(diff, files)` | No |
+| **Apply what fits.** Offline, reports on every hunk. Since 0.4.0 and 0.10.0 | [`applyPartial(diff, files)`](#applypartialdifftext-files-opts---files-hunks-refusedpatch-) | `apply_partial(diff, files)` | No |
 | **Strict.** Offline, differs by language | `applyDiff(files, diff)` returns `{ changed, files }` | `apply_diff(directory, diff)` **writes to disk**, returns `bool` | `apply_diff(diff, &files)` returns `Result` |
 
 The first two rows give the same files or the same error code in all three languages. The [executor contract](docs/executor-contract.md) has the exact rules. Rust has a `smartapply(diff, &files)` too, but it is not a step up from `apply_anchored`. It needs exact row counts and repairs only one kind of stale context. Of the 200 recorded patches below it applied 68, against 83 for `apply_anchored`. It can edit the wrong place too.
@@ -86,7 +86,7 @@ Other tools do this job well in many cases. Sources were checked on January 1, 2
 | Python 3.10+ | `python -m pip install patchling` | [Sync and async APIs](https://github.com/255BITS/patchling-py/blob/main/docs/api.md), filesystem tools, CLI and MCP server |
 | Rust | [`cargo add patchling`](rust/README.md) | Native in-memory patch application, injected model clients and optional HTTP generation |
 
-This guide covers Patchling 0.3.7. Run `npm ls patchling` to check the installed version. JavaScript uses zero runtime dependencies for the core. For Node, use the version in [`.nvmrc`](.nvmrc) or a supported range from [`package.json`](package.json).
+This guide covers Patchling 0.4.0. Run `npm ls patchling` to check the installed version. JavaScript uses zero runtime dependencies for the core. For Node, use the version in [`.nvmrc`](.nvmrc) or a supported range from [`package.json`](package.json).
 
 From this checkout, run `node examples/review.mjs` for a [two-file edit](examples/review.mjs) with a recorded model answer. It checks the target paths and exact output. The [Python example](https://github.com/255BITS/patchling-py/blob/main/examples/usage_example.py) makes the same edit. Try `cargo run --manifest-path rust/Cargo.toml --example apply` for a native Rust example.
 
@@ -368,7 +368,7 @@ Configuration comes from environment variables (Node) or `setEnv(...)` overrides
 
 The built-in client checks for a key before sending a request. Pass an empty `apiKey` to ignore a configured key for one call. This makes [`smartapply` local only](#local-only). In 0.3.3, a missing key can still send your prompt to the provider.
 
-In versions after 0.3.7, a key from the environment or `setEnv` goes only to the built-in client. Your own `callLlm` gets `apiKey` if you pass one, and so does the built-in `callLlm` with a `fetchImpl`.
+Since 0.4.0, a key from the environment or `setEnv` goes only to the built-in client. Your own `callLlm` gets `apiKey` if you pass one, and so does the built-in `callLlm` with a `fetchImpl`.
 
 | Variable | Purpose | Default |
 | --- | --- | --- |
@@ -581,7 +581,7 @@ The parser accepts Git-quoted UTF-8 paths, spaces, paired mnemonic prefixes, and
 - `opts.concurrency` — maximum files processed at once. Pass a positive integer. The default is 8.
 - `opts.onToken` — `(text, path) => void` streaming callback for LLM-resolved files. Files stream concurrently, so calls for different files interleave; use the `path` argument to demultiplex. Files applied by the deterministic fast path emit no tokens.
 - `opts.callLlmForApply` receives the hunk and its source excerpt when the fallback can locate the edit. Return the complete updated excerpt. The excerpt includes up to 60 lines on either side. If a location is ambiguous, the callback receives the original file and its full patch. `onToken` streams the model reply, and `smartapply` returns the assembled, checked file.
-- `opts.localOnly`, in versions after 0.3.7, never asks a model, even with a key or a client of your own. An edit that no local step can place fails with the code `no_match` or `ambiguous`. In `smartapplyDetailed` only its file fails.
+- `opts.localOnly`, since 0.4.0, never asks a model, even with a key or a client of your own. An edit that no local step can place fails with the code `no_match` or `ambiguous`. In `smartapplyDetailed` only its file fails.
 - `opts.forceLlm` sends the whole file directly to the model.
 
 A missing `---` before `a/path` can be recovered when `+++ b/path` and a hunk follow. If the file has renamed a name since the patch was made, added lines follow the new name, but only if the old lines at that place show it. Explicitly replacing an identifier wins over that. References outside the changed lines stay untouched. Run project checks before saving the result.
@@ -592,7 +592,7 @@ These edits fail without a model request: one for a file that is not in `files` 
 
 `smartapply(diff, files, { apiKey: '' })` never sends a request, even if a key is configured. This is a supported mode since 0.3.4. It works in the browser and in Node, and `smartapplyDetailed` takes the same option.
 
-If an edit has no local match, `smartapply` throws an error that asks for a key, and your map stays as it was. `smartapplyDetailed` marks that file `failed` and keeps the others. Review files marked `adapted` first, since a local repair was needed and the edit may be in the wrong place. `clean` is not proof either. An edit that fits two places can be `clean` at the nearest one. A `callLlmForApply` function that you pass yourself is still called. In versions after 0.3.7, `localOnly: true` also rules that out.
+If an edit has no local match, `smartapply` throws an error that asks for a key, and your map stays as it was. `smartapplyDetailed` marks that file `failed` and keeps the others. Review files marked `adapted` first, since a local repair was needed and the edit may be in the wrong place. `clean` is not proof either. An edit that fits two places can be `clean` at the nearest one. A `callLlmForApply` function that you pass yourself is still called. Since 0.4.0, `localOnly: true` also rules that out.
 
 **Aider edit blocks.** Pass a relative path on its own line, followed by a fenced SEARCH/REPLACE block or the complete file in a code fence. Wrap a path with spaces or [unusual characters](docs/executor-contract.md#path-lines) in backticks. `app/[id]/page.tsx` needs none.
 
@@ -734,7 +734,7 @@ pending edit in the original input map and plan the same diff again.
 ### `applyPartial(diffText, files, opts?) → { files, hunks, refusedPatch }`
 
 Apply every hunk that fits and get a report on each one. It works offline and
-never changes `files`. Available in versions after 0.3.7.
+never changes `files`. Available since 0.4.0.
 
 ```js
 import { applyPartial } from 'patchling';
