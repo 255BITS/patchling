@@ -12,11 +12,11 @@ Turn a goal into a unified diff, inspect the proposal, then apply it to a map of
 
 ## Use cases
 
-Each of these pages started as one sentence. A model wrote diffs for the training data, the network and the page. Patchling applied them, and a check tested each result. [See what each one is for](docs/use-cases.md) or [run the example](https://github.com/255BITS/patchling-examples/tree/master/particlegan).
+Each of these pages started as one sentence. A model wrote diffs for the training data, the network and the page. Patchling applied them, and a check tested each result. Select a picture to play with it in your browser. [See what each one is for](docs/use-cases.md) or [run the example](https://github.com/255BITS/patchling-examples/tree/master/particlegan).
 
 | [Moving water for a game level](docs/use-cases.md#moving-water-for-a-game-level) | [Floor tiles for a dungeon](docs/use-cases.md#floor-tiles-for-a-dungeon) | [Firelight for a night scene](docs/use-cases.md#firelight-for-a-night-scene) |
 | --- | --- | --- |
-| ![A 3D water surface with sliders and export buttons](docs/images/particlegan-ocean.webp) | ![Mossy stone tiles with sliders and save buttons](docs/images/particlegan-moss.webp) | ![A glowing pool of firelight with sliders and a download button](docs/images/particlegan-campfire.webp) |
+| [![A 3D water surface with sliders and export buttons](docs/images/particlegan-ocean.webp)](https://255bits.github.io/patchling-examples/particlegan/demos/ocean/) | [![Mossy stone tiles with sliders and save buttons](docs/images/particlegan-moss.webp)](https://255bits.github.io/patchling-examples/particlegan/demos/moss/) | [![A glowing pool of firelight with sliders and a download button](docs/images/particlegan-campfire.webp)](https://255bits.github.io/patchling-examples/particlegan/demos/campfire/) |
 
 ## Choose a runtime
 

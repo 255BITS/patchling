@@ -10,7 +10,9 @@ The large line on each page is the command for its sentence.
 
 ## Moving water for a game level
 
-![A page with a 3D water surface, sliders for roughness, tightness and tilt, and export buttons](images/particlegan-ocean.webp)
+[![A page with a 3D water surface, sliders for roughness, tightness and tilt, and export buttons](images/particlegan-ocean.webp)](https://255bits.github.io/patchling-examples/particlegan/demos/ocean/)
+
+[Move the water in your browser](https://255bits.github.io/patchling-examples/particlegan/demos/ocean/). It needs no key.
 
 ```sh
 python train-particlegan.py "The way an ocean moves suitable for level design."
@@ -25,7 +27,9 @@ data score 0.04. Lower is better. More training steps may help.
 
 ## Floor tiles for a dungeon
 
-![A page filled with mossy stone tiles, with sliders for moss, brightness and seams, and buttons that save a tile](images/particlegan-moss.webp)
+[![A page filled with mossy stone tiles, with sliders for moss, brightness and seams, and buttons that save a tile](images/particlegan-moss.webp)](https://255bits.github.io/patchling-examples/particlegan/demos/moss/)
+
+[Make floor tiles in your browser](https://255bits.github.io/patchling-examples/particlegan/demos/moss/). It needs no key.
 
 ```sh
 python train-particlegan.py "Mossy stone floors for a dungeon crawler tileset."
@@ -38,7 +42,9 @@ It scored 0.09, and its real training data scores 0.04.
 
 ## Firelight for a night scene
 
-![A page with a glowing pool of firelight, its eight frames, sliders for glow, flicker and lean, and a download button](images/particlegan-campfire.webp)
+[![A page with a glowing pool of firelight, its eight frames, sliders for glow, flicker and lean, and a download button](images/particlegan-campfire.webp)](https://255bits.github.io/patchling-examples/particlegan/demos/campfire/)
+
+[Play with the fire in your browser](https://255bits.github.io/patchling-examples/particlegan/demos/campfire/). It needs no key.
 
 ```sh
 python train-particlegan.py "How a campfire flickers, for lighting a night scene in a game."
