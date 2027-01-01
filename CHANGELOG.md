@@ -4,6 +4,7 @@
 
 - The Rust crate is packaged for crates.io. Install it with `cargo add patchling`.
 - Save the ID of an OpenAI background proposal before the first poll with `openAIBackground.onAccepted` in JavaScript or `openai_background_with_checkpoint` in Rust. Read it again later with `reconnectOpenAIDiff` or `reconnect_openai_background`, which only send GET requests.
+- [patchling.app](https://patchling.app/#nanoodle) shows how nanoodle turns a sentence into a rewired workflow.
 
 ## [0.3.7] — 2027-01-01 (unreleased)
 
@@ -33,7 +34,6 @@
 - `benchmark/speed.py` times the anchored executor in JavaScript, Python and Rust on the same patches.
 - `benchmark/differential.py` compares the JavaScript, Python and Rust executors on every fixture and on generated patches.
 - Added one reference for the [executor contract](docs/executor-contract.md) and a table of matching functions in the three languages. The npm package includes the reference. Every JavaScript example in the README now runs on its own.
-- [patchling.app](https://patchling.app/#nanoodle) shows how nanoodle turns a sentence into a rewired workflow.
 
 ## [0.3.6] — 2026-12-16
 
