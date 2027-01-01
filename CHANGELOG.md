@@ -26,6 +26,7 @@
 - `benchmark/speed.py` times the anchored executor in JavaScript, Python and Rust on the same patches.
 - `benchmark/differential.py` compares the JavaScript, Python and Rust executors on every fixture and on generated patches.
 - Added one reference for the [executor contract](docs/executor-contract.md) and a table of matching functions in the three languages. The npm package includes the reference. Every JavaScript example in the README now runs on its own.
+- [patchling.app](https://patchling.app/#nanoodle) shows how nanoodle turns a sentence into a rewired workflow.
 
 ## [0.3.6] — 2026-12-16
 
