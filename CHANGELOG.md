@@ -1,12 +1,14 @@
 # Changelog
 
-## Unreleased
+## [0.3.7] — 2027-01-01 (unreleased)
 
 - The Rust crate is packaged for crates.io. Install it with `cargo add patchling`.
 - Added [use cases with screenshots](docs/use-cases.md): moving water, floor tiles and firelight, each trained from one sentence.
 - The [runtime guide](https://patchling.app/#get) links to optional paid integration help for JavaScript and Python.
 - Local refusals carry a stable `code` and `path`. `applyAnchored` and `planAnchored` throw the exported `PatchError`. Detailed file results and Rust's `PatchError` report the same codes as the Python package, checked by a common test fixture.
 - Unnumbered hunks no longer pick the first of several copies. A `*** End of File` line or a `@@` label can select one. A label must single out one copy in the indented block below it. Only the changed lines have to be in that block, not the context around them. If no indented block follows, as in an INI file, it must single out one copy anywhere below it. Otherwise the edit is refused. Applying the same labelled patch twice therefore no longer edits the next class.
+- **`applyDiff` and `smartapply` refuse a hunk whose `\ No newline at end of file` line contradicts its line number or label.** If the old rows occur more than once, the line number or label must select the copy at the end of the file. Version 0.3.6 ignored the marker and edited the copy nearest to the line number. For such a hunk `smartapply` now asks the model, which can cost money, or fails without a key. With `anchoredContext` it makes no request and refuses if the line number names another copy. Before, it edited the last copy. If the line number names no copy, it still does, with the status `adapted`. `applyAnchored` and `planAnchored` still go by the marker.
+- A `\ No newline at end of file` line below the last old row no longer removes the final newline of a file that has one, unless the patch adds that row back unchanged.
 - Every applier refuses a new file whose hunk has text but no `+` rows. `smartapply` used to create an empty file.
 - Mail signatures, `diff -ru` separators and commit text around a patch are no longer read as edits. GNU epoch timestamps mark created and deleted files.
 - `smartapply` with `anchoredContext` refuses a reply without a readable edit instead of returning the files unchanged. All appliers refuse an edit left outside the diff fences, a raw patch mixed with SEARCH/REPLACE blocks and a hunk cut off before its changes.

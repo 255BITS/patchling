@@ -139,6 +139,14 @@ function repeated(lines, ops, { start, end }) {
   return from < start || to > end ? [{ start: from, end: to }] : [];
 }
 
+// The copy that the line number names, if an end-of-file marker selected another one.
+function disputed(lines, { ops, ranges }, start, cursor) {
+  const named = ranges?.[0][0] - 1;
+  if (!(named >= cursor) || named === start || !ops.some(op => op.noNewline)) return [];
+  const old = ops.filter(op => op.kind !== 'add');
+  return old.every((op, i) => lines[named + i] === op.text) ? [{ start: named, end: named + old.length }] : [];
+}
+
 // Votes locate a diagnostic only. They can never authorize an edit.
 function explain(source, old, record) {
   const { lines } = source;
@@ -191,7 +199,8 @@ function explain(source, old, record) {
  */
 /**
  * A plan stages independently matched hunks. Without a plan the smart
- * caller gets all hunks or a refusal, never a partial replacement.
+ * caller gets all hunks or a refusal, never a partial replacement. It is also
+ * refused a hunk whose line number and end-of-file marker name different copies.
  * @param {string} source
  * @param {string[]} lines
  * @param {Hunk[]} hunks
@@ -259,7 +268,9 @@ export function anchorHunks(source, lines, hunks, unterminated, literal, plan) {
       post = chosen(post);
     }
     if (old.length && hits.length === 1 && !post.length) post = repeated(lines, ops, hits[0]);
-    record.candidates = [...hits, ...post].map(({ start, end }) => [start + 1, end - start]);
+    const sites = [...hits, ...post];
+    if (!plan && sites.length === 1) sites.push(...disputed(lines, hunk, sites[0].start, cursor));
+    record.candidates = sites.map(({ start, end }) => [start + 1, end - start]);
     if (record.candidates.length > 1) {
       if (!plan) throw new PatchError('Ambiguous hunk', { code: 'ambiguous', reason: 'ambiguous_match', hunk: number + 1 });
       record.reason = 'ambiguous_match';

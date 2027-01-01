@@ -198,6 +198,34 @@ for (const [name, diff] of Object.entries(refusedReplies)) {
   });
 }
 
+test('M1 no end-of-file marker outweighs a line number that names a copy', async () => {
+  const marker = '\\ No newline at end of file\n', text = '[a]\nold\n[b]\nold';
+  const anchored = { ...noModel, anchoredContext: true };
+  const at = (line, ...marked) => `--- a/x\n+++ b/x\n@@ -${line} +${line} @@\n-old\n${marked.includes('old') ? marker : ''}`
+    + `+new\n${marked.includes('new') ? marker : ''}`;
+  for (const [source, ...marked] of [[text, 'old'], [text, 'new'], [text, 'old', 'new'], [text + '\n', 'new']]) {
+    const files = { x: source };
+    assert.equal(applyPatchToFile(source, at(2, ...marked)), null);
+    await assert.rejects(smartapply(at(2, ...marked), files, noModel), /unexpected model request/);
+    await assert.rejects(smartapply(at(2, ...marked), files, anchored), refusal('ambiguous', 'x'));
+    // The portable functions decide by the marker.
+    const expected = '[a]\nold\n[b]\nnew' + (marked.includes('new') ? '' : '\n');
+    assert.deepEqual(applyAnchored(at(2, ...marked), files), { x: expected });
+    for (const options of [noModel, anchored]) {
+      assert.deepEqual(await smartapplyDetailed(at(4, ...marked), files, options),
+        { files: { x: expected }, results: [{ path: 'x', status: 'clean', error: null }] });
+    }
+  }
+  // Line 1 is no copy. The anchored rules then decide, and the status tells that the edit moved.
+  const files = { x: text + '\n' };
+  assert.deepEqual(await smartapplyDetailed(at(1, 'new'), files, anchored),
+    { files: { x: '[a]\nold\n[b]\nnew' }, results: [{ path: 'x', status: 'adapted', error: null }] });
+  await assert.rejects(smartapply(at(1, 'new'), files, noModel), /unexpected model request/);
+  const gap = await smartapplyDetailed('--- a/x\n+++ b/x\n@@ -1,5 +1,5 @@\n one\n two\n three\n-old\n+new\n four\n',
+    { x: 'one\ntwo\n// A note.\nthree\nold\nfour\n' }, anchored);
+  assert.equal(gap.results[0].status, 'adapted');
+});
+
 test('anchored smartapply leaves the files alone for a plain sentence', async () => {
   const files = { x: 'old\n' };
   assert.deepEqual(await smartapply('There is nothing to change.', files, { ...noModel, anchoredContext: true }), files);
