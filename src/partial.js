@@ -87,7 +87,7 @@ export function applyPartial(diffText, files, { accept } = {}) {
   const ambiguous = new Set();
   let reply;
   try {
-    reply = readReply(diffText, { lookup, ambiguous, unnamed: only !== null });
+    reply = readReply(diffText, { lookup, ambiguous, only });
   } catch (error) {
     if (!(error instanceof PatchError)) throw error;
     const edits = looseEdits(diffText.replace(/^\ufeff/, ''), lookup);
@@ -743,7 +743,7 @@ function refusedPatch(sections, beside, format) {
   const cutOff = sections.at(-1)?.items.at(-1).report.reason === 'cut_off';
   const looksComplete = patch => {
     try {
-      return !readReply(patch, { lookup: () => undefined, ambiguous: new Set(), unnamed: true }).cutOff;
+      return !readReply(patch, { lookup: () => undefined, ambiguous: new Set(), only: '' }).cutOff;
     } catch (error) {
       if (!(error instanceof PatchError)) throw error;
       return false; // Nobody can apply it as it is.

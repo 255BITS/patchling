@@ -1,5 +1,7 @@
 //! The executor contract shared with the JavaScript and Python packages.
-use patchling::{apply_anchored, apply_diff, changes, plan_anchored, Files, PatchError};
+use patchling::{
+    apply_anchored, apply_diff, changes, plan_anchored, smartapply, Files, PatchError,
+};
 use serde_json::Value;
 
 fn files(value: &Value) -> Files {
@@ -286,4 +288,22 @@ fn only_a_plain_code_example_is_a_no_op() {
             assert_eq!(error.code(), "invalid_patch", "{lost:?}");
         }
     }
+}
+
+#[test]
+fn smartapply_follows_the_rules_for_names_and_edits_beside_a_patch() {
+    check(|case, diff, original| {
+        let rule = case["rule"].as_str()?;
+        if !["P18", "P19", "P20"].contains(&rule) {
+            return None;
+        }
+        // Without a strict result, smartapply may refuse what apply_anchored accepts.
+        let expected = case.get("strict").unwrap_or(&case["anchored"]);
+        let actual = smartapply(diff, original);
+        let same = match &actual {
+            Ok(updated) => expected["files"].is_object() && *updated == files(&expected["files"]),
+            Err(_) => case.get("strict").is_none() || !expected["files"].is_object(),
+        };
+        (!same).then(|| format!("{actual:?}, expected {expected}"))
+    });
 }

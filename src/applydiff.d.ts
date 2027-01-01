@@ -37,8 +37,8 @@ export function looseEdits(text: string, lookup: (path: string | null) => string
 /**
  * What that caller also gets in place of an error. `cutOff` tells that rows can be missing at the
  * end, `fenced` that the patch is the content of fences. `outside` collects the text that belongs to
- * no section, with the number of edits above it.
- * @typedef {{lookup: (path: string | null) => string | undefined, cutOff: boolean, fenced: boolean,
+ * no section, with the number of edits above it. Without another name, a hunk belongs to the file `only`.
+ * @typedef {{lookup: (path: string | null) => string | undefined, only: string | null, cutOff: boolean, fenced: boolean,
  *   outside: {before: number, lines: string[]}[]}} Salvage
  */
 /**
@@ -58,17 +58,17 @@ export function headerName(path: any): any;
  * Read a reply for a caller that reports on each hunk. Sections stay in order, one for each
  * edit block. One that cannot be used does not stop the others.
  * @param {string} diffText
- * @param {{lookup: (path: string | null) => string | undefined, ambiguous: Set<string>, unnamed: boolean}} options
- *   `unnamed` allows SEARCH blocks without a path.
+ * @param {{lookup: (path: string | null) => string | undefined, ambiguous: Set<string>, only: string | null}} options
+ *   `only` is the file of hunks and SEARCH blocks that name none.
  * @returns {{sections: Section[], format: 'unified' | 'envelope' | 'blocks', cutOff: boolean,
  *   beside: (LooseEdit & {before: number, follows: string | null})[]}} `beside` holds the edits outside the sections, with the
  *   number of those above them and the file of the last one.
  * @throws {PatchError} if the formats are mixed, or an edit is incomplete or has no usable form
  */
-export function readReply(diffText: string, { lookup, ambiguous, unnamed }: {
+export function readReply(diffText: string, { lookup, ambiguous, only }: {
     lookup: (path: string | null) => string | undefined;
     ambiguous: Set<string>;
-    unnamed: boolean;
+    only: string | null;
 }): {
     sections: Section[];
     format: "unified" | "envelope" | "blocks";
@@ -353,10 +353,11 @@ export type Label = {
 /**
  * What that caller also gets in place of an error. `cutOff` tells that rows can be missing at the
  * end, `fenced` that the patch is the content of fences. `outside` collects the text that belongs to
- * no section, with the number of edits above it.
+ * no section, with the number of edits above it. Without another name, a hunk belongs to the file `only`.
  */
 export type Salvage = {
     lookup: (path: string | null) => string | undefined;
+    only: string | null;
     cutOff: boolean;
     fenced: boolean;
     outside: {

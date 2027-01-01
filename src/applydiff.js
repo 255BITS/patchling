@@ -5,7 +5,7 @@
  */
 
 import {
-  FENCE, REPLACE, SEARCH, applyEditBlocks, elidesFile, infoTarget, isParsedEditBlock, isPatchFile, labelName, namesPath,
+  EXTENSION, FENCE, REPLACE, SEARCH, applyEditBlocks, elidesFile, infoTarget, isParsedEditBlock, isPatchFile, labelName, namesPath,
   readEditBlocks, writesDiff,
 } from './editblocks.js';
 import { extractDiffBlocks, splitLines } from './text.js';
@@ -311,17 +311,21 @@ const isPatchHeader = (lines, i) => /^(?:diff --git |\*\*\* Begin Patch[ \t\r\v\
 // The same with the misspelled pairs that models write. They count beside a fence.
 const isLooseHeader = (lines, i) => isPatchHeader(lines, i) || !!headerPair(lines, i);
 
+// A text that starts with a patch. A model may drop the marker above "a/x", but "a/x" alone is a label.
+const RAW_PATCH = /^(?:diff --git |a\/[^\r\n]*(?: b\/|(?:\r\n|\r|\n)\+\+\+ )|---?\s|@@|\*\*\* Begin Patch)/;
+
 // A Markdown file can contain a diff fence as hunk context. Unwrap only
 // when no patch header precedes the first fence. An unindented ```diff fence is
 // no hunk row, so it still overrides a raw sketch above it.
 function unwrapFences(diffText, complete, /** @type {Salvage | undefined} */ salvage = undefined, labelled = new Map()) {
-  if (!/```|~~~/.test(diffText) || /^(?:diff --git |a\/|---?\s|@@|\*\*\* Begin Patch)/.test(trimStart(diffText))) return diffText;
+  if (!/```|~~~/.test(diffText) || RAW_PATCH.test(trimStart(diffText))) return diffText;
   const lines = splitLines(diffText);
   const header = lines.findIndex((_, i) => isPatchHeader(lines, i));
   const fence = lines.findIndex(line => trimStart(line).startsWith('```'));
   if (header >= 0 && header < fence && !/^```[ \t]*diff\b/.test(lines[fence])) return diffText;
   const { text, rest, open, outside: around } = labelPatchFences(diffText, salvage, labelled);
-  const blocks = extractDiffBlocks(text);
+  // With mixed line endings, a CR inside a row is data. This row outside the fences says so.
+  const blocks = extractDiffBlocks(salvage && lineFraming(diffText) === null ? '@@\n' + text : text);
   const body = blocks.join('\n');
   const rows = splitLines(body);
   const hasPatch = rows.some((line, i) => line.startsWith('@@') || isPatchHeader(rows, i));
@@ -345,8 +349,8 @@ function labelPatchFences(diffText, /** @type {Salvage | undefined} */ salvage, 
   const eol = salvage && !diffText.includes('\n') ? '\r' : '\n';
   const lines = diffText.split(eol);
   const rest = [], outside = [{ before: 0, lines: [] }];
-  let current = null; // The file of the last fence
-  let indent = null, run = '```', found = false, other = false, start = 0, above = 0;
+  let current = salvage?.only ?? null; // The file of the last fence
+  let indent = null, run = '```', opener = '', found = false, other = false, start = 0, above = 0;
   for (const [i, line] of lines.entries()) {
     const fence = trim(line);
     if (indent !== null) {
@@ -360,16 +364,19 @@ function labelPatchFences(diffText, /** @type {Salvage | undefined} */ salvage, 
     }
     const opened = labelled.has(i) || OPENS_PATCH.test(fence) || (salvage && /^```(?:diff|patch)[ \t]+[^ \t]/.test(fence)) ? FENCE.exec(trimEnd(line)) : null;
     if (opened || /^```[ \t]*diff$/.test(fence) || (!other && /^```[ \t]*(?:patch)?$/.test(fence) && patchBelow(lines, i + 1))
-        || (!other && /^```[ \t]*patch$/.test(fence) && hunkInside(lines, i + 1))) {
+        || (!other && /^```[ \t]*patch$/.test(fence) && hunkInside(lines, i + 1))
+        // Without this, the line that closes the fence could pass for a row of a Markdown file.
+        || (salvage && !other && /^```[^`]*$/.test(fence) && (trim(nextRow(lines, i)).startsWith('@@') || patchBelow(lines, i + 1))
+          && (fence === '```' || fence === opener || lastLabel(outside.at(-1).lines, salvage.lookup) || namesTarget(outside.at(-1).lines, lines, i + 1)))) {
       run = opened?.[1] ?? '```';
+      opener = fence;
       indent = line.slice(0, line.indexOf(run));
       lines[i] = indent + '```diff';
       // Keep a label that names the file of a hunk without a header.
-      const named = !salvage || patchBelow(lines, i + 1) || looseName(lines.find((row, j) => j > i && trim(row)) ?? '', salvage.lookup);
+      const named = !salvage || patchBelow(lines, i + 1) || looseName(nextRow(lines, i), salvage.lookup);
       const info = named ? null : fenceName(trimEnd(line), salvage.lookup);
-      const last = named ? null : lastLabel(outside.at(-1).lines, salvage.lookup);
       const label = named ? null : info ? { name: info, line: '`' + info + '`' }
-        : otherFile(outside.at(-1).lines.filter(trim).at(-1), last?.name ?? current, salvage.lookup) ?? last;
+        : labelAbove(outside.at(-1).lines, current, salvage.lookup);
       if (label) {
         current = label.name;
         lines[i] += eol + label.line;
@@ -417,11 +424,25 @@ function looseName(line, lookup) {
 /** The file that the info string of a fence names. */
 const fenceName = (line, lookup) => labelName(infoTarget(trim(FENCE.exec(line)?.[2] ?? '')), lookup);
 
+// The text between two patches without the closed code fences in it. A name in an example or in the output of a
+// command says nothing about the next hunk.
+function withoutExamples(lines) {
+  const kept = [];
+  for (let i = 0; i < lines.length; i++) {
+    const fence = FENCE.exec(trimEnd(lines[i]));
+    const end = fence ? lines.findIndex((line, j) => j > i && trimEnd(line) === fence[1]) : -1;
+    if (end < 0) kept.push(lines[i]);
+    else i = end;
+  }
+  return kept;
+}
+
 /** @returns {Label | null} the last line that names a file */
 function lastLabel(lines, lookup) {
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const name = looseName(lines[i], lookup);
-    if (name) return { name, line: lines[i] };
+  const text = withoutExamples(lines);
+  for (let i = text.length - 1; i >= 0; i--) {
+    const name = looseName(text[i], lookup);
+    if (name) return { name, line: text[i] };
   }
   return null;
 }
@@ -429,22 +450,59 @@ function lastLabel(lines, lookup) {
 // Stands above such a hunk. No file has this name.
 const UNCLEAR = '*** Update File: /dev/null';
 
+// The words of a sentence that could be names of files. Those in backticks are kept as they are.
+function fileWords(line) {
+  return [...line.matchAll(/`([^`]+)`|[^ \t`*"'(),:;<>{}|=!?\u2013\u2014]+/g)].map(([word, quoted]) => {
+    const text = quoted ?? word.replace(/\.+$/, '').replace(/^[[_~]+(.+?)[\]_~]+$/, '$1').replace(/^\[+([^\]]+)$|^([^[]+?)\]+$/, '$1$2');
+    return { text: text.replace(/^\.\//, ''), quoted: quoted !== undefined };
+  });
+}
+
+// Whether a word names a file of the map. A capital tells Makefile from an ordinary word.
+const isKnown = ({ text, quoted }, lookup) => lookup(text) !== undefined
+  && (quoted || namesPath(text) || (text.length > 1 && /[A-Z]/.test(text)));
+
 /**
- * A sentence above a hunk can speak of another file, as in "Now `g.js`:". Then the hunk may not belong to the file
- * above it, but it is not certain that it belongs to the other one.
- * @param {string | undefined} line
- * @param {string | null} path the file above
+ * Whether a sentence speaks of a file, as in "Now `g.js`:".
+ * @param {string} line
+ * @param {string | null} path
+ * @param {(path: string) => string | undefined} lookup
+ * @returns {boolean | null} false if it speaks only of other files than `path`, null if of none
+ */
+function speaksOf(line, path, lookup) {
+  line = trim(line);
+  if (path?.includes(' ') && line.includes(path)) return true;
+  const ending = name => /\.[A-Za-z0-9]+$/.exec(name ?? '')?.[0];
+  let found = null;
+  for (const word of fileWords(line)) {
+    const { text, quoted } = word, known = isKnown(word, lookup);
+    // People shorten a path.
+    if (text === path || (!known && path?.endsWith('/' + text) && namesPath(text))) return true;
+    const marked = quoted || line.endsWith(':');
+    if (known || (namesPath(text) && !text.includes('//') && (text.includes('/') ? marked || EXTENSION.test(text)
+      // Node.js is no file.
+      : path !== null && ending(text) === ending(path) && (marked || !/^[A-Z]/.test(text))))) found = false;
+  }
+  return found;
+}
+
+/**
+ * The label above a hunk. If a sentence below it speaks of another file, or of another one than `current` without a
+ * label, the hunk may not belong to that file. But it is not certain that it belongs to the other one.
+ * @param {string[]} lines
+ * @param {string | null} current the file of the edits above
  * @param {(path: string) => string | undefined} lookup
  * @returns {Label | null}
  */
-function otherFile(line, path, lookup) {
-  if (!line || /^[-+ \\@]/.test(line)) return null;
-  const words = [...line.matchAll(/`([^`]+)`|[^ \t`*"'(),:;]+/g)].map(([word, quoted]) => quoted ?? word.replace(/[.!?]+$/, ''));
-  const ending = name => /\.[A-Za-z0-9]+$/.exec(name ?? '')?.[0];
-  const isFile = (word, quoted) => lookup(word) !== undefined ? quoted || namesPath(word)
-    : namesPath(word) && !word.includes('//') && (word.includes('/') || (quoted && (path ? ending(word) === ending(path) : /\.[a-z0-9]{1,4}$/.test(word))));
-  const names = words.map(word => word.replace(/^\.\//, '')).filter((word, i) => isFile(word, line.includes('`' + words[i] + '`')));
-  return names.length && !names.includes(path) ? { name: '/dev/null', line: UNCLEAR } : null;
+function labelAbove(lines, current, lookup) {
+  const label = lastLabel(lines, lookup), path = label?.name ?? current;
+  for (const line of withoutExamples(lines).reverse()) {
+    if (line === label?.line) break;
+    const same = speaksOf(line, path, lookup);
+    if (same === false) return { name: '/dev/null', line: UNCLEAR };
+    if (same) break;
+  }
+  return label;
 }
 
 // The end of the hunk rows from `i` on, without blank rows below them. With a `lookup`, a line that names a file ends them.
@@ -459,6 +517,15 @@ function looseEnd(lines, i, lookup = null) {
 const isChanged = line => /^[-+]/.test(line);
 // In prose, a row with a - or + can be an item of a list. A removed row above an added one is an edit.
 const startsRows = (lines, i, certain) => isChanged(lines[i]) && (certain || (lines[i][0] === '-' && lines[i + 1]?.[0] === '+'));
+const isItem = line => /^[-+] [^ ]/.test(line); // It can be an item of a list.
+// Rows below a label can also only add or only remove lines. A list has a - with one space, and no context rows.
+function changesRows(rows) {
+  // Git writes --- and a list of files below a commit message.
+  const stat = rows.findIndex((row, i) => trimEnd(row) === '---' && /^ .*\| +(?:[0-9]|Bin )/.test(rows[i + 1] ?? ''));
+  if (stat >= 0) rows = rows.slice(0, stat);
+  return rows.some(row => row[0] === '+' || /^-(?! [^ ]|-*[ \t]*$)/.test(row))
+    || (rows.some(row => row[0] === '-') && rows.some(row => /^ [^ ]/.test(row)));
+}
 // A line of a patch. Unlike a label in prose, it cannot be followed by a list.
 const DELETES = /^\*\*\* Delete File:/;
 const isHeaderLine = line => /^(?:---|\+\+\+|\*\*\*)[ \t]/.test(line);
@@ -486,6 +553,16 @@ function attempt(check) {
  * @returns {LooseEdit[]}
  */
 function scanEdits(lines, lookup, source = lines) {
+  // An example without a path can show the output of a test, with a - row above a + row. It is an edit if the file that
+  // the text above names has the - row.
+  const quotesRows = (inner, above) => {
+    const names = [...path !== null ? [path] : [], ...fileWords(above).filter(word => isKnown(word, lookup)).map(({ text }) => text)];
+    const removed = inner.filter((row, j) => startsRows(inner, j, false)).map(row => trim(row.slice(1))).filter(Boolean);
+    return removed.length > 0 && names.some(name => {
+      const rows = new Set(splitLines(lookup(name) ?? '').map(trim));
+      return removed.some(row => rows.has(row));
+    });
+  };
   const edits = [];
   let path = null, head = [], complete = false;
   let named = -1, last = -1; // The line that named the file, and the last one with text
@@ -559,12 +636,13 @@ function scanEdits(lines, lookup, source = lines) {
       while (end < lines.length && trimEnd(lines[end]) !== opened[1]) end++;
       const inner = lines.slice(i + 1, end);
       const inHeader = labelName(infoTarget(info), lookup);
-      if (!isPatch && (inner.length || end < lines.length) && !inner.some((row, j) => row === SEARCH || row.startsWith('@@') || startsPatch(inner, j))
-          && (inHeader || (path !== null && !complete && last === named))) {
+      const isPlain = !isPatch && (inner.length || end < lines.length) && !inner.some((row, j) => row === SEARCH || row.startsWith('@@') || startsPatch(inner, j));
+      if (isPlain && (inHeader || (path !== null && !complete && last === named))) {
         if (inHeader) enter(inHeader, [], i);
         end = Math.min(end + 1, lines.length);
         add(i, end);
-      } else {
+      } else if (isPlain && !pending && !inner.some(row => looseName(row, lookup)) && !quotesRows(inner, lines[last] ?? '')) end = Math.min(end + 1, lines.length);
+      else {
         fence = opened[1];
         rows = isPatch;
         end = i + 1;
@@ -577,6 +655,9 @@ function scanEdits(lines, lookup, source = lines) {
       } else if (rows ? /^[-+ ]/.test(line) : startsRows(lines, i, false)) {
         end = Math.max(end, looseEnd(lines, i, lookup));
         if (lines.slice(i, end).some(isChanged)) add(i, end);
+      } else if (fence === null && path !== null && !complete && /^[-+ ]/.test(line)) {
+        end = Math.max(end, looseEnd(lines, i, lookup));
+        if (changesRows(lines.slice(i, end))) add(i, end);
       } else if (trim(line)) rows = fence !== null && rows;
     }
     if (trim(line)) last = i;
@@ -598,6 +679,19 @@ export function looseEdits(text, lookup) {
   if (!indent || found.some(({ path }) => path !== null)) return found;
   const dedented = scanEdits(lines.map(line => line.startsWith(indent) ? line.slice(indent.length) : trim(line)), lookup, lines);
   return dedented.length < found.length ? found : dedented;
+}
+
+function nextRow(lines, i) {
+  while (++i < lines.length && !trim(lines[i]));
+  return lines[i] ?? '';
+}
+
+// Whether the text above a fence has the path in the file header that the fence starts with.
+function namesTarget(above, lines, i) {
+  while (i < lines.length && !trim(lines[i])) i++;
+  const pair = headerPair(lines, i);
+  const path = attempt(() => pair ? unifiedTarget(...pair, null, {}) : gitHeader(trimEnd(lines[i] ?? ''))?.path);
+  return !!path && withoutExamples(above).some(line => line.includes(path));
 }
 
 function patchBelow(lines, i) {
@@ -627,8 +721,8 @@ function isEpoch(header) {
 /**
  * What that caller also gets in place of an error. `cutOff` tells that rows can be missing at the
  * end, `fenced` that the patch is the content of fences. `outside` collects the text that belongs to
- * no section, with the number of edits above it.
- * @typedef {{lookup: (path: string | null) => string | undefined, cutOff: boolean, fenced: boolean,
+ * no section, with the number of edits above it. Without another name, a hunk belongs to the file `only`.
+ * @typedef {{lookup: (path: string | null) => string | undefined, only: string | null, cutOff: boolean, fenced: boolean,
  *   outside: {before: number, lines: string[]}[]}} Salvage
  */
 /**
@@ -697,7 +791,7 @@ function readSections(diffText, patches, fences, options) {
 }
 
 /** @param {string} diffText @param {ParseOptions} options */
-const salvageReply = (diffText, { lookup }) => attempt(() => readReply(diffText, { lookup, ambiguous: new Set(), unnamed: false }));
+const salvageReply = (diffText, { lookup }) => attempt(() => readReply(diffText, { lookup, ambiguous: new Set(), only: null }));
 
 /** Refuse a reply with an edit that no section holds. It would be lost without a word. */
 function checkOutside(reply) {
@@ -736,9 +830,10 @@ function nameHunks(diffText, patches, options, sections, anyName = false) {
     return at >= 0 && !rows.slice(0, at).some((_, i) => startsFile(rows, i));
   };
   if (!reply.sections.some(([path]) => path === null) && (sections || !patches?.some(isBare))) {
+    const isShort = sections && (count(sections) < count(reply.sections) || changes(sections) < changes(reply.sections));
     // A fence in another language can hold a second patch.
-    if (patches?.length && sections && (count(sections) < count(reply.sections) || changes(sections) < changes(reply.sections))) throw new PatchError('Edits outside the patch');
-    return undefined;
+    if (patches?.length && isShort) throw new PatchError('Edits outside the patch');
+    if (patches || !isShort || !/```|~~~/.test(diffText)) return undefined;
   }
   if (failed) throw failed;
   if (reply.cutOff) throw new PatchError('The reply is cut off');
@@ -803,17 +898,18 @@ const MISSING_ENDS = ['```', '>>>>>>> REPLACE', '>>>>>>> REPLACE\n```', '=======
  * Read a reply for a caller that reports on each hunk. Sections stay in order, one for each
  * edit block. One that cannot be used does not stop the others.
  * @param {string} diffText
- * @param {{lookup: (path: string | null) => string | undefined, ambiguous: Set<string>, unnamed: boolean}} options
- *   `unnamed` allows SEARCH blocks without a path.
+ * @param {{lookup: (path: string | null) => string | undefined, ambiguous: Set<string>, only: string | null}} options
+ *   `only` is the file of hunks and SEARCH blocks that name none.
  * @returns {{sections: Section[], format: 'unified' | 'envelope' | 'blocks', cutOff: boolean,
  *   beside: (LooseEdit & {before: number, follows: string | null})[]}} `beside` holds the edits outside the sections, with the
  *   number of those above them and the file of the last one.
  * @throws {PatchError} if the formats are mixed, or an edit is incomplete or has no usable form
  */
-export function readReply(diffText, { lookup, ambiguous, unnamed }) {
+export function readReply(diffText, { lookup, ambiguous, only }) {
   if (diffText.startsWith('\ufeff')) diffText = diffText.slice(1);
+  const unnamed = only !== null;
   /** @type {Salvage} */
-  const salvage = { lookup, cutOff: false, fenced: false, outside: [] };
+  const salvage = { lookup, only, cutOff: false, fenced: false, outside: [] };
   const beside = (/** @type {Section[]} */ sections) => {
     // An edit without a name of its own follows the file above it.
     const names = sections.flatMap(([path, patch, , , label]) => Array(edits(splitLines(patch))).fill(path ?? label?.name ?? null));
@@ -875,6 +971,21 @@ export function readReply(diffText, { lookup, ambiguous, unnamed }) {
   return { sections, format: envelope ? 'envelope' : 'unified', cutOff: salvage.cutOff, beside: beside(sections) };
 }
 
+// The rows inside code fences that hold no edit.
+function exampleRows(lines) {
+  /** @type {Set<number>} */
+  const found = new Set();
+  for (let i = 0; i < lines.length; i++) {
+    const fence = FENCE.exec(trimEnd(lines[i]));
+    if (!fence) continue;
+    const start = i + 1;
+    while (++i < lines.length && trimEnd(lines[i]) !== fence[1]);
+    const inner = lines.slice(start, i);
+    if (i < lines.length && !inner.some((row, j) => isChanged(row) || row.startsWith('@@') || startsPatch(inner, j))) inner.forEach((_, j) => found.add(start + j));
+  }
+  return found;
+}
+
 /** @returns {Section[]} */
 function parseSections(diffText, framing, /** @type {ParseOptions} */ options) {
   const { anchored = false, lookup, salvage, onLoose } = options;
@@ -911,10 +1022,12 @@ function parseSections(diffText, framing, /** @type {ParseOptions} */ options) {
   let inRows = false; // Changed rows follow a complete header without a hunk line.
   // Without a complete header, another line can still name the file. Only a caller that reports on
   // each hunk gets it. `stray` is such a line below the last hunk, at the row `at` of this section.
+  // A sentence about another file makes it unclear, which only `sure` shows. Then `label` is the line that it was before.
   /** @type {Label | null} */
   let label = null;
-  /** @type {Label & {at: number} | null} */
+  /** @type {any} */
   let stray = null;
+  const examples = salvage ? exampleRows(lines) : new Set(); // They name no file.
   let above = 0; // All edits up to here
 
   // Blank lines often separate hunks and files. They are no evidence of a blank row.
@@ -962,20 +1075,27 @@ function parseSections(diffText, framing, /** @type {ParseOptions} */ options) {
   // Follow the lines that name a file. Where the hunk of another file begins, a new section does too.
   // Tell whether the line only names the same file again.
   function track(line, i) {
+    if (examples.has(i)) return false;
     const name = looseName(line, lookup) ?? fenceName(line, lookup);
     if (name && !((inHunk || inRows) && holds(line.replace(/^[-+]/, '')))) {
       const same = name === (path ?? label?.name) && !/^\*\*\* (?:Add|Delete)/.test(line);
       stray = same ? null : { name, line, at: section.length };
       return same;
     }
-    const other = (path ?? label?.name ?? null) === null || ((inHunk || inRows) && holds(line)) ? null : otherFile(line, path ?? label.name, lookup);
-    if (other) stray = { ...other, at: section.length };
-    else if (stray?.line === UNCLEAR && trim(line) && !FENCE.test(line)) stray = null;
-    if (!stray || stray.line === UNCLEAR) return false;
-    if (DELETES.test(stray.line)) return false;
+    const unclear = stray?.sure !== undefined, named = unclear ? stray.label : stray;
+    const current = named?.name ?? path ?? label?.name ?? salvage.only, isOld = inHunk || inRows;
+    // A list can name the next file.
+    const isRow = /^[-+ \\]/.test(line) && !(line[0] === '-' && isItem(line) && !holds(line.slice(1)));
+    const same = current === null || isRow || (isOld && holds(line)) ? null : speaksOf(line, current, lookup);
+    if (same === false && !unclear) {
+      // Directly below the rows of a hunk, it can be one that lost its marker.
+      stray = { name: '/dev/null', line: UNCLEAR, at: named?.at ?? section.length, label: named, sure: !isOld || !trim(lines[i - 1] ?? '') };
+    } else if (unclear && same) stray = named;
+    else if (unclear && ((isOld && isRow && !isItem(line)) || (!stray.sure && trim(line) && !FENCE.test(line)))) stray = null;
+    if (!stray || stray.sure !== undefined || DELETES.test(stray.line)) return false;
     if (isHeaderLine(stray.line) ? /^[-+ ]/.test(line) : startsRows(lines, i, salvage.fenced)) startStray();
     // Below a label, the rows of the same hunk show that it is a row that lost its marker.
-    else if ((inHunk || inRows) && /^[-+ \\]/.test(line) && !/^[-+] [^ ]/.test(line)) stray = null;
+    else if (isOld && isRow && !isItem(line)) stray = null;
     return false;
   }
 
@@ -987,7 +1107,8 @@ function parseSections(diffText, framing, /** @type {ParseOptions} */ options) {
     while (first && rest[first - 1].startsWith(' ')) first--;
     finish();
     label = { name, line };
-    salvage.outside.push({ before: above, lines: rest.slice(0, first) });
+    // Rows above its first @@ line belong to it too.
+    salvage.outside.push({ before: above, lines: ['`' + name + '`', ...rest.slice(0, first)] });
     section = rest.slice(first);
   }
 
@@ -1047,7 +1168,7 @@ function parseSections(diffText, framing, /** @type {ParseOptions} */ options) {
         if (salvage) {
           const below = lines.slice(i + hunk.rows.length, hunk.end);
           salvage.outside.push({ before: above, lines: below });
-          for (const row of below) track(row, i);
+          for (const [j, row] of below.entries()) track(row, i + hunk.rows.length + j);
         }
         i = hunk.end - 1;
         continue;

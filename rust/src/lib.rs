@@ -264,6 +264,10 @@ fn run<'a>(
     let mut groups: Vec<(String, Vec<Edit<'_>>)> = Vec::new();
     let mut index = BTreeMap::new();
     for Section { path, edit } in blocks::parse(&patch, files, mode)? {
+        if matches!(&edit, Edit::Search(blocks) if blocks.iter().any(|block| block.writes_diff(&path, files)))
+        {
+            return Err(PatchError::Invalid("an empty SEARCH block holds a diff"));
+        }
         let group = *index.entry(path.clone()).or_insert(groups.len());
         if group == groups.len() {
             groups.push((path, Vec::new()));

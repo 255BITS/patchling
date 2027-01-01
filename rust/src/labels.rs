@@ -167,56 +167,103 @@ fn info_name<'a>(info: &'a str, files: &Files) -> Option<&'a str> {
     label_name(info_target(info)?, files)
 }
 
-// Whether a sentence above a hunk speaks of another file than `path`, as in "Now `g.js`:".
-// Then the hunk may not belong to the file above it, but it is not certain that it
-// belongs to the other one.
-fn other_file(line: &str, path: Option<&str>, files: &Files) -> bool {
-    if line.is_empty() || line.starts_with(['-', '+', ' ', '\\', '@']) {
-        return false;
+// The words of a sentence that could be names of files, and whether each is in backticks.
+fn file_words(line: &str) -> Vec<(&str, bool)> {
+    let mut words = Vec::new();
+    let mut rest = line;
+    while let Some(first) = rest.chars().next() {
+        let quoted = rest.strip_prefix('`').and_then(|s| s.split_once('`'));
+        if let Some((word, after)) = quoted.filter(|(word, _)| !word.is_empty()) {
+            words.push((word.strip_prefix("./").unwrap_or(word), true));
+            rest = after;
+            continue;
+        }
+        let ends = |c: char| " \t`*\"'(),:;<>{}|=!?\u{2013}\u{2014}".contains(c);
+        let end = rest.find(ends).unwrap_or(rest.len());
+        let word = without_marks(rest[..end].trim_end_matches('.'));
+        rest = &rest[end.max(first.len_utf8())..];
+        if !word.is_empty() {
+            words.push((word.strip_prefix("./").unwrap_or(word), false));
+        }
+    }
+    words
+}
+
+// Drop the signs of emphasis or of a link around a word, but not the brackets of a route.
+fn without_marks(word: &str) -> &str {
+    let inner = word.trim_start_matches(['[', '_', '~']);
+    let text = inner.trim_end_matches([']', '_', '~']);
+    let marked = inner.len() < word.len() && text.len() < inner.len() && !text.is_empty();
+    let word = if marked { text } else { word };
+    if !word.contains(']') {
+        word.trim_start_matches('[')
+    } else if !word.contains('[') {
+        word.trim_end_matches(']')
+    } else {
+        word
+    }
+}
+
+// Whether a word names a file of the map. A capital tells Makefile from an ordinary word.
+fn is_known(word: &str, quoted: bool, files: &Files) -> bool {
+    let capital = word.len() > 1 && word.contains(|c: char| c.is_ascii_uppercase());
+    files.contains_key(word) && (quoted || names_path(word) || capital)
+}
+
+// Whether a sentence speaks of the file `path`, as in "Now `g.js`:". It is false if it speaks
+// only of other files, and None if it speaks of none.
+fn speaks_of(line: &str, path: Option<&str>, files: &Files) -> Option<bool> {
+    let line = line.trim_matches(SPACE);
+    if path.is_some_and(|path| path.contains(' ') && line.contains(path)) {
+        return Some(true);
     }
     let ending = |name: &str| {
         let (_, end) = name.rsplit_once('.')?;
         let plain = !end.is_empty() && end.bytes().all(|b| b.is_ascii_alphanumeric());
         plain.then(|| end.to_owned())
     };
-    let alike = |word: &str| match path {
-        Some(path) => ending(word) == ending(path),
-        None => ending(word)
-            .is_some_and(|end| end.len() <= 4 && !end.bytes().any(|b| b.is_ascii_uppercase())),
-    };
-    let mut found = false;
-    let mut rest = line;
-    while let Some(first) = rest.chars().next() {
-        let quoted = rest
-            .strip_prefix('`')
-            .and_then(|s| s.split_once('`'))
-            .filter(|(word, _)| !word.is_empty());
-        let word = if let Some((word, after)) = quoted {
-            rest = after;
-            word
-        } else {
-            let end = rest
-                .find([' ', '\t', '`', '*', '"', '\'', '(', ')', ',', ':', ';'])
-                .unwrap_or(rest.len());
-            let word = &rest[..end];
-            rest = &rest[end.max(first.len_utf8())..];
-            word.trim_end_matches(['.', '!', '?'])
+    let mut found = None;
+    for (word, quoted) in file_words(line) {
+        let known = is_known(word, quoted, files);
+        // People shorten a path.
+        let short = |path: &str| {
+            let start = path.strip_suffix(word);
+            !known && names_path(word) && start.is_some_and(|start| start.ends_with('/'))
         };
-        let quoted = line.contains(&format!("`{word}`"));
-        let word = word.strip_prefix("./").unwrap_or(word);
-        let file = if files.contains_key(word) {
-            quoted || names_path(word)
-        } else {
-            names_path(word)
-                && !word.contains("//")
-                && (word.contains('/') || (quoted && alike(word)))
-        };
-        if file && path == Some(word) {
-            return false;
+        if path.is_some_and(|path| path == word || short(path)) {
+            return Some(true);
         }
-        found |= file;
+        let marked = quoted || line.ends_with(':');
+        let other = if word.contains('/') {
+            marked || extension(word)
+        } else {
+            // Node.js is no file.
+            path.is_some_and(|path| ending(path) == ending(word))
+                && (marked || !word.starts_with(|c: char| c.is_ascii_uppercase()))
+        };
+        if known || (names_path(word) && !word.contains("//") && other) {
+            found = Some(false);
+        }
     }
     found
+}
+
+// The lines between two patches without the closed code fences in it, each with its row. A
+// name in an example or in the output of a command says nothing about the next hunk.
+fn without_examples<'a>(lines: &[&'a str]) -> Vec<(usize, &'a str)> {
+    let mut kept = Vec::new();
+    let mut i = 0;
+    while i < lines.len() {
+        let close = fence(lines[i].trim_end_matches(SPACE)).map(|(close, _)| close);
+        let end = close.map_or(lines.len(), |close| fence_end(lines, i, close));
+        if end < lines.len() {
+            i = end;
+        } else {
+            kept.push((i, lines[i]));
+        }
+        i += 1;
+    }
+    kept
 }
 
 fn is_changed(line: &str) -> bool {
@@ -231,6 +278,56 @@ fn starts_rows(lines: &[&str], certain: bool) -> bool {
             && (certain
                 || (line.starts_with('-') && lines.get(1).is_some_and(|s| s.starts_with('+'))))
     })
+}
+
+// It can be an item of a list.
+fn is_item(line: &str) -> bool {
+    is_changed(line) && line[1..].starts_with(' ') && line.len() > 2 && !line[2..].starts_with(' ')
+}
+
+// Rows below a label can also only add or only remove lines. A list has a - with one space,
+// and no context rows. Git writes --- and a list of files below a commit message.
+fn changes_rows(rows: &[&str]) -> bool {
+    let bare = |line: &str| line.trim_end_matches([' ', '\t']).to_owned();
+    let size = |text: &str| {
+        let text = text.trim_start_matches(' ');
+        text.starts_with(|c: char| c.is_ascii_digit()) || text.starts_with("Bin ")
+    };
+    let stat = |line: &str| {
+        let mut sizes = line.match_indices("| ").map(|(at, _)| &line[at + 2..]);
+        line.starts_with(' ') && sizes.any(size)
+    };
+    let end = rows
+        .windows(2)
+        .position(|pair| bare(pair[0]) == "---" && stat(pair[1]));
+    let rows = &rows[..end.unwrap_or(rows.len())];
+    let rule = |line: &str| bare(line).bytes().all(|b| b == b'-');
+    let context =
+        |line: &&str| line.starts_with(' ') && line.len() > 1 && !line[1..].starts_with(' ');
+    rows.iter().any(|line| {
+        line.starts_with('+') || (line.starts_with('-') && !is_item(line) && !rule(line))
+    }) || (rows.iter().any(|line| line.starts_with('-')) && rows.iter().any(context))
+}
+
+// An example without a path can show the output of a test, with a - row above a + row. It is
+// an edit if a file that the text above names has the - row.
+fn quotes_rows(inner: &[&str], above: &str, path: Option<&str>, files: &Files) -> bool {
+    let removed: HashSet<_> = (0..inner.len())
+        .filter(|&i| starts_rows(&inner[i..], false))
+        .map(|i| inner[i][1..].trim_matches(SPACE))
+        .filter(|row| !row.is_empty())
+        .collect();
+    let words = file_words(above);
+    let known = words.iter().filter(|(word, q)| is_known(word, *q, files));
+    !removed.is_empty()
+        && known
+            .map(|(word, _)| *word)
+            .chain(path)
+            .filter_map(|name| files.get(name))
+            .any(|text| {
+                let mut rows = text.split(['\r', '\n']);
+                rows.any(|row| removed.contains(row.trim_matches(SPACE)))
+            })
 }
 
 // The number of hunk rows, without blank rows below them.
@@ -274,6 +371,7 @@ fn scan(lines: &[&str], files: &Files) -> bool {
     let mut open: Option<&str> = None;
     let mut rows = false; // Rows below this line need no @@ line.
     let mut named = false; // The line above names a file.
+    let mut path: Option<String> = None;
     let mut i = 0;
     while i < lines.len() {
         let line = lines[i];
@@ -309,16 +407,33 @@ fn scan(lines: &[&str], files: &Files) -> bool {
             {
                 return true;
             }
+            let above = lines[..i].iter().rfind(|line| !blank(line));
+            if !patch
+                && (end.is_some() || !inner.is_empty())
+                && !inner.iter().any(|line| loose_name(line, files).is_some())
+                && !quotes_rows(inner, above.unwrap_or(&""), path.as_deref(), files)
+            {
+                // An example, such as the output of a test
+                i += inner.len() + 2;
+                continue;
+            }
             open = Some(close);
             rows = patch;
         } else if let Some(name) = loose_name(line, files) {
             rows = is_header_line(line);
             named = name != UNCLEAR;
+            path = named.then_some(name);
             i += 1;
             continue;
         } else if rows && line.starts_with(['-', '+', ' ']) || starts_rows(rest, false) {
             let end = loose_rows(rest, files).max(1);
             if rest[..end].iter().any(|line| is_changed(line)) {
+                return true;
+            }
+            i += end - 1;
+        } else if open.is_none() && path.is_some() && line.starts_with(['-', '+', ' ']) {
+            let end = loose_rows(rest, files).max(1);
+            if changes_rows(&rest[..end]) {
                 return true;
             }
             i += end - 1;
@@ -329,6 +444,77 @@ fn scan(lines: &[&str], files: &Files) -> bool {
         i += 1;
     }
     false
+}
+
+// Comments, and what Git, Subversion and mails write above the first file header or hunk of a diff.
+fn is_preamble(line: &str) -> bool {
+    let starts = [
+        "//",
+        "#",
+        "--",
+        ";",
+        "%",
+        "===",
+        "***",
+        "Index:",
+        "From:",
+        "Date:",
+        "Subject:",
+        "Author:",
+        "From ",
+        "commit ",
+        "diff ",
+        "index ",
+        "Only in ",
+        "old mode ",
+        "new mode ",
+        "new file mode ",
+        "deleted file mode ",
+        "similarity index ",
+        "dissimilarity index ",
+        "rename from ",
+        "rename to ",
+        "copy from ",
+        "copy to ",
+    ];
+    starts.iter().any(|start| line.starts_with(start))
+}
+
+// Whether a diff begins below such lines, or fills the rest of a text. A program or a Markdown
+// file goes on below a diff in it.
+fn starts_below(rows: &[&str]) -> bool {
+    let hunk = |row: &str| {
+        row.strip_prefix("@@")
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', '\t', '-']))
+    };
+    let Some(at) = (0..rows.len()).find(|&i| hunk(rows[i]) || unified::starts(&rows[i..])) else {
+        return false;
+    };
+    let (above, rest) = rows.split_at(at);
+    let version = |row: &str| {
+        let text = row.trim_start_matches(|c: char| c.is_ascii_digit());
+        text.len() < row.len()
+            && text
+                .strip_prefix('.')
+                .is_some_and(|text| text.starts_with(|c: char| c.is_ascii_digit()))
+    };
+    let of_diff = |row: &&str| {
+        row.starts_with(['-', '+', ' ', '\\']) || row.starts_with("@@") || version(row)
+    };
+    (rest.iter().any(|row| row.starts_with("@@")) || unified::is_begin(rest[0]))
+        && (above.iter().all(|row| is_preamble(row))
+            || rest.iter().all(|row| of_diff(row) || is_preamble(row)))
+}
+
+/// Whether a block for a whole file would write a diff into it. A patch file may hold one. But
+/// if it exists and the block starts with a hunk, that can also be an edit of the patch file.
+pub(crate) fn writes_diff(path: &str, info: &str, rows: &[&str], files: &Files) -> bool {
+    if !is_patch_file(path) {
+        return holds_diff(info, rows);
+    }
+    let first = rows.iter().find(|row| !blank(row));
+    files.get(path).is_some_and(|text| !text.is_empty())
+        && first.is_some_and(|row| row.starts_with("@@"))
 }
 
 /// Whether the text of a fence is a diff, so that it cannot be the content of a file. In a
@@ -347,6 +533,7 @@ fn holds_diff(info: &str, inner: &[&str]) -> bool {
         && (is_diff_info(info)
             || rows.iter().take(2).any(|row| row.starts_with("@@"))
             || unified::starts(&rows)
+            || starts_below(&rows)
             || (rows.iter().all(marked)
                 && (rows.windows(2).any(|w| starts_rows(w, false))
                     || (rows.iter().any(|row| row.starts_with(' ')) && rows.iter().any(code)))))
@@ -453,10 +640,19 @@ impl Reply<'_, '_> {
             return Err(Invalid("hunk without a file header"));
         }
         let [old, new] = ["a/", "b/"].map(|prefix| paths::encode(&[prefix, &label.name].concat()));
-        let text = format!("--- {old}{eol}+++ {new}{eol}", eol = self.eol);
+        let mut text = format!("--- {old}{eol}+++ {new}{eol}", eol = self.eol);
+        // In a hunk with wrong counts, the parser takes a line that the file has for a row.
+        let row = &text[1..old.len() + 4];
+        if self.files.values().any(|text| text.contains(row)) {
+            text.insert_str(0, &format!("diff --git {old} {new}{}", self.eol));
+        }
         match label.row {
             Some(row) => {
-                // Nothing between them is an edit.
+                let named = format!("`{}`", label.name);
+                let rows = [&[named.as_str()], &self.lines[row + 1..hunk]].concat();
+                if holds_edit(&rows, self.files) {
+                    return Err(Invalid("edits outside the patch"));
+                }
                 let between = (row + 1..hunk).map(|i| (i, String::new()));
                 self.changed.extend(between);
                 self.changed.insert(row, text);
@@ -468,17 +664,21 @@ impl Reply<'_, '_> {
         Ok(())
     }
 
-    // The last line above a hunk that names a file.
+    // The last line above a hunk that names a file. If a sentence below it speaks of another
+    // file, or of another one than `current` without a label, the hunk may not belong to it.
     fn label(&self, range: Range<usize>, current: Option<&str>) -> Option<Label> {
         let start = range.start;
-        let lines = &self.lines[range];
+        let lines = without_examples(&self.lines[range]);
         let mut last = lines.iter().enumerate().rev();
-        let last = last.find_map(|(i, line)| Some((start + i, loose_name(line, self.files)?)));
-        let (at, last) = last.map_or((usize::MAX, None), |(at, name)| (at, Some(name)));
-        let prose = lines.iter().rev().find(|line| !blank(line));
+        let last = last.find_map(|(i, (_, line))| Some((i, loose_name(line, self.files)?)));
+        let (below, at) = last
+            .as_ref()
+            .map_or((0, usize::MAX), |(i, _)| (i + 1, start + lines[*i].0));
+        let last = last.map(|(_, name)| name);
         let path = last.as_deref().or(current);
-        let unclear = prose.is_some_and(|line| other_file(line, path, self.files));
-        let name = if unclear {
+        let mut said = lines[below..].iter().rev();
+        let said = said.find_map(|(_, line)| speaks_of(line, path, self.files));
+        let name = if said == Some(false) {
             Some(UNCLEAR.to_owned())
         } else {
             last
@@ -520,6 +720,10 @@ impl Reply<'_, '_> {
         };
         let mut path: Option<String> = None;
         let mut stray: Option<Label> = None;
+        // A sentence about another file makes it unclear. Then this is the line that it was before.
+        let mut doubted: Option<Label> = None;
+        // Directly below the rows of a hunk, such a sentence can be a row that lost its marker.
+        let mut sure = true;
         // Whether the first hunk continues the file of an earlier fence
         let mut continued = false;
         let mut last_name = None; // The last line with a name
@@ -559,12 +763,13 @@ impl Reply<'_, '_> {
                 {
                     return Err(Invalid("a line above a file header names another file"));
                 }
-                (label, stray) = (None, None);
+                (label, stray, doubted) = (None, None, None);
                 (hunks, in_hunk, in_rows, labelled) = (false, false, false, false);
                 i += if pair { 2 } else { 1 };
                 continue;
             }
             if line.starts_with("@@") {
+                doubted = None;
                 let name = stray
                     .take()
                     .or_else(|| label.take().filter(|_| path.is_none()));
@@ -605,6 +810,10 @@ impl Reply<'_, '_> {
                     if end > i && (named || info_name(info, self.files).is_some()) {
                         return Err(Invalid("mixed diff and whole-file blocks"));
                     }
+                    let above = above.map_or("", |above| lines[range.start + above]);
+                    if quotes_rows(inner, above, current, self.files) {
+                        return Err(Invalid("edits outside the patch"));
+                    }
                     // A code example
                     i = lines.len().min(end + 1);
                     continue;
@@ -629,7 +838,7 @@ impl Reply<'_, '_> {
                     let file = line.starts_with("*** Add") || line.starts_with("*** Delete");
                     if current == Some(name.as_str()) && !file {
                         self.repeated.push(at);
-                        stray = None;
+                        (stray, doubted) = (None, None);
                         continue;
                     }
                     let found = Label {
@@ -641,7 +850,7 @@ impl Reply<'_, '_> {
                     if path.is_none() && !hunks {
                         label = Some(found);
                     } else {
-                        stray = Some(found);
+                        (stray, doubted) = (Some(found), None);
                     }
                     continue;
                 }
@@ -649,15 +858,32 @@ impl Reply<'_, '_> {
                     return Err(Invalid("rows without a hunk header"));
                 }
                 let unclear = stray.as_ref().is_some_and(|stray| stray.name == UNCLEAR);
-                if current.is_some() && !held(line) && other_file(line, current, self.files) {
-                    stray = Some(Label {
+                let named = if unclear { &doubted } else { &stray };
+                let here = named.as_ref().map(|label| label.name.as_str()).or(current);
+                let old = in_hunk || in_rows;
+                // A list can name the next file.
+                let row = line.starts_with(['-', '+', ' ', '\\'])
+                    && !(line.starts_with('-') && is_item(line) && !has(&path, &line[1..]));
+                let said = if here.is_none() || row || held(line) {
+                    None
+                } else {
+                    speaks_of(line, here, self.files)
+                };
+                if said == Some(false) && !unclear {
+                    sure = !old || at.checked_sub(1).is_none_or(|i| blank(lines[i]));
+                    doubted = stray.replace(Label {
                         name: UNCLEAR.to_owned(),
                         row: Some(at),
                         at,
                         header: false,
                     });
-                } else if unclear && !blank(line) && fence(line).is_none() {
-                    stray = None;
+                } else if unclear && said == Some(true) {
+                    stray = doubted.take();
+                } else if unclear
+                    && ((old && row && !is_item(line))
+                        || (!sure && !blank(line) && fence(line).is_none()))
+                {
+                    (stray, doubted) = (None, None);
                 } else if let Some(name) = stray.as_ref().filter(|_| !unclear) {
                     let row = line.starts_with(['-', '+', ' ']);
                     let end = (0..rest.len())
@@ -670,10 +896,7 @@ impl Reply<'_, '_> {
                     }
                     if !name.header && (in_hunk || in_rows) && (row || line.starts_with('\\')) {
                         // The rows of the same hunk show that the label is a row that lost its marker.
-                        let list = is_changed(line)
-                            && line[1..].starts_with(' ')
-                            && !line[2..].starts_with(' ');
-                        if !list {
+                        if !is_item(line) {
                             stray = None;
                         }
                     }
@@ -718,12 +941,12 @@ pub fn rewrite<'a>(text: &'a str, files: &Files) -> Result<Cow<'a, str>, PatchEr
     let mut start = 0;
     // The parser reads such a reply as one patch without fences.
     let first = text.trim_start_matches(SPACE);
-    let raw = ["diff --git ", "a/", "@@", "--- ", "--\t", "-- "]
+    let raw = ["diff --git ", "@@", "--- ", "--\t", "-- "]
         .iter()
-        .any(|marker| first.starts_with(marker));
+        .any(|marker| first.starts_with(marker))
+        || (first.starts_with("a/") && unified::is_header(unified::skip_blank(&lines)));
     let mut current: Option<String> = None;
     let mut close_of_run = "";
-    let mut edits = false;
     let mut i = 0;
     while i < lines.len() {
         let line = lines[i];
@@ -735,16 +958,18 @@ pub fn rewrite<'a>(text: &'a str, files: &Files) -> Result<Cow<'a, str>, PatchEr
             }
             beside.push(start..i);
             let label = reply.label(start..i, None);
-            used.extend(label.as_ref().map(|label| label.at));
+            if line.starts_with("@@") {
+                used.extend(label.as_ref().map(|label| label.at));
+            }
             reply.patch(i..lines.len(), label, false, None)?;
-            (start, edits) = (lines.len(), true);
+            start = lines.len();
             break;
         }
         if line == SEARCH {
             let end = lines[i..].iter().position(|line| *line == REPLACE);
             beside.push(start..i);
             start = end.map_or(lines.len(), |end| i + end + 1);
-            (i, edits) = (start, true);
+            i = start;
             continue;
         }
         let Some((close, info)) = fence(line) else {
@@ -839,26 +1064,17 @@ pub fn rewrite<'a>(text: &'a str, files: &Files) -> Result<Cow<'a, str>, PatchEr
             if !continued {
                 close_of_run = close;
             }
-            edits = true;
             beside.push(start..i);
             start = end + 1;
         } else if path.is_some() && first.first() != Some(&SEARCH) && first.get(1) != Some(&SEARCH)
         {
             let path = path.unwrap_or_default();
-            let written = if is_patch_file(path) {
-                let exists = files.get(path).is_some_and(|text| !text.is_empty());
-                exists && first.first().is_some_and(|line| line.starts_with("@@"))
-            } else {
-                holds_diff(info, inner)
-            };
-            if written {
+            if writes_diff(path, info, inner, files) {
                 return Err(Invalid("a whole-file block holds a diff"));
             }
-            edits = true;
             beside.push(start..i);
             start = end + 1;
         } else if first.iter().take(2).any(|line| *line == SEARCH) {
-            edits = true;
             beside.push(start..i);
             start = end + 1;
         }
@@ -869,11 +1085,11 @@ pub fn rewrite<'a>(text: &'a str, files: &Files) -> Result<Cow<'a, str>, PatchEr
         let text = |i: usize| match lines[i] {
             line if !used.contains(&i) => line,
             line if is_header_line(line) => "--- a/file",
-            _ => "",
+            line => line,
         };
         holds_edit(&range.map(text).collect::<Vec<_>>(), files)
     };
-    if edits && beside.into_iter().any(lost) {
+    if beside.into_iter().any(lost) {
         return Err(Invalid("edits outside the patch"));
     }
     let Reply {

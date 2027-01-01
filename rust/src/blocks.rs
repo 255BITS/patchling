@@ -3,7 +3,7 @@
 //! indentation drift when there is no exact match.
 
 use crate::PatchError::{self, Invalid};
-use crate::{blank, rows, split, unified, Edit, Files, Mode, Row, Section, Work, SPACE};
+use crate::{blank, labels, rows, split, unified, Edit, Files, Mode, Row, Section, Work, SPACE};
 use std::borrow::Cow;
 use std::collections::HashSet;
 
@@ -146,6 +146,14 @@ fn skip_empty<'a, 'b>(mut lines: &'a [Row<'b>]) -> &'a [Row<'b>] {
 pub struct Block<'a> {
     search: Vec<Row<'a>>,
     replacement: Vec<Row<'a>>,
+}
+
+impl Block<'_> {
+    /// Whether it would fill a file with a diff.
+    pub fn writes_diff(&self, path: &str, files: &Files) -> bool {
+        let rows: Vec<_> = self.replacement.iter().map(|row| row.text).collect();
+        self.search.is_empty() && labels::writes_diff(path, "", &rows, files)
+    }
 }
 
 /// Split a reply into edits. Text around them is ignored, but a reply that

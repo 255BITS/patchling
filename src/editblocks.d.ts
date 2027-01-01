@@ -9,10 +9,11 @@ export function namesPath(text: any): any;
 export function labelName(line: string, lookup: (path: string) => string | undefined): string;
 export function infoTarget(info: any): any;
 /**
- * Whether a whole-file block would write a diff into a file. A patch file may hold one. But if it exists
+ * Whether a block for a whole file would write a diff into it. A patch file may hold one. But if it exists
  * and the block starts with a hunk, that can also be an edit of the patch file.
  * @param {string | undefined} original
  * @param {EditBlock} edit
+ * @returns {boolean}
  */
 export function writesDiff(original: string | undefined, { path, search, replacement, patch }: EditBlock): boolean;
 /**
@@ -68,6 +69,7 @@ export function applyEditBlocks(original: string, edits: EditBlock[]): string;
 export const SEARCH: "<<<<<<< SEARCH";
 export const REPLACE: ">>>>>>> REPLACE";
 export const FENCE: RegExp;
+export const EXTENSION: RegExp;
 export function isPatchFile(path: any): boolean;
 /**
  * A file that stays split across its blocks. Doing that once per block made many small edits to a
