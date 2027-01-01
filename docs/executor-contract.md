@@ -8,7 +8,8 @@ and a [differential test](https://github.com/255BITS/patchling/blob/main/benchma
 check this. A damaged patch that neither covers could still differ. Please report it.
 
 The functions shipped in JavaScript 0.3.6 and Python 0.9.9. The error codes, `PatchError` and
-the label rules came in JavaScript 0.3.7 and Python 0.9.10. See the
+the label rules came in JavaScript 0.3.7 and Python 0.9.10. Partial application, and the rules for
+a path above a diff, came in JavaScript 0.4.0, Python 0.10.0 and, without partial application, Rust 0.1.1. See the
 [changelog](https://github.com/255BITS/patchling/blob/main/CHANGELOG.md).
 
 ## Signatures
