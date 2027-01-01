@@ -12,16 +12,15 @@ export class MissingReplyError extends Error {}
 const amount = value => (Number.isFinite(value) && value >= 0 ? value : null);
 const listPrice = (price, input, output) => (input * price.input + output * price.output) / 1e6;
 
-/**
- * The most one request can cost. A token is at least one byte, so the byte count bounds the input.
- * The input is charged at the cache-write rate if that is higher. 20% covers routing surcharges.
- */
-export function ceilingUsd(price, messages, maxTokens) {
-  const bytes = Buffer.byteLength(JSON.stringify(messages)) + 1024;
-  return 1.2 * (bytes * Math.max(price.input, price.cacheWrite ?? 0) + maxTokens * price.output) / 1e6;
-}
+/** The most these tokens can cost: input at the cache-write rate if that is higher, and 20% for routing surcharges. */
+const highestPrice = (price, input, output) =>
+  1.2 * listPrice({ input: Math.max(price.input, price.cacheWrite ?? 0), output: price.output }, input, output);
 
-/** Money is reserved before a request and replaced by the real cost after it. An unknown cost stays reserved. */
+/** The most one request can cost. A token is at least one byte, so the byte count bounds the input. */
+export const ceilingUsd = (price, messages, maxTokens) =>
+  highestPrice(price, Buffer.byteLength(JSON.stringify(messages)) + 1024, maxTokens);
+
+/** Money is reserved before a request and replaced by its cost after it. Without a reply it stays reserved. */
 export function createBudget(maxUsd) {
   if (!Number.isFinite(maxUsd) || maxUsd <= 0) throw new BudgetError('Set a positive --max-usd.');
   let committed = 0;
@@ -34,9 +33,8 @@ export function createBudget(maxUsd) {
       }
       committed += usd;
       return actual => {
-        if (actual === null) return;
         committed += actual - usd;
-        if (actual > usd) throw new BudgetError(`A request cost $${actual.toFixed(4)}, more than its limit of $${usd.toFixed(4)}.`);
+        if (actual > usd) throw new BudgetError(`A request cost up to $${actual.toFixed(4)}, more than its limit of $${usd.toFixed(4)}.`);
       };
     },
   };
@@ -46,13 +44,21 @@ export function createBudget(maxUsd) {
 export const requestKey = ({ model, messages, maxTokens, temperature, reasoningEffort }) => createHash('sha256')
   .update(JSON.stringify([model, messages, maxTokens, temperature ?? null, reasoningEffort ?? null])).digest('hex');
 
-function readUsage(price, body) {
+/**
+ * Read the list price (`usd`), the charge (`billedUsd`) and the amount that counts against the cap (`countedUsd`).
+ * NanoGPT returns the charge in `usage.cost`, but not always. `x_nanogpt_pricing` can be a mere estimate.
+ */
+function readUsage(price, reservedUsd, body) {
   let data = null;
   try { data = JSON.parse(body); } catch { /* An error page has no usage. */ }
-  const input = amount(data?.usage?.prompt_tokens), output = amount(data?.usage?.completion_tokens);
-  const pricing = data?.x_nanogpt_pricing;
-  const billed = pricing?.currency === 'USD' ? amount(pricing.amount) : pricing?.paymentSource === 'USD' ? amount(pricing.cost) : null;
-  return { input, output, usd: input === null || output === null ? null : listPrice(price, input, output), billedUsd: billed };
+  const usage = data?.usage, pricing = data?.x_nanogpt_pricing;
+  const input = amount(usage?.prompt_tokens), output = amount(usage?.completion_tokens);
+  const usd = input === null || output === null ? null : listPrice(price, input, output) || null;
+  const billedUsd = (usage?.currency ?? 'USD') === 'USD' ? amount(usage?.cost) : null;
+  const estimate = pricing?.currency === 'USD' ? amount(pricing.amount) : pricing?.paymentSource === 'USD' ? amount(pricing.cost) : null;
+  // Without a charge the margin stays. Without token counts too, the whole reservation stays. Zero is not a count.
+  const least = billedUsd || (input > 0 && output > 0 ? highestPrice(price, input, output) : reservedUsd);
+  return { input, output, usd, billedUsd, countedUsd: Math.max(least, usd ?? 0, estimate ?? 0) };
 }
 
 /**
@@ -66,7 +72,8 @@ export function createClient({ prices, budget, apiKey, record, send = fetch }) {
     const price = Object.hasOwn(prices, options.model) ? prices[options.model] : null;
     if (!price) throw new BudgetError(`No published price for ${options.model}.`);
     if (!Number.isSafeInteger(options.maxTokens) || options.maxTokens < 1) throw new BudgetError('A request needs an output limit.');
-    const settle = budget.reserve(ceilingUsd(price, options.messages, options.maxTokens));
+    const reservedUsd = ceilingUsd(price, options.messages, options.maxTokens);
+    const settle = budget.reserve(reservedUsd);
     const call = { stage, status: null, input: null, output: null, usd: null, billedUsd: null, ms: null };
     calls.push(call);
     const started = performance.now();
@@ -75,14 +82,14 @@ export function createClient({ prices, budget, apiKey, record, send = fetch }) {
       maxRetries: 0, // A retry would be a second paid request.
       fetchImpl: async (url, init) => {
         const signal = AbortSignal.any([init.signal, AbortSignal.timeout(600_000)].filter(Boolean));
-        // Ask for token counts and for standard routing. Other routing settings of the account change the price.
+        // Ask for the charge, token counts and standard routing. Other routing settings of the account change the price.
         const sent = JSON.stringify({ ...JSON.parse(init.body), include_usage: true, provider: { sort: 'none' } });
         const response = await send(url, { ...init, body: sent, redirect: 'error', signal }, { task, stage });
         const body = (await response.text()).replaceAll(apiKey, '[key]');
-        Object.assign(call, readUsage(price, body), { status: response.status, ms: Math.round(performance.now() - started) });
-        record({ key: requestKey(options), task: task.id, model: options.model, ...call, body });
-        // List price and bill can differ. Count the higher one against the cap.
-        settle(call.usd === null && call.billedUsd === null ? null : Math.max(call.usd ?? 0, call.billedUsd ?? 0));
+        const { countedUsd, ...usage } = readUsage(price, reservedUsd, body);
+        Object.assign(call, usage, { status: response.status, ms: Math.round(performance.now() - started) });
+        record({ key: requestKey(options), task: task.id, model: options.model, ...call, countedUsd, body });
+        settle(countedUsd);
         return new Response(body, { status: response.status });
       },
     });
@@ -134,10 +141,9 @@ export function estimate(price, proofs, maxTokens) {
     const largest = tokens(Math.max(...sizes));
     input += tokens(promptBytes) + (largest + tokens(patchBytes)) / 4;
     output += 3000 + tokens(patchBytes) + (3000 + largest) / 4;
-    const rate = Math.max(price.input, price.cacheWrite ?? 0);
     const repairs = Object.entries(visibleBytes).flatMap(([path, size]) => Array(hunks[path]).fill(size + maxTokens + 2048));
     for (const bytes of [promptBytes, ...repairs]) {
-      worst += 1.2 * ((bytes + 1024) * rate + maxTokens * price.output) / 1e6;
+      worst += highestPrice(price, bytes + 1024, maxTokens);
     }
   }
   return { input: Math.round(input), output: Math.round(output), likelyUsd: listPrice(price, input, output), worstUsd: worst };

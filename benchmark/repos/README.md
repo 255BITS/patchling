@@ -88,7 +88,11 @@ These are estimates for all 12 tasks in all three modes, with list prices from t
 
 The likely cost is a guess, because no run has been measured. It assumes 81,000 input and 69,000 output tokens: 3 bytes per token, 3,000 reasoning tokens per request and one repair in a quarter of the tasks. The last column assumes a repair request for every hunk of the real change, one token per byte, 16,384 output tokens per request, cache-write rates and a 20% margin. A model that writes more hunks could cost more.
 
-`--max-usd` is the real limit. Before each request the runner reserves the most it can cost and stops if that would pass the cap. It never retries. A request with an unknown cost stays reserved in full. At the start it reads the current catalog and uses the higher of the two prices. The cap relies on the provider respecting `max_tokens`. If a request costs more than its limit, the run stops there.
+`--max-usd` is the real limit. Before each request the runner reserves the most it can cost and stops if that would pass the cap. It never retries. At the start it reads the current catalog and uses the higher of the two prices.
+
+After a reply it counts the charge that NanoGPT returns in `usage.cost`, or the list price or NanoGPT's own estimate if one of them is higher. The charge [can be missing](https://docs.nano-gpt.com/migrate-from-openrouter). Then the list price counts with the 20% margin. Without token counts the whole reservation stays. `replies.jsonl` has the amount as `countedUsd`.
+
+The cap relies on the provider respecting `max_tokens` and on surcharges of at most 20%. If a request costs more than its limit, the run stops there.
 
 ## Sandbox
 

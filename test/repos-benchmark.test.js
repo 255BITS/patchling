@@ -101,7 +101,7 @@ const prices = { 'some/model': { input: 1, output: 10 } };
 const messages = [{ role: 'user', content: 'x'.repeat(1000) }];
 const options = { model: 'some/model', messages, maxTokens: 1000 };
 const reply = (body = {}, status = 200) => Response.json({
-  choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }], usage: { prompt_tokens: 300, completion_tokens: 100 }, ...body,
+  choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }], usage: { prompt_tokens: 300, completion_tokens: 100, cost: 0.0013, currency: 'USD' }, ...body,
 }, { status });
 
 function client(maxUsd, send) {
@@ -127,6 +127,47 @@ test('the cap is enforced before a request and real costs replace reservations',
   const body = JSON.parse(init.body);
   assert.deepEqual([body.max_tokens, body.include_usage, body.provider], [1000, true, { sort: 'none' }]);
   assert.equal(init.redirect, 'error');
+});
+
+test('the exact charge counts against the cap, and a margin or the reservation without one', async () => {
+  const tokens = { prompt_tokens: 300, completion_tokens: 100 }, none = { prompt_tokens: 0, completion_tokens: 0 };
+  const list = 0.0013, margin = 1.2 * list, reserved = ceilingUsd(prices['some/model'], messages, 1000);
+  const estimate = amount => ({ x_nanogpt_pricing: { currency: 'USD', amount, cost: amount, isEstimate: true } });
+  for (const [name, body, expected] of [
+    ['a charge above list price', { usage: { ...tokens, cost: 0.0015, currency: 'USD' } }, 0.0015],
+    ['a lower estimate next to it', { usage: { ...tokens, cost: 0.0015, currency: 'USD' }, ...estimate(list) }, 0.0015],
+    ['a higher estimate next to it', { usage: { ...tokens, cost: 0.0015, currency: 'USD' }, ...estimate(0.002) }, 0.002],
+    ['a charge below list price', { usage: { ...tokens, cost: 0.001, currency: 'USD' } }, list],
+    ['a charge without a currency', { usage: { ...tokens, cost: 0.002 } }, 0.002],
+    ['a charge without tokens', { usage: { ...none, cost: 0.0015, currency: 'USD' } }, 0.0015],
+    ['no charge', { usage: tokens }, margin],
+    ['only an estimate', { usage: tokens, ...estimate(list) }, margin],
+    ['a charge in Nano', { usage: { ...tokens, cost: 0.0001, currency: 'XNO' } }, margin],
+    ['zero tokens and no charge', { usage: none }, reserved],
+    ['zero tokens and a charge of zero', { usage: { ...none, cost: 0, currency: 'USD' } }, reserved],
+    ['zero output tokens and no charge', { usage: { ...tokens, completion_tokens: 0 } }, reserved],
+    ['no usage', { usage: undefined }, reserved],
+  ]) {
+    const { ask, budget, replies } = client(1, async () => reply(body));
+    await ask();
+    for (const counted of [budget.committedUsd, replies[0].countedUsd]) {
+      assert.ok(Math.abs(counted - expected) < 1e-12, `${name}: ${counted} instead of ${expected}`);
+    }
+  }
+});
+
+test('real charges stay under the cap with the largest surcharge, whatever the replies report', async () => {
+  const cap = 0.2;
+  for (const report of [cost => ({ cost, currency: 'USD' }), () => ({}), () => ({ prompt_tokens: 0, completion_tokens: 0 })]) {
+    let charged = 0;
+    const { ask } = client(cap, async () => {
+      const cost = 1.2 * (300 * 1 + 1000 * 10) / 1e6;
+      charged += cost;
+      return reply({ usage: { prompt_tokens: 300, completion_tokens: 1000, ...report(cost) } });
+    });
+    await assert.rejects(async () => { for (let count = 0; count < 100; count++) await ask(); }, /The next request could cost/);
+    assert.ok(charged > cap / 2 && charged <= cap, `${charged} of ${cap}`);
+  }
 });
 
 test('unknown prices, missing limits and lost replies cannot lead to unbounded spending', async () => {
