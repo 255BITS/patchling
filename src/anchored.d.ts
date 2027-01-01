@@ -34,7 +34,56 @@ export function narrowSites<Site extends {
     label?: string;
     atEnd?: boolean;
 }, index: LineIndex): Site[];
+/**
+ * The whole result of a hunk can already be there and still hold its old rows.
+ * So can added rows without context above or below them. Then the match does not
+ * tell whether the file wants the added rows once more.
+ * @param {string[]} lines
+ * @param {Operation[]} ops
+ * @param {{start: number, end: number}} site
+ */
+export function repeated(lines: string[], ops: Operation[], { start, end }: {
+    start: number;
+    end: number;
+}): {
+    start: number;
+    end: any;
+}[];
+/** Whether the source allows comment gaps. Quote balance matters only once one is under consideration. */
+export function gapCheck(source: any, lines: any): () => any;
+/**
+ * The places that hold the old rows of a hunk, and those that hold its whole result. Without a
+ * line number its label and End of File flag narrow them. `mislabelled` tells that none is left.
+ * @param {LineIndex} index
+ * @param {Hunk} hunk
+ * @param {{unterminated: boolean, comments: (() => boolean) | null, indexed: boolean}} file
+ * @param {number} cursor sites from here on are preferred if there is no line number
+ * @returns {{hits: Span[], post: Span[], mislabelled?: boolean}}
+ */
+export function findSites(index: LineIndex, hunk: Hunk, { unterminated, comments, indexed }: {
+    unterminated: boolean;
+    comments: (() => boolean) | null;
+    indexed: boolean;
+}, cursor: number): {
+    hits: Span[];
+    post: Span[];
+    mislabelled?: boolean;
+};
+/**
+ * Say why the old rows of a hunk are nowhere in the file. The estimate is the closest place.
+ * @param {LineIndex} index
+ * @param {Operation[]} old
+ * @param {Partial<HunkDecision>} record
+ */
+export function diagnose(index: LineIndex, old: Operation[], record: Partial<HunkDecision>): {
+    estimate: {
+        start: any;
+        end: any;
+    };
+    gap: boolean;
+};
 /** @typedef {{ kind: string, text: string, noNewline?: boolean }} Operation */
+/** @typedef {{ start: number, end: number, ops?: Operation[] }} Span */
 /**
  * `bare` marks a header without line numbers. Its label and End of File flag can select a site.
  * @typedef {{ hint: number, ops: Operation[], ranges: number[][] | null, bare?: boolean, label?: string, atEnd?: boolean }} Hunk
@@ -49,7 +98,7 @@ export function narrowSites<Site extends {
 /**
  * A plan stages independently matched hunks. Without a plan the smart
  * caller gets all hunks or a refusal, never a partial replacement. It is also
- * refused a hunk whose line number and end-of-file marker name different copies.
+ * refused a hunk if only an end-of-file marker selects one of several copies.
  * @param {string} source
  * @param {string[]} lines
  * @param {Hunk[]} hunks
@@ -68,6 +117,11 @@ export type Operation = {
     kind: string;
     text: string;
     noNewline?: boolean;
+};
+export type Span = {
+    start: number;
+    end: number;
+    ops?: Operation[];
 };
 /**
  * `bare` marks a header without line numbers. Its label and End of File flag can select a site.

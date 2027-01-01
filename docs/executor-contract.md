@@ -64,6 +64,7 @@ and [Rust](https://github.com/255BITS/patchling/blob/main/rust/README.md#replay-
 - The input map is never changed. The result is a new map.
 - All or nothing. One refused edit refuses the whole patch.
 - Refuse rather than guess. Two possible places are an error, never a choice.
+- A reply that [stops too early or leaves text out](#incomplete-replies) is refused where that shows.
 - A patch of only whitespace changes nothing. Text without any edit is `invalid_patch`.
 - `code` is stable. Message text is not.
 
@@ -77,7 +78,7 @@ and [Rust](https://github.com/255BITS/patchling/blob/main/rust/README.md#replay-
 | Whole file | A [path line](#path-lines), then a code fence. It replaces the file with the text between the fences. |
 
 Text above the first patch header and ordinary text after a complete numbered
-hunk are ignored. So are mail signatures. Diff fences are unwrapped. A patch in a
+hunk are ignored. So are mail signatures. Diff fences are unwrapped. They have to be closed. A patch in a
 fence for another language, such as `` ```python ``, is an example, also inside another fence. An edit
 outside the fences, or two kinds of edit in one reply, is `invalid_patch`. So is
 a whole file above or below a patch, and a NUL character anywhere. One leading
@@ -127,7 +128,7 @@ backticks and `src/a.js:` are prose, and a fence below them is an example.**
 | Delete | The hunks must cover the whole file. Deleting a missing file is a no-op. `*** Delete File`, or `+++ /dev/null` without hunks or a `diff --git` line, deletes **without checking the content**. Below a `diff --git` line a deletion without hunks needs an empty file. |
 | Update | The file must be in the map, even for a hunk with only `+` rows. A hunk without `+` or `-` rows is `invalid_patch`. So is a header pair without a hunk, unless a `diff --git` line precedes it. |
 
-Counts in an update hunk [may be wrong](#where-a-hunk-ends). They must be exact
+Counts in an update hunk [may be wrong](#where-a-hunk-ends), unless the patch looks [cut off](#incomplete-replies). They must be exact
 in a deletion and in any section with a Git `index` line that holds hexadecimal hashes.
 
 In a unified diff without an `index` line, an added row that starts with `++`
@@ -142,6 +143,31 @@ unless the patch marks it with `\ No newline at end of file`.
 A patch whose lines end in LF, in a section with an `index` line, or a patch with
 mixed line endings treats a carriage return in a hunk as data. The endings must then match too.
 One at the end of a line above the first hunk is ignored.
+
+### Incomplete replies
+
+A model can reach its output limit in the middle of an edit, or write a comment in place of code.
+These are `invalid_patch`:
+
+- A patch in a code fence that is never closed.
+- A unified diff outside a fence whose last hunk is cut off. Wrong counts alone do not show that.
+  A model that miscounts the context misses the same number of old and new rows. So the last hunk is refused
+  only if all of this is true: its last row is a `+` or `-` row, no side has more rows than
+  the header says, and the two sides lack a different number of rows. It is also refused if it has no
+  `+` or `-` row at all and fewer rows than its header says. A hunk that fills a new or empty file (`-0,0`), a deletion
+  and an envelope are exempt. An envelope has its own end.
+- A whole-file block for a file with text if one of its lines is a comment that stands for the rest, such as
+  `// ... existing code ...`, `# rest of the file unchanged` or `<!-- ... -->`. Such a line starts
+  with a comment sign, followed by an ellipsis or by several words that only say that code is left out.
+  A bare `...` at the left margin counts too. Further in, it is a statement in Python.
+  A line that the file already has does not count.
+
+**A complete patch can look cut off.** One whose last hunk ends in a `+` or `-` row, with a header that
+counts one added row too many, has the same numbers as one that lost that row. It is refused too. A closed
+fence or an unchanged row below the change avoids that.
+
+**These are not noticed:** a patch cut off in the context below a change or between two hunks, changes lost in equal numbers, a new file cut off,
+a last row that lacks its end, and a whole file that leaves text out without saying so.
 
 ## Matching
 
@@ -304,31 +330,47 @@ These differ on purpose. Do not swap one for another without reading this.
 | Returns | `{ changed, files }` | `bool` | `Result<Files, PatchError>` |
 | Refusal | `changed: false` | `False` | `Err(PatchError)` |
 | Wrong counts | Accepted | Accepted | `invalid_patch` |
-| Wrong line number | Nearest match | Refused | Only match, else `ambiguous` |
+| Wrong line number | Only match, else refused | Refused | Only match, else `ambiguous` |
 | Smart | `smartapply(diff, files)` | `smartapply(diff, files)` | `smartapply(diff, &files)` |
-| Model call | **If no local match** | **If no local match** | Never |
+| Model call | **If no local match**, unless `localOnly` | **If no local match**, unless `local_only` | Never |
 
 - `changed: false` and `False` also mean that nothing had to change. Neither says why.
 - The strict functions accept an insertion placed only by its line number and exactly counted `++`
   rows. They skip neither comments nor applied hunks. A numbered hunk that matches at its number is
   accepted even if there are other copies, unless an [end-of-file marker](#matching) contradicts it.
+  If the old rows occur more than once and the number names none of these places, the strict functions
+  refuse the hunk. `smartapply` then asks the model, or refuses it with the anchored option below.
 - An end-of-file marker does not outweigh a line number or a label. If the old rows occur more than once, a
   hunk with a marker is refused unless its line number or label selects the copy at the end of the file.
   Without a line number, a correct marker on the last old or last added row selects that copy, unless the
-  label rules it out. In Rust only one on an old row does.
+  label rules it out. In Rust only one on an old row does. In `applyDiff` and `smartapply`, a marker on the last old
+  row also selects it if the file lacks a final line break and the line number names no copy.
 - If the old rows occur once, Rust refuses a wrong marker. The others ignore it.
 - A marker on the last old row of a file with a final line break is wrong. In JavaScript and Python the
   file then keeps that line break, even if the last added row is marked too. Only a marked pair with
   the same text, such as `-x` and `+x`, still removes it.
-- The strict functions and `smartapply` can add the lines again when an insertion is applied twice, for
-  example with context on only one side. With `anchoredContext: true` or `anchored_context=True` it is refused.
+- All of them refuse a hunk whose result [may already be there](#matching), as in rule 5, for example an
+  insertion with context on only one side that is applied twice. `smartapply` reports it as `ambiguous` and
+  makes no request, since a model cannot tell either. **An insertion without any old row is added again.**
+  So is an edit whose old rows occur a second time in the file, if they fit there.
+- The looser repairs of `smartapply` refuse two more kinds of hunk in the same way. In one, the whole result is in the
+  file but the old rows are not. In the other, several inserted rows are already between their context or beside it.
 - `smartapply` in JavaScript and Python tries looser local repairs, then sends
   the text to the configured provider, which can cost money. JavaScript calls are async.
   `anchoredContext: true` or `anchored_context=True` tries the anchored rules first.
   An ambiguous hunk is then refused. Other mismatches can still cause a model call.
-- With that option, a marked hunk is also `ambiguous` if the old rows are exactly at its line number but
-  the marker selects another copy. If they are not there, the marker decides as in
-  [rule 7](#matching). JavaScript then reports the status `adapted`, Python `clean`.
+- `localOnly: true` or `local_only=True` rules out a model call in these functions. What no local step can
+  place is refused as `no_match` or `ambiguous`.
+- The looser repairs accept stale context and names that the file has changed since. Each use of a name
+  counts on its own: `size`, `.size`, `size:`, `size=` and `"size"` can change or stay independently. An added row
+  takes a new name only if the old rows at that place show it for that use. If they do not settle the name or
+  the place, the model is asked. Its reply must then have the names that are settled.
+- The looser repairs never use the line number to choose a place. If it names another place that resembles the old rows,
+  the model is asked, since the rows that fit can be a copy.
+- With that option, an end-of-file marker on an added row does not select one of several copies. A hunk with one is
+  `ambiguous` if its line number does not name that copy. So is one whose marker on an old row contradicts
+  the copy at its line number. `applyAnchored` lets the marker decide, as in [rule 7](#matching).
+- `smartapply` refuses an edit with old rows for a file that is not in the map as `missing_file`, without a request.
 - Without that option, `smartapply` in JavaScript and Python returns the files unchanged for
   a reply without an edit. The portable functions refuse it.
 - `applyDiff` and `smartapply` in JavaScript, and both in Python, ignore a code fence without a path
@@ -336,6 +378,84 @@ These differ on purpose. Do not swap one for another without reading this.
 - All of them refuse an ignored fence that [looks like a file](#path-lines) if the reply has another edit.
 - `applyDiff` and `smartapply` in JavaScript, and `smartapply` in Python, accept an unusual path
   if the map already has that key. Paths into `.git` are always refused.
+
+### Apply what fits
+
+`applyPartial(diff, files, { accept })` in JavaScript and `apply_partial(diff, files, accept=...)` in
+Python apply each hunk that fits and report on every one. They never call a model or change the
+input map. Both give the same result. A
+[second fixture](https://github.com/255BITS/patchling/blob/main/test/fixtures/partial-patches.json)
+and the differential test check this.
+
+**Rust does not have this function**, since new features for Rust are paused. `plan_anchored` is the closest.
+
+The result has `files`, `hunks` and `refusedPatch` (`refused_patch` in Python).
+
+- `hunks` has one report for every edit of the reply, in its order, whatever its format. That includes edits
+  above the first file header, outside the code fences, without a `@@` line or for a missing file. A creation, a
+  deletion and a SEARCH or whole-file block count as one hunk, and so does a file section without one. The list
+  is empty only if the reply has no edit at all.
+- `refusedPatch` has the refused hunks as a patch for the returned files, with line numbers to match. Each keeps the
+  lines that name its file. Hunks that name no file come first, then those without a complete header.
+  An edit that was cut off stays cut off. An unreadable reply is returned as it is.
+- **Correct a refused hunk before you apply it again.** One that was outside the fences or that an earlier hunk ruled out
+  can fit without a correction.
+- If the map has only one file, a hunk that names no file belongs to it, unless the hunk only adds lines. A single
+  `--- a/x` or `+++ b/x` line, an `Index:` line, a path line such as `**x.js**` and the file of the edits above all count as a
+  name. If that is another file, the hunk is refused as `no_file_header`.
+- Hunks for a file are matched against its text before the section, and never change the same line. Each section sees the
+  result of the one before.
+- A hunk that repeats an earlier one of its section is `already_there`. An insertion next to another change is refused
+  as `maybe_already_there` if one of them holds all the lines that the other adds.
+- A hunk that changes nothing is `already_there` if the file has its lines. Its `line` is null. Otherwise it is refused.
+
+| Field of a report | Content |
+| --- | --- |
+| `path`, `index` | The file, or null if the reply does not name it. It can be a file that is not in the map. The number of the hunk for this path, from 1. |
+| `text` | The hunk as it stands in the reply |
+| `status` | `applied`, `already_there` or `refused` |
+| `method` | The loosest method that it needed. See below. |
+| `line` | Its first line in the returned file, or that of the hunk that it repeats |
+| `declared` | The line that its header names, moved along with the edits above it. Null without a number. |
+| `offset` | How far below the declared line it fitted. Negative if above. |
+| `places` | Every line where it could go |
+| `names` | Names rewritten in its added lines, as pairs of old and new |
+| `code`, `reason`, `message` | Why it was refused, or null. The message can change. |
+
+| `method` | What differs from the file |
+| --- | --- |
+| `exact` | Nothing except the line number. Always accepted. |
+| `whitespace` | Spaces and tabs |
+| `names` | Names that the file has changed since |
+| `context` | Unchanged lines. The removed lines are still there, apart from spacing and names. |
+| `line_number` | Nothing confirms the place of an insertion except its line number. Accepted only on request. |
+
+`accept` lists the methods to accept besides `exact`. The default is `whitespace`, `names` and `context`. If a hunk
+needs another one, its reason is `not_accepted`, and `method` and `places` tell what would have worked.
+
+The places come from the same rules as in `smartapply`, without the model. Some checks are stricter.
+An edit block and an insertion that only its line number can place are refused too if their lines may already be there.
+So is a file section without a hunk. A fence below a path line is no whole file if it holds a diff, unless the path
+ends in `.diff`, `.patch` or `.rej`. A byte order mark stays at the start of the file.
+
+The reasons are those of a [plan](#plans), except `prior_section`, and these:
+
+| `reason` | Meaning | Code |
+| --- | --- | --- |
+| `maybe_already_there` | The added lines may already be in the file | `ambiguous` |
+| `ambiguous_path` | The header can name two files of the map | `ambiguous` |
+| `unclear_names` | The file may have renamed a name that the added lines use | `no_match` |
+| `not_accepted` | It fits only with a method that the caller did not accept | `no_match` |
+| `malformed_hunk` | The hunk cannot be read | `invalid_patch` |
+| `no_hunk` | No hunk follows the file header | `invalid_patch` |
+| `cut_off` | The reply ends before the edit is complete | `invalid_patch` |
+| `no_file_header` | No complete header names the file, and the map does not settle it | `invalid_patch` |
+| `outside_fence` | The edit is outside the patch or its fences | `invalid_patch` |
+| `unsupported_section` | A broken file section, a rename, copy, link or binary patch, or a whole-file block that holds a diff | `invalid_patch` |
+| `unreadable_reply` | The reply mixes formats, or has an edit that is incomplete or has no usable form, such as an indented diff | `invalid_patch` |
+| `elided_file` | A whole-file block leaves out part of the file | `invalid_patch` |
+
+For `unsafe_path`, `missing_file`, `already_exists` and `incomplete_deletion` the reason is the same as the code.
 
 ## Parser details
 
@@ -461,6 +581,7 @@ Then add a row and change all three implementations together.
 | `P7`, `P14`, `P15` | Creations, sections without hunks, modes, epoch timestamps |
 | `P9`, `P10`, `P11` | ASCII blanks and digits, byte order marks, carriage returns |
 | `P16` | Rows that start with `++` |
+| `P17` | Replies that are cut off or leave text out |
 | `M1`, `M2` | End-of-file markers, labels and bare `@@` |
 | `M3`, `M4`, `M5` | Line numbers, insertions, comment gaps |
 | `M6`, `M7` | Several failures in one file, carriage return as data |

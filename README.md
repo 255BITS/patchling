@@ -43,6 +43,7 @@ Start with the first row. Move to the third if it refuses too many edits and you
 | **Preview.** Same rules, a reason for each hunk | `planAnchored(diff, files)` | `plan_anchored(diff, files)` | `plan_anchored(diff, &files)` |
 | **Recover more.** Offline, can edit the wrong place | `smartapply(diff, files, { apiKey: '' })` | `smartapply(diff, files, api_key="")` | No, see below |
 | **Ask a model** if there is no local match. Sends code and can cost money | `smartapply(diff, files)` with a key | `smartapply(diff, files)` with a key | No |
+| **Apply what fits.** Offline, reports on every hunk. After 0.3.7 and 0.9.10 | [`applyPartial(diff, files)`](#applypartialdifftext-files-opts---files-hunks-refusedpatch-) | `apply_partial(diff, files)` | No |
 | **Strict.** Offline, differs by language | `applyDiff(files, diff)` returns `{ changed, files }` | `apply_diff(directory, diff)` **writes to disk**, returns `bool` | `apply_diff(diff, &files)` returns `Result` |
 
 The first two rows give the same files or the same error code in all three languages. The [executor contract](docs/executor-contract.md) has the exact rules. Rust has a `smartapply(diff, &files)` too, but it is not a step up from `apply_anchored`. It needs exact row counts and repairs only one kind of stale context. Of the 200 recorded patches below it applied 68, against 83 for `apply_anchored`. It can edit the wrong place too.
@@ -367,6 +368,8 @@ Configuration comes from environment variables (Node) or `setEnv(...)` overrides
 
 The built-in client checks for a key before sending a request. Pass an empty `apiKey` to ignore a configured key for one call. This makes [`smartapply` local only](#local-only). In 0.3.3, a missing key can still send your prompt to the provider.
 
+In versions after 0.3.7, a key from the environment or `setEnv` goes only to the built-in client. Your own `callLlm` gets `apiKey` if you pass one, and so does the built-in `callLlm` with a `fetchImpl`.
+
 | Variable | Purpose | Default |
 | --- | --- | --- |
 | `PATCHLING_LLM_API_KEY` | NanoGPT API key (`sk-nano-…`) | — (required for live calls) |
@@ -499,7 +502,7 @@ const next = await smartapply(diff, files);
 - `opts.retries` controls extra attempts with exponential backoff (default 2) after timeouts, HTTP 5xx and billing-reservation errors. Patchling also retries HTTP 429.
 - HTTP 401, 402 or 403 stops new checks and sets `result.rejectedStatus`. Unchecked files are marked `failedOpen` and left uncached. Requests already in flight can finish.
 - `opts.onDecision` — called as each file finishes, in completion order. `result.decisions` stays in input order.
-- `opts.callLlm` — inject a mock client. When a file needs an uncached decision, the filter checks for a nonblank API key even with a mock. Pass a dummy `apiKey` in an offline test.
+- `opts.callLlm` — inject a mock client. When a file needs an uncached decision, the filter checks for a nonblank API key even with a mock. Pass a dummy `apiKey` in an offline test. The mock never gets a key from the environment.
 
 Each decision is `{ path, decision, reason, raw, tokens, promptTokens, completionTokens, cached, skippedReason, error, failedOpen }`.
 
@@ -578,15 +581,18 @@ The parser accepts Git-quoted UTF-8 paths, spaces, paired mnemonic prefixes, and
 - `opts.concurrency` — maximum files processed at once. Pass a positive integer. The default is 8.
 - `opts.onToken` — `(text, path) => void` streaming callback for LLM-resolved files. Files stream concurrently, so calls for different files interleave; use the `path` argument to demultiplex. Files applied by the deterministic fast path emit no tokens.
 - `opts.callLlmForApply` receives the hunk and its source excerpt when the fallback can locate the edit. Return the complete updated excerpt. The excerpt includes up to 60 lines on either side. If a location is ambiguous, the callback receives the original file and its full patch. `onToken` streams the model reply, and `smartapply` returns the assembled, checked file.
+- `opts.localOnly`, in versions after 0.3.7, never asks a model, even with a key or a client of your own. An edit that no local step can place fails with the code `no_match` or `ambiguous`. In `smartapplyDetailed` only its file fails.
 - `opts.forceLlm` sends the whole file directly to the model.
 
-A missing `---` before `a/path` can be recovered when `+++ b/path` and a hunk follow. Explicitly replacing an identifier wins over a reverse rename inferred from stale context. References outside the changed lines stay untouched. Run project checks before saving the result.
+A missing `---` before `a/path` can be recovered when `+++ b/path` and a hunk follow. If the file has renamed a name since the patch was made, added lines follow the new name, but only if the old lines at that place show it. Explicitly replacing an identifier wins over that. References outside the changed lines stay untouched. Run project checks before saving the result.
+
+These edits fail without a model request: one for a file that is not in `files` (`missing_file`), one whose added lines [may already be there](docs/executor-contract.md#matching) (`ambiguous`), and [a reply that stops in the middle of an edit](docs/executor-contract.md#incomplete-replies) or a whole file with a comment such as `// ... rest of the file unchanged ...` (`invalid_patch`).
 
 #### Local only
 
 `smartapply(diff, files, { apiKey: '' })` never sends a request, even if a key is configured. This is a supported mode since 0.3.4. It works in the browser and in Node, and `smartapplyDetailed` takes the same option.
 
-If an edit has no local match, `smartapply` throws an error that asks for a key, and your map stays as it was. `smartapplyDetailed` marks that file `failed` and keeps the others. Review files marked `adapted` first, since a local repair was needed and the edit may be in the wrong place. `clean` is not proof either. An edit that fits two places can be `clean` at the nearest one. A `callLlmForApply` function that you pass yourself is still called.
+If an edit has no local match, `smartapply` throws an error that asks for a key, and your map stays as it was. `smartapplyDetailed` marks that file `failed` and keeps the others. Review files marked `adapted` first, since a local repair was needed and the edit may be in the wrong place. `clean` is not proof either. An edit that fits two places can be `clean` at the nearest one. A `callLlmForApply` function that you pass yourself is still called. In versions after 0.3.7, `localOnly: true` also rules that out.
 
 **Aider edit blocks.** Pass a relative path on its own line, followed by a fenced SEARCH/REPLACE block or the complete file in a code fence. Wrap a path with spaces or [unusual characters](docs/executor-contract.md#path-lines) in backticks. `app/[id]/page.tsx` needs none.
 
@@ -693,7 +699,7 @@ selects one of several copies.
 
 `smartapply` and `smartapplyDetailed` also accept `{ anchoredContext: true }`
 for local recovery before model fallback. They can still send unresolved
-edits to a provider. See [Rust](rust/README.md#replay-a-saved-hunk-offline)
+edits to a provider unless you add `localOnly: true`. See [Rust](rust/README.md#replay-a-saved-hunk-offline)
 for the same offline matcher and the [Python CLI recovery guide](https://github.com/255BITS/patchling-py/blob/main/docs/recovery.md)
 for private checkpoints, diagnostics and validators.
 
@@ -724,6 +730,40 @@ is `[start, count]`. Here `Save` appears only in `staged.labels` and
 shifts the unresolved block down one row. After review, resolve the
 pending edit in the original input map and plan the same diff again.
 [All fields and reasons](docs/executor-contract.md#plans)
+
+### `applyPartial(diffText, files, opts?) → { files, hunks, refusedPatch }`
+
+Apply every hunk that fits and get a report on each one. It works offline and
+never changes `files`. Available in versions after 0.3.7.
+
+```js
+import { applyPartial } from 'patchling';
+
+const files = { 'game.js': 'let speed = 1;\nlet lives = 3;\n' };
+const reply = '--- a/game.js\n+++ b/game.js\n'
+  + '@@\n-let speed = 1;\n+let speed = 2;\n@@\n-let score = 0;\n+let score = 9;\n';
+const { files: updated, hunks, refusedPatch } = applyPartial(reply, files);
+console.log(updated['game.js'].split('\n')[0]); // let speed = 2;
+console.log(hunks.map(hunk => hunk.status));    // ['applied', 'refused']
+console.log(hunks[1].reason, hunks[1].message); // no_anchor No single place in the file looks like the old lines.
+if (refusedPatch) console.log(`These edits did not fit. Correct them:\n${refusedPatch}`);
+```
+
+| If a hunk does not fit | Use |
+| --- | --- |
+| Keep the others, and show the rest to a person or a model | `applyPartial` |
+| Change nothing and throw an error | `applyAnchored` |
+| Let a paid model repair it | `smartapply` |
+
+`hunks` is empty if the reply has no edit. `refusedPatch` holds the refused hunks
+as a patch for the returned files, or an empty string. `hunk.places` lists every line where a hunk could go, so you can
+let the user choose if there are several.
+
+`opts.accept` lists the ways in which a hunk may differ from the file. The default is
+`['whitespace', 'names', 'context']`. Use `['whitespace']` to accept only exact
+lines and other spacing, or `[]` for exact lines only. Add `'line_number'` for
+inserted lines that only their line number can place.
+[All fields, methods and reasons](docs/executor-contract.md#apply-what-fits)
 
 ### `PatchError`
 

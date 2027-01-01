@@ -125,6 +125,13 @@ const LOADS = {
     const diff = `${HEADER}@@\n ${'ax'.repeat(n / 2)}\n-old\n+new\n`;
     return async () => assert.equal((await smart(diff, `${'ya'.repeat(n / 2)}\nold\n`)).result.status, 'adapted');
   }],
+  'a reply that scatters the added rows': [250, n => {
+    const source = rows(n, i => `call(ctx, v${i})`), added = rows(n, i => `use(ctx, v${i})`);
+    const quoted = source.map((line, i) => ' ' + (i < n - 3 ? line : 'stale' + i));
+    const diff = `${HEADER}@@ -1,${n} +1,${2 * n} @@\n${join([...quoted, ...added.map(line => '+' + line)])}`;
+    const reply = join(source.flatMap((line, i) => [added[i], line]));
+    return async () => assert.equal((await smart(diff, join(source), {}, reply)).calls.length, 1);
+  }],
   'reasoning without an end': [400, n => {
     const text = '> Reasoning\n'.repeat(n) + 'Reasoned\n'.repeat(n);
     return () => {

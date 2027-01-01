@@ -258,13 +258,43 @@ fn trailing(lines: &[&str]) -> Option<usize> {
     (!lines[..end].iter().any(payload)).then_some(end)
 }
 
+// Counts alone do not show that a reply stops in the middle of an edit, since
+// models miscount often. But then they miss the same number of old and new rows,
+// because the context is wrong. Lost changes make these numbers differ, or leave
+// only context. A hunk for a new or empty file (`-0,0`) has no old rows to
+// compare. A deletion has to match the whole file.
+fn cut_off(patch: &Patch<'_>) -> bool {
+    let Some(hunk) = patch
+        .hunks
+        .last()
+        .filter(|_| patch.change != Change::Delete)
+    else {
+        return false;
+    };
+    let Some([[_, old], [_, new]]) = hunk.ranges.filter(|[old, _]| *old != [0, 0]) else {
+        return false;
+    };
+    let missing = |count: usize, other: char| {
+        count.checked_sub(hunk.ops.iter().filter(|op| op.kind != other).count())
+    };
+    let Some((old, new)) = missing(old, '+').zip(missing(new, '-')) else {
+        return false;
+    };
+    match hunk.ops.last() {
+        Some(last) if hunk.ops.iter().any(|op| op.kind != ' ') => last.kind != ' ' && old != new,
+        _ => old + new > 0,
+    }
+}
+
 /// Parse a patch. The line endings of all of `reply`, which contains it, decide
-/// whether a carriage return belongs to a line ending.
+/// whether a carriage return belongs to a line ending. Nothing marks the end of an
+/// `open` patch, so that the rest can be missing.
 pub fn parse<'a>(
     text: &'a str,
     reply: &str,
     files: &Files,
     mode: Mode,
+    open: bool,
 ) -> Result<Vec<Section<'a>>, PatchError> {
     let count = |end: &str| reply.matches(end).count();
     let cr = count("\n") == 0 && count("\r") > 0;
@@ -290,6 +320,11 @@ pub fn parse<'a>(
     let mut sections = Vec::new();
     while !input.is_empty() {
         sections.push(section(&mut input, files, mode, logical)?);
+    }
+    if let Some(Edit::Unified(last)) = sections.last().map(|section| &section.edit) {
+        if open && cut_off(last) {
+            return Err(Invalid("truncated patch"));
+        }
     }
     Ok(sections)
 }
@@ -1217,6 +1252,11 @@ fn replay(
         };
         if ended && start != cursor {
             return Err(Invalid("content after end-of-file marker"));
+        }
+        // The anchored plan has checked this.
+        let old = hunk.ops.iter().filter(|op| op.kind != '+').count();
+        if !anchored && old > 0 && anchored::repeated(&hunk.ops, &source, [start, old]).is_some() {
+            return Err(PatchError::Ambiguous(path.to_owned()));
         }
         append(&mut result, &source[cursor..start]);
         cursor = start;

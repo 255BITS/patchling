@@ -117,10 +117,15 @@ export function narrowSites(sites, { label, atEnd }, index) {
   return below.length > 1 ? below : [];
 }
 
-// The whole result of a hunk can already be there and still hold its old rows.
-// So can added rows without context above or below them. Then the match does not
-// tell whether the file wants the added rows once more.
-function repeated(lines, ops, { start, end }) {
+/**
+ * The whole result of a hunk can already be there and still hold its old rows.
+ * So can added rows without context above or below them. Then the match does not
+ * tell whether the file wants the added rows once more.
+ * @param {string[]} lines
+ * @param {Operation[]} ops
+ * @param {{start: number, end: number}} site
+ */
+export function repeated(lines, ops, { start, end }) {
   const isOld = op => op.kind !== 'add';
   const text = rows => rows.map(op => op.text);
   const next = text(ops.filter(op => op.kind !== 'del'));
@@ -139,12 +144,78 @@ function repeated(lines, ops, { start, end }) {
   return from < start || to > end ? [{ start: from, end: to }] : [];
 }
 
-// The copy that the line number names, if an end-of-file marker selected another one.
+// Another copy of the old rows, if an end-of-file marker selected one that the line
+// number does not name. A marker on the last old row is verified. So it gives way
+// only to the copy that the line number names.
 function disputed(lines, { ops, ranges }, start, cursor) {
-  const named = ranges?.[0][0] - 1;
-  if (!(named >= cursor) || named === start || !ops.some(op => op.noNewline)) return [];
   const old = ops.filter(op => op.kind !== 'add');
-  return old.every((op, i) => lines[named + i] === op.text) ? [{ start: named, end: named + old.length }] : [];
+  if (!ranges || !old.length || ranges[0][0] - 1 === start || !ops.some(op => op.noNewline)) return [];
+  for (const at of blockSites(lines, old.map(op => op.text), cursor)) {
+    if (at !== start && (at === ranges[0][0] - 1 || !old.at(-1).noNewline)) return [{ start: at, end: at + old.length }];
+  }
+  return [];
+}
+
+/** Whether the source allows comment gaps. Quote balance matters only once one is under consideration. */
+export function gapCheck(source, lines) {
+  let plain;
+  return () => plain ??= plainSource(source, lines);
+}
+
+/**
+ * The places that hold the old rows of a hunk, and those that hold its whole result. Without a
+ * line number its label and End of File flag narrow them. `mislabelled` tells that none is left.
+ * @param {LineIndex} index
+ * @param {Hunk} hunk
+ * @param {{unterminated: boolean, comments: (() => boolean) | null, indexed: boolean}} file
+ * @param {number} cursor sites from here on are preferred if there is no line number
+ * @returns {{hits: Span[], post: Span[], mislabelled?: boolean}}
+ */
+export function findSites(index, hunk, { unterminated, comments, indexed }, cursor) {
+  const { lines } = index;
+  const { ops, bare } = hunk;
+  const old = ops.filter(o => o.kind !== 'add');
+  const next = ops.filter(o => o.kind !== 'del');
+  const limit = bare ? Infinity : 2;
+  // A long block in a repetitive file also needs the index.
+  const lookup = indexed || old.length >= 32 ? index : null;
+  const hits = spans(lines, ops, unterminated, comments, lookup, limit);
+  let post = [];
+  if ([ops[0], ops.at(-1)].every(o => o.kind === 'context' && trim(o.text))
+      && (next.some(o => o.kind === 'add' && trim(o.text)) || !ops.some(o => o.kind === 'add'))
+      && (old.length !== next.length || old.some((o, i) => o.text !== next[i].text
+        || !!o.noNewline !== !!next[i].noNewline))) {
+    post = spans(lines, next.map(o => ({ ...o, kind: 'context' })), unterminated, null, lookup, limit);
+  }
+  if (!bare) return { hits, post };
+  const before = hits.map(hit => ({ ...hit, ...changedRows(hit.ops, hit) }));
+  const after = post.map(site => ({ ...site, ...changedRows(ops, site, true) }));
+  const sites = [...before, ...after];
+  const ahead = sites.filter(site => site.start >= cursor);
+  const kept = new Set(narrowSites(ahead.length ? ahead : sites, hunk, index));
+  const chosen = side => side.filter(site => kept.has(site)).slice(0, 2);
+  return { hits: chosen(before), post: chosen(after), mislabelled: sites.length > 0 && !kept.size };
+}
+
+/**
+ * Say why the old rows of a hunk are nowhere in the file. The estimate is the closest place.
+ * @param {LineIndex} index
+ * @param {Operation[]} old
+ * @param {Partial<HunkDecision>} record
+ */
+export function diagnose(index, old, record) {
+  // Matching only changed lines must not bypass a refused gap. A loose
+  // subsequence can veto a smart match, never authorize an edit.
+  let from = 0, gap = false;
+  for (const [i, op] of old.entries()) {
+    const pos = index.lines.indexOf(op.text, from);
+    if (pos < 0) { gap = false; break; }
+    if (i && pos > from) gap = true;
+    from = pos + 1;
+  }
+  const estimate = explain(index, old, record);
+  if (record.reason !== 'newline_mismatch' && gap) record.reason = 'unverified_gap';
+  return { estimate, gap };
 }
 
 // Votes locate a diagnostic only. They can never authorize an edit.
@@ -186,6 +257,7 @@ function explain(source, old, record) {
 }
 
 /** @typedef {{ kind: string, text: string, noNewline?: boolean }} Operation */
+/** @typedef {{ start: number, end: number, ops?: Operation[] }} Span */
 /**
  * `bare` marks a header without line numbers. Its label and End of File flag can select a site.
  * @typedef {{ hint: number, ops: Operation[], ranges: number[][] | null, bare?: boolean, label?: string, atEnd?: boolean }} Hunk
@@ -200,7 +272,7 @@ function explain(source, old, record) {
 /**
  * A plan stages independently matched hunks. Without a plan the smart
  * caller gets all hunks or a refusal, never a partial replacement. It is also
- * refused a hunk whose line number and end-of-file marker name different copies.
+ * refused a hunk if only an end-of-file marker selects one of several copies.
  * @param {string} source
  * @param {string[]} lines
  * @param {Hunk[]} hunks
@@ -210,9 +282,7 @@ function explain(source, old, record) {
  * @returns {Hunk[] | null}
  */
 export function anchorHunks(source, lines, hunks, unterminated, literal, plan) {
-  // Quote balance matters only once a comment gap is under consideration.
-  let plain;
-  const comments = literal ? null : () => plain ??= plainSource(source, lines);
+  const file = { unterminated, comments: literal ? null : gapCheck(source, lines), indexed: worthIndexing(hunks) };
   const index = new LineIndex(lines);
   let cursor = 0, shift = 0, missing = false;
   const checked = [];
@@ -238,34 +308,15 @@ export function anchorHunks(source, lines, hunks, unterminated, literal, plan) {
     if (!old.length && checked.at(-1)?.ops.some(op => op.noNewline && op.kind !== 'del')) {
       throw new PatchError('Content after the end-of-file marker', { hunk: number + 1 });
     }
-    const limit = bare ? Infinity : 2;
-    // A long block in a repetitive file also needs the index.
-    const lookup = worthIndexing(hunks) || old.length >= 32 ? index : null;
-    let hits = old.length ? spans(lines, ops, unterminated, comments, lookup, limit)
-      : [{ start: lines.length, end: lines.length, ops }];
-    let post = [];
-    if ([ops[0], ops.at(-1)].every(o => o.kind === 'context' && trim(o.text))
-        && (next.some(o => o.kind === 'add' && trim(o.text)) || !ops.some(o => o.kind === 'add'))
-        && (old.length !== next.length || old.some((o, i) => o.text !== next[i].text
-          || !!o.noNewline !== !!next[i].noNewline))) {
-      post = spans(lines, next.map(o => ({ ...o, kind: 'context' })), unterminated, null, lookup, limit);
-    }
-    if (bare && old.length) {
-      hits = hits.map(hit => ({ ...hit, ...changedRows(hit.ops, hit) }));
-      post = post.map(site => ({ ...site, ...changedRows(ops, site, true) }));
-      const sites = [...hits, ...post];
-      const ahead = sites.filter(site => site.start >= cursor);
-      const kept = new Set(narrowSites(ahead.length ? ahead : sites, hunk, index));
-      if (sites.length && !kept.size) {
-        if (!plan) {
-          throw new PatchError('The hunk label rules out every match', { code: 'no_match', reason: 'label_mismatch', hunk: number + 1 });
-        }
-        record.reason = 'label_mismatch';
-        continue;
+    const { hits, mislabelled, ...found } = old.length ? findSites(index, hunk, file, cursor)
+      : { hits: [{ start: lines.length, end: lines.length, ops }], post: [] };
+    let { post } = found;
+    if (mislabelled) {
+      if (!plan) {
+        throw new PatchError('The hunk label rules out every match', { code: 'no_match', reason: 'label_mismatch', hunk: number + 1 });
       }
-      const chosen = side => side.filter(site => kept.has(site)).slice(0, 2);
-      hits = chosen(hits);
-      post = chosen(post);
+      record.reason = 'label_mismatch';
+      continue;
     }
     if (old.length && hits.length === 1 && !post.length) post = repeated(lines, ops, hits[0]);
     const sites = [...hits, ...post];
@@ -278,17 +329,7 @@ export function anchorHunks(source, lines, hunks, unterminated, literal, plan) {
     }
     let match = hits[0] ?? post[0];
     if (!hits.length && !post.length) {
-      // Matching only changed lines must not bypass a refused gap. A loose
-      // subsequence can veto a smart match, never authorize an edit.
-      let from = 0, gap = false;
-      for (const [index, op] of old.entries()) {
-        const pos = lines.indexOf(op.text, from);
-        if (pos < 0) { gap = false; break; }
-        if (index && pos > from) gap = true;
-        from = pos + 1;
-      }
-      const estimate = explain(index, old, record);
-      if (record.reason !== 'newline_mismatch' && gap) record.reason = 'unverified_gap';
+      const { estimate, gap } = diagnose(index, old, record);
       if (!plan) {
         if (gap || record.reason === 'newline_mismatch') {
           throw new PatchError('Unverified gap or EOF marker', { code: 'no_match', reason: record.reason, hunk: number + 1 });

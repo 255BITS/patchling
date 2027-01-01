@@ -47,7 +47,6 @@ test('detailed apply keeps each success and reports failures in diff order', asy
   const { files: updated, results } = await smartapplyDetailed(diff, files, {
     callLlmForApply: async path => {
       if (path === 'broken.py') throw new Error('provider unavailable');
-      if (path === 'missing.py') throw new Error('out of quota');
       assert.equal(path, 'model.py');
       return 'def f():\n    print("new")';
     },
@@ -58,7 +57,7 @@ test('detailed apply keeps each success and reports failures in diff order', asy
     { path: 'svc.py', status: 'adapted', error: null },
     { path: 'created', status: 'clean', error: null },
     { path: 'obsolete', status: 'deleted', error: null },
-    { path: 'missing.py', status: 'failed', error: 'out of quota' },
+    { path: 'missing.py', status: 'failed', error: 'missing.py: Missing file', code: 'missing_file' },
   ]);
   assert.deepEqual(updated, {
     'broken.py': files['broken.py'],
@@ -82,7 +81,7 @@ test('legacy smartapply still rejects before other files have settled', async ()
   let finish;
   const waiting = new Promise(resolve => { finish = resolve; });
   try {
-    await assert.rejects(smartapply(diff, {}, {
+    await assert.rejects(smartapply(diff, { slow: 'text\n', failed: 'text\n' }, {
       callLlmForApply: async path => {
         if (path === 'slow') return waiting;
         throw failure;

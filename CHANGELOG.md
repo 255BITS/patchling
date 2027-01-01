@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- **Added `applyPartial(diff, files)`, which applies each hunk that fits and reports on every one.** It works offline. A report has the status, the method, the line, the distance from the declared line, other possible places, rewritten names and a stable reason. Every edit in the reply has a report, also outside the code fences. One that names another file is never applied to the only file of the map. The refused hunks come back as a patch, ready for a model or a person. `accept` selects the methods, for example `['whitespace']`. Python has the same function as `apply_partial`. [When to use it](README.md#which-function-to-call)
+- `smartapply` and `smartapplyDetailed` accept `localOnly: true`, which never asks a model. An edit that no local step can place is refused as `no_match` or `ambiguous`.
+- **A key from the environment or `setEnv` is no longer passed to a client of your own.** `callLlm` in `generateDiff`, `filterRelevant`, `callLlmForDiff` and `callLlmForApply` gets `apiKey` only if you pass one. The exported `callLlm` now looks up `PATCHLING_LLM_API_KEY` itself, so a wrapper around it keeps working, unless it sets `fetchImpl`. Then pass the key yourself.
+- **`applyDiff` and `smartapply` refuse edits that they used to report as applied:**
+  - A hunk whose old lines occur more than once if its line number names none of these places. It used to edit the nearest one. `smartapply` asks the model, which can cost money, or refuses with `anchoredContext`.
+  - An insertion that is already there, for example with context on one side only, or on both sides where the file still fits the hunk. It used to be added again. `smartapply` reports `ambiguous` and makes no request, also for a replacement whose result is already there. Rust's `apply_diff` and `smartapply` refuse an insertion with context on one side too. An insertion without any unchanged line is still added again.
+- **All functions in JavaScript, Python and Rust refuse [incomplete replies](docs/executor-contract.md#incomplete-replies) as `invalid_patch`:**
+  - A patch that stops in the middle of an edit: a diff fence that is never closed, or a last hunk that has no change left, or that ends in a `+` or `-` line and does not lack the same number of old and new lines. Most miscounted patches still apply. One is refused if its last hunk ends in a `+` or `-` line and its header counts one added line too many.
+  - A whole-file block for an existing file with a line in place of code, such as `// ... rest of the file unchanged ...`, `// existing imports` or a bare `...`. It used to replace the file.
+- `smartapply` follows a renamed name only if the old lines at that place show it. It looks at each use on its own, so a key, a keyword argument or a property can keep the old name. One stale context line no longer renames correct new lines, and an insertion below a renamed line no longer lands above it. More edits of renamed code apply without a model. If the lines do not settle a name, the model is asked.
+- `smartapply` accepts a model reply that follows a renamed name, and refuses one with the old name where the file settles the new one.
+- `smartapply` asks the model if the line number names another place that resembles the old lines. It used to edit the copy that fits.
+- `smartapply` reports `missing_file` for an edit of a file that is not in the map. It used to ask the model.
+- With `anchoredContext`, an end-of-file marker on an added line no longer selects the last of several copies.
+- `node benchmark/stale.js` applies edits to code that has changed since and counts right, refused and wrong results. CI fails if more go wrong.
+- `benchmark/differential.py` also compares `smartapply` in JavaScript and Python on the generated patches, which now include edits of renamed and copied code.
 - The Rust crate is on [crates.io](https://crates.io/crates/patchling). Install it with `cargo add patchling`.
 - The README, patchling.app and the package description now lead with offline patch application and a [comparison with alternatives](docs/alternatives.md). `smartapply` with an empty `apiKey` is documented as a supported local mode.
 - Added a [real repository benchmark](benchmark/repos/README.md): 12 tasks scored by each project's own tests in a container.

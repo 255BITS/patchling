@@ -116,7 +116,7 @@ export function reconnectOpenAIDiff(responseId: string, opts: {
  *   include prose around the ```diff block); the resolved value is still the
  *   extracted diff.
  * @param {AbortSignal} [opts.signal] cancels the operation
- * @param {Function} [opts.callLlm]  injectable LLM client (for testing)
+ * @param {Function} [opts.callLlm]  a client of your own. It gets `apiKey` only if you pass one.
  * @param {(usage: { promptTokens: number, completionTokens: number,
  *   totalTokens: number }) => void} [opts.onUsage]  optional callback invoked
  *   with token usage after the LLM call completes, so callers can surface
@@ -167,7 +167,7 @@ export function generateDiff(environment: string, goal: string, opts?: {
  *   the raw model output — `<think>` blocks are only stripped from the final
  *   result by {@link callLlmForApplyWithThink}.
  * @param {AbortSignal} [opts.signal] cancels the operation
- * @param {Function} [opts.callLlm] injectable LLM client (for testing)
+ * @param {Function} [opts.callLlm] a client of your own. It gets `apiKey` only if you pass one.
  * @returns {Promise<string>}
  */
 export function callLlmForApply(filePath: string, originalContent: string, fileDiff: string, model: string, opts?: {
@@ -203,7 +203,8 @@ export function callLlmForApplyWithThink(filePath: string, originalContent: stri
  * whose patch does not apply cleanly fall back to AI-powered conflict
  * resolution. A uniquely located hunk sends its neighborhood (up to 60 extra
  * lines on each side). Ambiguous locations use the full file. Set `opts.forceLlm`
- * to skip the deterministic fast path and send every full file to the LLM.
+ * to skip the deterministic fast path and send every full file to the LLM, or
+ * `opts.localOnly` to work offline and refuse what does not fit.
  *
  * As in Python, a model rewrite that changes lines outside the diff or
  * collapses a nonblank file causes an immediate SmartApplyError. This
@@ -218,6 +219,8 @@ export function callLlmForApplyWithThink(filePath: string, originalContent: stri
  * @param {number} [opts.maxTokens]
  * @param {string | null} [opts.reasoningEffort] Effort for model-assisted repairs only
  * @param {boolean} [opts.forceLlm] skip the deterministic fast path
+ * @param {boolean} [opts.localOnly] never ask a model. An edit that no local step can place is refused
+ *   as `no_match` or `ambiguous`. Neither a provider nor `callLlmForApply` gets a request.
  * @param {boolean} [opts.anchoredContext] try unique comment gaps and complete postimages before repair
  * @param {(text: string, path: string) => void} [opts.onToken] stream
  *   callback for LLM-resolved files. Files are processed concurrently, so
@@ -238,6 +241,7 @@ export function smartapply(diffText: string, files: Record<string, string>, opts
     maxTokens?: number;
     reasoningEffort?: string | null;
     forceLlm?: boolean;
+    localOnly?: boolean;
     anchoredContext?: boolean;
     onToken?: (text: string, path: string) => void;
     concurrency?: number;

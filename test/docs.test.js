@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as patchling from '../src/index.js';
 import fixture from './fixtures/executor-contract.json' with { type: 'json' };
+import partial from './fixtures/partial-patches.json' with { type: 'json' };
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const read = path => readFileSync(join(root, path), 'utf8');
@@ -117,6 +118,10 @@ test('the contract page lists every code and hunk reason', () => {
       reasons.add(error.reason);
     }
   }
+  for (const { hunks } of partial.cases) {
+    for (const { code, reason } of hunks) if (reason !== code) reasons.add(reason);
+  }
+  reasons.delete(undefined);
   reasons.delete(null);
   assert.ok(codes.size && reasons.size);
   for (const name of [...codes, ...reasons]) assert.ok(page.includes(`| \`${name}\` |`), name);

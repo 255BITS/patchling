@@ -216,11 +216,14 @@ test('M1 no end-of-file marker outweighs a line number that names a copy', async
         { files: { x: expected }, results: [{ path: 'x', status: 'clean', error: null }] });
     }
   }
-  // Line 1 is no copy. The anchored rules then decide, and the status tells that the edit moved.
+  // Line 1 is no copy. A marker on an added row cannot settle that, since nothing confirms it.
   const files = { x: text + '\n' };
-  assert.deepEqual(await smartapplyDetailed(at(1, 'new'), files, anchored),
-    { files: { x: '[a]\nold\n[b]\nnew' }, results: [{ path: 'x', status: 'adapted', error: null }] });
+  await assert.rejects(smartapply(at(1, 'new'), files, anchored), refusal('ambiguous', 'x'));
   await assert.rejects(smartapply(at(1, 'new'), files, noModel), /unexpected model request/);
+  assert.deepEqual(applyAnchored(at(1, 'new'), files), { x: '[a]\nold\n[b]\nnew' });
+  // A marker on the last old row fits only a file without a final line break.
+  assert.deepEqual(await smartapplyDetailed(at(1, 'old'), { x: text }, anchored),
+    { files: { x: text.replace(/old$/, 'new') + '\n' }, results: [{ path: 'x', status: 'clean', error: null }] });
   const gap = await smartapplyDetailed('--- a/x\n+++ b/x\n@@ -1,5 +1,5 @@\n one\n two\n three\n-old\n+new\n four\n',
     { x: 'one\ntwo\n// A note.\nthree\nold\nfour\n' }, anchored);
   assert.equal(gap.results[0].status, 'adapted');

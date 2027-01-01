@@ -287,7 +287,15 @@ fn run<'a>(
                     unified::apply(patch, path, &mut updated, mode, trace.as_deref_mut())?
                 }
                 Edit::Search(blocks) => blocks::apply(path, blocks, &mut updated)?,
-                Edit::Whole(text) => updated.insert(path, (*text).to_owned()),
+                Edit::Whole(text) => {
+                    let original = updated.get(path).unwrap_or_default();
+                    if !original.is_empty() && blocks::elides_file(original, text) {
+                        return Err(PatchError::Invalid(
+                            "whole-file block leaves out part of the file",
+                        ));
+                    }
+                    updated.insert(path, (*text).to_owned());
+                }
             }
         }
         if let Some(error) = trace

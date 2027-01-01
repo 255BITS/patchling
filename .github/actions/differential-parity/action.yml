@@ -33,6 +33,12 @@ runs:
         cmp js/test/fixtures/anchored-recovery.json python/tests/fixtures/anchored-recovery.json
         node --import ./js/test/setup.js --test js/test/anchored-recovery.test.js
         python -m pytest -q python/tests/test_anchored_recovery.py
+    - name: Check partial application on both checkouts
+      shell: bash
+      run: |
+        cmp js/test/fixtures/partial-patches.json python/tests/fixtures/partial-patches.json
+        node --import ./js/test/setup.js --test js/test/partial.test.js
+        python -m pytest -q python/tests/test_partial.py
     - name: Run the prompt and relevance contracts in JS and Python
       shell: bash
       run: |

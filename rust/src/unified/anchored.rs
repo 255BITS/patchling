@@ -245,7 +245,7 @@ fn sites<'a>(ops: &[Op<'a>], source: &Source<'a>, gaps: bool, limit: usize) -> V
 // The whole result of a hunk can already be there and still hold its old rows.
 // So can added rows without context above or below them. Then the match does not
 // tell whether the file wants the added rows once more.
-fn repeated(
+pub(super) fn repeated(
     ops: &[Op<'_>],
     source: &Source<'_>,
     [start, length]: [usize; 2],

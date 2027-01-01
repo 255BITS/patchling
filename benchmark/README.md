@@ -32,9 +32,28 @@ node benchmark/run.js --smart
 node benchmark/run.js --smart --reviewed
 ```
 
+## Edits of code that has changed
+
+`node benchmark/stale.js` takes files from the [recorded corpus](rescued/README.md), writes a small diff for each, and then changes the file as other work would. The script makes both changes, so it knows the right result. It calls no model. An edit that `smartapply` would send to one counts as refused. `applyPartial` gives the same wrong results as `smartapply`, and finds 301 of the repeated insertions and 31 more of the damaged diffs right. Each row has 1,500 cases:
+
+| Case | `applyDiff` right | refused | wrong | `smartapply` right | refused | wrong | wrong in 0.3.7, each |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Other edits near the target | 572 | 921 | 7 | 1,314 | 172 | 14 | 7 and 42 |
+| A name in the patch was renamed | 0 | 1,497 | 3 | 1,025 | 469 | 6 | 4 and 114 |
+| The same, but a key, a property or a string keeps the old name | 0 | 1,500 | 0 | 1,035 | 465 | 0 | 1 and 276 |
+| Other edits and a rename | 1 | 1,495 | 4 | 895 | 599 | 6 | 5 and 140 |
+| The row to edit has changed (must be refused) | 0 | 1,489 | 11 | 0 | 1,429 | 71 | 22 and 138 |
+| Old lines occur twice, half of the line numbers name neither | 714 | 786 | 0 | 714 | 786 | 0 | 786 and 786 |
+| The insertion is already there, with context on one side or both | 0 | 1,498 | 2 | 0 | 1,498 | 2 | 847 and 1,448 |
+| The diff stops in its last hunk | 323 | 1,152 | 25 | 323 | 1,152 | 25 | 490 and 1,052 |
+
+**CI fails if a row has more wrong results than now.** The limits are in [stale.js](stale.js). If a change earns a lower limit, lower it. `--cases N` and `--seed N` try other cases, and `--show drift` prints the wrong results of one row.
+
+Nearly all wrong results that remain have one cause: the old lines changed, and the same old lines also occur elsewhere in the file. The edit then fits the wrong place exactly. In the last row, the diff lost as many old lines as new lines, which looks like a plain miscount. The files are small exercises that repeat themselves often, so the rates say nothing about a typical project.
+
 ## Reproduce the cross-language checks
 
-From the JS checkout, install Rust and the matching Python checkout in your virtual environment. Run `python benchmark/differential.py` to compare JavaScript, Python and Rust. It checks the files, error codes, paths and planned hunks of the anchored executors on every fixture and on 3,000 generated patches. `--cases N` and `--seed N` select others. For JavaScript and Python it also compares the smartapply file maps, per-path outcomes and requests for model repair. The test intercepts the repair calls. The [portable fixtures](../test/fixtures/portable-patches.json) also check the expected output or refusal independently, so the same error in both engines still fails.
+From the JS checkout, install Rust and the matching Python checkout in your virtual environment. Run `python benchmark/differential.py` to compare JavaScript, Python and Rust. It checks the files, error codes, paths and planned hunks of the anchored executors on every fixture and on 3,000 generated patches. `--cases N` and `--seed N` select others. For JavaScript and Python it also compares the smartapply file maps, per-path outcomes and requests for model repair, on the fixtures and on the generated patches. Many of these edit code that has changed since: renamed names, other context, copies and wrong line numbers. The test intercepts the repair calls, and runs the generated patches again with `localOnly`. It compares the files, reports and refused patch of `applyPartial` too, which Rust does not have. The [portable fixtures](../test/fixtures/portable-patches.json) also check the expected output or refusal independently, so the same error in both engines still fails.
 
 Run `cargo test --manifest-path rust/Cargo.toml --locked --test conformance` to check Rust against those same portable cases, the file transitions, edit blocks, local line-ending fixtures and generation prompts. The Rust checks exclude the JS and Python model repair pipeline.
 
@@ -61,17 +80,17 @@ including newlines, and distinguish an empty result from a model request.
 | Local strategy | Expected output | Match | Mismatch | Refused | Model fallback |
 | --- | --- | ---: | ---: | ---: | ---: |
 | Strict baseline | Original | 111 | 0 | 1 | 23 |
-| Strict → rename-aware → changes-only | Original | 121 | 5 | 1 | 8 |
-| Same combined path | Reviewed | 126 | 0 | 1 | 8 |
+| Strict → changed context and names | Original | 122 | 5 | 1 | 7 |
+| Same combined path | Reviewed | 127 | 0 | 1 | 7 |
 
 The `file-deletion-context-mismatch-fallback` hunk contains logging calls that differ from the current file. Earlier scoring treated every deletion as a success. The scorer now checks the actual operation and reports this refusal separately. The stale patch makes no model request and the original file stays intact.
 
 The original comparison applied each secondary algorithm to the same 23
 strict misses from JS commit `9e08992`. The Python baseline is `8bc3d1a`.
-Rename-aware stays first because it can translate a new reference in a
-pure insertion. The supplemental rename fixture turns `use(user_id)` into
-`use(uid)`; a literal replay can leave a stale name. Changes-only covers
-edits with no rename, including anchored additions and ellipsis context.
+
+Names and changed context are now matched in one step. An added row follows a
+renamed name only if the old rows at the chosen place show it. The supplemental
+rename fixture turns `use(user_id)` into `use(uid)`.
 
 ### Review against the authored hunks
 
@@ -82,11 +101,6 @@ edits with no rename, including anchored additions and ellipsis context.
 | `headerless-llm-style-context-mismatch-fallback` | The response check goes between the fetch and the JSON return. The existing function and export keep the name `fetchUser`. The original expectation omits the check. |
 | `large-realistic-eventbus-context-mismatch` | The diff explicitly adds a map write and a return before the existing map write. Faithful replay leaves that final statement unreachable. The original expectation omits the two additions. This grades patch application, not the quality of the submitted program. |
 | `whitespace-indent-context-mismatch-fallback` | The file uses tabs. The old expected output mixes four-space indentation with a tab on the next sibling statement. The combined path changes `listen()` to `listen_async()` at the file's tab indentation. |
-
-The original changes-only path also applied `fuzzy-context-mismatch-drifted-line`.
-The stale secret-key context leaves two candidate insertion boundaries when
-anchored from opposite directions. Both runtimes now defer that file to the
-model. The other seven fallbacks are shared with the original Python path.
 
 The five reviewed cases and additional rename, ambiguity, indentation and
 multi-hunk cases run offline through public smartapply in both repositories.

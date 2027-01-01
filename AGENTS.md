@@ -9,8 +9,10 @@ holds JavaScript (`src/`, npm package `patchling`) and Rust (`rust/`, crate
 
 - Portable and offline: `applyAnchored` / `apply_anchored`. Preview with
   `planAnchored` / `plan_anchored`. Same files or same error `code` in all three.
+- Apply what fits and report on every hunk, also offline: `applyPartial` / `apply_partial`. Not in Rust.
 - `applyDiff` and `smartapply` differ by language. Python `apply_diff` writes to
-  disk. JavaScript and Python `smartapply` can call a paid model.
+  disk. JavaScript and Python `smartapply` can call a paid model
+  unless `localOnly` / `local_only` is set.
 
 Read [docs/executor-contract.md](docs/executor-contract.md) before you change
 parsing, matching, paths or errors. It is the only full reference. Link to it
@@ -20,7 +22,8 @@ instead of copying it.
 
 | Path | Role |
 | --- | --- |
-| `src/applydiff.js` | Unified diffs and envelopes: parse, check operations, apply. `applyAnchored`, `planAnchored`, `applyDiff` |
+| `src/applydiff.js` | Unified diffs and envelopes: parse, check operations, apply, match changed context and names. `applyAnchored`, `planAnchored`, `applyDiff` |
+| `src/partial.js` | `applyPartial`: one report for each hunk, built on the matchers above |
 | `src/anchored.js` | Anchored matcher, labels, hunk reasons |
 | `src/line-index.js` | Row index used when a patch has many hunks |
 | `src/editblocks.js` | SEARCH/REPLACE and whole-file blocks |
@@ -35,6 +38,7 @@ instead of copying it.
 | `rust/src/blocks.rs`, `rust/src/paths.rs` | Rust edit blocks, envelopes and paths |
 | `test/fixtures/` | Cases shared by the languages |
 | `benchmark/differential.py` | Compares all three executors |
+| `benchmark/stale.js` | Counts right, refused and wrong edits of changed code. CI fails if more go wrong |
 | `benchmark/speed.py` | Times all three executors on the same patches |
 | `benchmark/repos/` | Goals from real commits, scored by each project's own tests in a container |
 | `landing/` | patchling.app, deployed as is ([deploy guide](docs/deploy.md)) |
@@ -54,6 +58,7 @@ cargo test --locked --all-features --manifest-path rust/Cargo.toml
 cargo fmt --check --manifest-path rust/Cargo.toml
 cargo clippy --locked --all-targets --all-features --manifest-path rust/Cargo.toml -- -D warnings
 python benchmark/differential.py
+node benchmark/stale.js
 ```
 
 `npm test` takes about two minutes and needs a Git checkout with tags. The
@@ -65,6 +70,7 @@ that repository checked out next to this one.
 - A matching change needs a shared fixture row plus JS, Python and Rust. Add the
   row to `test/fixtures/executor-contract.json`, copy the file unchanged to
   `tests/fixtures/` in patchling-py, change all three, then run the differential test.
+  `test/fixtures/partial-patches.json` does the same for `applyPartial`, without Rust.
   Update the contract and the `CHANGELOG.md` of both repositories. The
   [Python commands](https://github.com/255BITS/patchling-py/blob/main/AGENTS.md#commands) are there.
 - Before you add a rule, run the patch through all three. It may already be
