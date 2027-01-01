@@ -303,6 +303,8 @@ Configuration comes from environment variables (Node) or `setEnv(...)` overrides
 
 The built-in client checks for a key before sending a request. Pass an empty `apiKey` to prevent reuse of a configured key for one call. Local matching still works. To rule out a request, use `smartapply` with `localOnly: true`, or a function that is always offline, such as `applyPartial`. In 0.3.3, a missing key can still send your prompt to the provider.
 
+A key from the environment or `setEnv` goes only to the built-in client. Your own `callLlm` gets `apiKey` if you pass one, and so does the built-in `callLlm` with a `fetchImpl`.
+
 | Variable | Purpose | Default |
 | --- | --- | --- |
 | `PATCHLING_LLM_API_KEY` | NanoGPT API key (`sk-nano-…`) | — (required for live calls) |
@@ -435,7 +437,7 @@ const next = await smartapply(diff, files);
 - `opts.retries` controls extra attempts with exponential backoff (default 2) after timeouts, HTTP 5xx and billing-reservation errors. Patchling also retries HTTP 429.
 - HTTP 401, 402 or 403 stops new checks and sets `result.rejectedStatus`. Unchecked files are marked `failedOpen` and left uncached. Requests already in flight can finish.
 - `opts.onDecision` — called as each file finishes, in completion order. `result.decisions` stays in input order.
-- `opts.callLlm` — inject a mock client. When a file needs an uncached decision, the filter checks for a nonblank API key even with a mock. Pass a dummy `apiKey` in an offline test.
+- `opts.callLlm` — inject a mock client. When a file needs an uncached decision, the filter checks for a nonblank API key even with a mock. Pass a dummy `apiKey` in an offline test. The mock never gets a key from the environment.
 
 Each decision is `{ path, decision, reason, raw, tokens, promptTokens, completionTokens, cached, skippedReason, error, failedOpen }`.
 

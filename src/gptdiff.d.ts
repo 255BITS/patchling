@@ -95,7 +95,7 @@ export function callLlmForDiff(systemPrompt: string, userPrompt: string, filesCo
  *   include prose around the ```diff block); the resolved value is still the
  *   extracted diff.
  * @param {AbortSignal} [opts.signal] cancels the operation
- * @param {Function} [opts.callLlm]  injectable LLM client (for testing)
+ * @param {Function} [opts.callLlm]  a client of your own. It gets `apiKey` only if you pass one.
  * @param {(usage: { promptTokens: number, completionTokens: number,
  *   totalTokens: number }) => void} [opts.onUsage]  optional callback invoked
  *   with token usage after the LLM call completes, so callers can surface
@@ -145,7 +145,7 @@ export function generateDiff(environment: string, goal: string, opts?: {
  *   the raw model output — `<think>` blocks are only stripped from the final
  *   result by {@link callLlmForApplyWithThink}.
  * @param {AbortSignal} [opts.signal] cancels the operation
- * @param {Function} [opts.callLlm] injectable LLM client (for testing)
+ * @param {Function} [opts.callLlm] a client of your own. It gets `apiKey` only if you pass one.
  * @returns {Promise<string>}
  */
 export function callLlmForApply(filePath: string, originalContent: string, fileDiff: string, model: string, opts?: {

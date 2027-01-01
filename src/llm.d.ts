@@ -32,7 +32,7 @@ export function rejectIncompleteReason(reason: unknown, part?: {
  * Call a chat-completions endpoint.
  *
  * @param {object} opts
- * @param {string} [opts.apiKey]
+ * @param {string} [opts.apiKey] `PATCHLING_LLM_API_KEY` when omitted, unless `fetchImpl` is set
  * @param {string} [opts.baseUrl]
  * @param {string} opts.model
  * @param {Array<object>} opts.messages

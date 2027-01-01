@@ -149,6 +149,11 @@ function resolveModel(model) {
   return model || getEnv('PATCHLING_MODEL', DEFAULT_MODEL) || DEFAULT_MODEL;
 }
 
+/** A key from the environment is for the built-in client only. */
+function clientKey(client, apiKey) {
+  return client === defaultCallLlm ? resolveApiKey(apiKey) : apiKey;
+}
+
 function assistantText(response) {
   const choice = response?.choices?.[0];
   rejectIncompleteReason(choice?.finish_reason, choice?.message);
@@ -224,7 +229,7 @@ export async function callLlmForDiff(systemPrompt, userPrompt, filesContent, mod
 
   const response = await withSignal(opts.signal, () => callLlm({
     signal: opts.signal,
-    apiKey: resolveApiKey(apiKey),
+    apiKey: clientKey(callLlm, apiKey),
     baseUrl: resolveBaseUrl(baseUrl),
     model,
     messages,
@@ -268,7 +273,7 @@ export async function callLlmForDiff(systemPrompt, userPrompt, filesContent, mod
  *   include prose around the ```diff block); the resolved value is still the
  *   extracted diff.
  * @param {AbortSignal} [opts.signal] cancels the operation
- * @param {Function} [opts.callLlm]  injectable LLM client (for testing)
+ * @param {Function} [opts.callLlm]  a client of your own. It gets `apiKey` only if you pass one.
  * @param {(usage: { promptTokens: number, completionTokens: number,
  *   totalTokens: number }) => void} [opts.onUsage]  optional callback invoked
  *   with token usage after the LLM call completes, so callers can surface
@@ -328,7 +333,7 @@ export async function generateDiff(environment, goal, opts = {}) {
  *   the raw model output — `<think>` blocks are only stripped from the final
  *   result by {@link callLlmForApplyWithThink}.
  * @param {AbortSignal} [opts.signal] cancels the operation
- * @param {Function} [opts.callLlm] injectable LLM client (for testing)
+ * @param {Function} [opts.callLlm] a client of your own. It gets `apiKey` only if you pass one.
  * @returns {Promise<string>}
  */
 export async function callLlmForApply(filePath, originalContent, fileDiff, model, opts = {}) {
@@ -362,7 +367,7 @@ ${fileDiff}
 
   const response = await withSignal(opts.signal, () => callLlm({
     signal: opts.signal,
-    apiKey: resolveApiKey(apiKey),
+    apiKey: clientKey(callLlm, apiKey),
     baseUrl: resolveBaseUrl(baseUrl),
     model,
     messages,
