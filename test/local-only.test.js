@@ -64,8 +64,9 @@ for (const [name, original, diff, expected] of [
   else assert.deepEqual(await run, { 'f.js': expected });
 });
 
-// A path above a hunk, edits beside a patch and line endings
-for (const { id, rule, original, diff, strict } of contract.cases.filter(({ rule, strict }) => ['P18', 'P19', 'P20'].includes(rule) && strict)) {
+// A path above a hunk, edits beside a patch, line endings and blank rows past the end of the file
+const shared = ({ rule, strict }) => strict && (['P18', 'P19', 'P20'].includes(rule) || (rule === 'M9' && strict.files));
+for (const { id, rule, original, diff, strict } of contract.cases.filter(shared)) {
   test(`smartapply, local only: ${rule} / ${id}`, async () => {
     const run = smartapply(diff, original, { localOnly: true });
     if (strict.refused) await assert.rejects(run, SmartApplyError);

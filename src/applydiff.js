@@ -1677,7 +1677,7 @@ export function applySinglePatch(originalContent, patch, options = {}) {
   if (anchored) {
     hunks = anchorHunks(originalContent, originalLines, hunks, unterminated, literalCR || hasGitIndex(patch), plan);
     if (!hunks) return null;
-  } else if (options.trustCounts) {
+  } else {
     hunks = hunks.map(hunk => ({ ...hunk, ops: withoutBlankEnd(originalLines, hunk.ops)?.ops ?? hunk.ops }));
   }
   const index = new LineIndex(originalLines), indexed = worthIndexing(hunks);
