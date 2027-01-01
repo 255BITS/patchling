@@ -1,0 +1,11 @@
+{
+  "checked": "2027-01-01",
+  "source": "https://nano-gpt.com/api/v1/models?detailed=true",
+  "unit": "USD per million tokens",
+  "models": {
+    "tencent/hy4-flash": { "input": 0.07, "output": 0.281 },
+    "xiaomi/mimo-v2.6-flash": { "input": 0.14, "output": 0.28 },
+    "anthropic/claude-opus-5.6": { "input": 4, "cacheWrite": 5, "output": 20, "publisher": "https://platform.claude.com/docs/en/about-claude/pricing" },
+    "openai/gpt-6.3-astra": { "input": 8, "cacheWrite": 10, "output": 40, "publisher": "https://developers.openai.com/api/docs/pricing" }
+  }
+}
