@@ -57,9 +57,10 @@
     <div class="installs" aria-label="Install commands">
       <div class="pill"><span class="lang">JS</span><code>npm install patchling</code><button data-copy="npm install patchling" aria-label="Copy npm install command">Copy</button></div>
       <div class="pill"><span class="lang">PY</span><code>pip install patchling</code><button data-copy="pip install patchling" aria-label="Copy pip install command">Copy</button></div>
+      <div class="pill"><span class="lang">RS</span><code>cargo add patchling</code><button data-copy="cargo add patchling" aria-label="Copy cargo add command">Copy</button></div>
     </div>
     <p id="copy-message" class="sr" role="status"></p>
-    <p class="heronote">Browser &amp; Node <span>·</span> Python &amp; CLI <span>·</span> <a href="https://github.com/255BITS/patchling/tree/main/rust">Rust source</a></p>
+    <p class="heronote">Browser &amp; Node <span>·</span> Python &amp; CLI <span>·</span> Native Rust</p>
   </div>
 
   <div class="window demo" id="playground" tabindex="-1" role="region" aria-label="Interactive playground">
@@ -584,11 +585,14 @@ updated = smartapply(diff, files)</pre>
     <div class="eco">
       <h3>Rust</h3>
       <p>Apply patches to UTF-8 files in memory. Enable the optional HTTP client to generate diffs.</p>
-      <pre tabindex="0"><code># From the source checkout
-cd rust
-cargo run --example apply</code></pre>
+      <pre tabindex="0"><code>cargo add patchling
+
+# With the HTTP client
+cargo add patchling --features http</code></pre>
       <div class="links">
-        <a href="https://github.com/255BITS/patchling/tree/main/rust" target="_blank" rel="noopener">Source and setup</a>
+        <a href="https://github.com/255BITS/patchling/tree/main/rust" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://crates.io/crates/patchling" target="_blank" rel="noopener">crates.io</a>
+        <a href="https://docs.rs/patchling" target="_blank" rel="noopener">API docs</a>
         <a href="https://github.com/255BITS/patchling/blob/main/rust/MODELS.md" target="_blank" rel="noopener">Model example</a>
       </div>
     </div>

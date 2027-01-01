@@ -10,13 +10,13 @@ With a key, `smartapply` in JavaScript and Python can call a paid model when no 
 
 Patchling reads unified diffs, `*** Begin Patch` envelopes, SEARCH/REPLACE blocks and whole files. Do not use it for renames, binary patches or snippets shortened with `... existing code ...`. mpatch expands those in SEARCH/REPLACE blocks.
 
-Install with `npm install patchling` or `python -m pip install patchling`. The Rust crate is used from source. npm versions up to 0.3.6 do not export `PatchError` or set error codes.
+Install with `npm install patchling`, `python -m pip install patchling` or `cargo add patchling`. npm versions up to 0.3.6 do not export `PatchError` or set error codes.
 
 ## Docs
 
 - [Executor contract](https://github.com/255BITS/patchling/blob/main/docs/executor-contract.md): signatures in three languages, formats, matching rules, error codes and plan fields
 - [JavaScript guide](https://github.com/255BITS/patchling/blob/main/README.md): install, examples, configuration and API
-- [Rust guide](https://github.com/255BITS/patchling/blob/main/rust/README.md): local crate setup and tested examples
+- [Rust guide](https://github.com/255BITS/patchling/blob/main/rust/README.md): crate setup and tested examples
 - [Python API](https://github.com/255BITS/patchling-py/blob/main/docs/api.md): sync and async functions
 - [Python apply command](https://github.com/255BITS/patchling-py/blob/main/docs/patchling-apply.md): apply a saved patch from a shell
 - [Alternatives](https://github.com/255BITS/patchling/blob/main/docs/alternatives.md): git apply, OpenAI apply_patch, mpatch, whole-file rewriting and hosted fast apply, with test results
