@@ -66,16 +66,18 @@ The diff quotes `charge`:
 | Tool | Result |
 | --- | --- |
 | Patchling `applyAnchored` | Refuses |
-| Patchling `smartapply`, empty key, and Rust `smartapply` | **Edits `refund`** |
+| Patchling `smartapply`, empty key, and Rust `smartapply` | Refuses. Version 0.3.7 **edits `refund`**. |
 | `git apply`, alone or with `--recount -C1 --ignore-whitespace` | Refuses |
 | `git apply --recount -C0 --ignore-whitespace` | **Edits `refund`** |
 | OpenAI Agents SDK, Python and JavaScript | Refuses |
 | mpatch 1.8.1, Python bindings | Refuses |
 
-- `smartapplyDetailed` in JavaScript and `smartapply_detailed` in Python mark this edit `adapted`.
-- If a third function also has the removed line, `smartapply` refuses the edit.
+- **`smartapply` can still make this mistake.** It notices it only if the quoted function is in the file, above the place, and
+  nothing else in the diff fits. It edits `refund` if the diff quotes `def pay(user):`, which the file does not have, or a function
+  further down. It also edits another method if the diff quotes the line `class A {` around both, and another section of an INI or Markdown file.
+  `smartapplyDetailed` in JavaScript and `smartapply_detailed` in Python mark such an edit `adapted`.
 - mpatch can make this mistake if the functions look alike. It changed `return 0;` in
-  `function unrelated()` for a diff that quotes `function add()`. So did `smartapply`.
+  `function unrelated()` for a diff that quotes `function add()`. So does `smartapply` if `add` is below `unrelated` or not in the file.
 
 ## Patchling on the recorded patches
 

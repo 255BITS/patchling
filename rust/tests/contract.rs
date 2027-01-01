@@ -1,5 +1,7 @@
 //! The executor contract shared with the JavaScript and Python packages.
-use patchling::{apply_anchored, apply_diff, changes, plan_anchored, Files, PatchError};
+use patchling::{
+    apply_anchored, apply_diff, changes, plan_anchored, smartapply, Files, PatchError,
+};
 use serde_json::Value;
 
 fn files(value: &Value) -> Files {
@@ -207,12 +209,44 @@ fn text_that_could_hold_an_edit_is_never_dropped() {
             "{extra:?}"
         );
     }
-    // A path in the fence header makes even a diff the content of that file.
-    let whole = plan("1\n", &format!("```text g\n{hunk}```\n")).unwrap();
+    // A path above or in a fence never makes a diff the content of an ordinary file.
+    for label in ["```text g.js\n", "`g`\n```diff\n", "g.js\n```\n"] {
+        let reply = format!("{label}{hunk}```\n");
+        assert_eq!(plan("1\n", &reply).unwrap_err().code(), "invalid_patch");
+    }
+    let whole = plan("1\n", &format!("```text g.patch\n{hunk}```\n")).unwrap();
     assert_eq!(
-        (whole.files["f"].as_str(), whole.files["g"].as_str()),
+        (&*whole.files["f"], &*whole.files["g.patch"]),
         ("1\n", hunk)
     );
+}
+
+#[test]
+fn smartapply_refuses_context_from_another_block() {
+    let text = "def charge(user):\n    limit = 5\n\ndef refund(order):\n    enabled = True\n    send(order)\n";
+    let files = Files::from([("f".into(), text.into())]);
+    let diff = |name: &str| {
+        format!("--- a/f\n+++ b/f\n@@ -1,3 +1,3 @@\n def {name}(user):\n-    enabled = True\n+    enabled = False\n     bill(user)\n")
+    };
+    let error = patchling::smartapply(&diff("charge"), &files).unwrap_err();
+    assert_eq!(error.code(), "no_match");
+    // Nothing in the file contradicts a function that it does not have.
+    let updated = patchling::smartapply(&diff("pay"), &files).unwrap();
+    assert_eq!(updated["f"], text.replace("True", "False"));
+    // A row of the function above says nothing against a place at the top level.
+    let text = "fn f() {\n    g();\n}\n// 1\n// 2\n// 3\n// 4\n// 5\n// 6\n// 7\n// 8\n// 9\n// 10\n// old\n";
+    let diff = "--- a/f\n+++ b/f\n@@ -2,4 +2,4 @@\n     g();\n }\n \n-// old\n+// new\n";
+    let updated = patchling::smartapply(diff, &Files::from([("f".into(), text.into())])).unwrap();
+    assert_eq!(updated["f"], text.replace("old", "new"));
+}
+
+#[test]
+fn a_hunk_above_the_one_before_is_refused() {
+    let files = Files::from([("f".into(), "a\nx\nb\nc\na\nx\n".into())]);
+    let diff = "--- a/f\n+++ b/f\n@@ -3,2 +3,2 @@\n b\n-c\n+C\n@@ -1,2 +1,2 @@\n a\n-x\n+X\n";
+    for apply in [apply_diff, patchling::smartapply] {
+        assert_eq!(apply(diff, &files).unwrap_err().code(), "ambiguous");
+    }
 }
 
 #[test]
@@ -254,4 +288,22 @@ fn only_a_plain_code_example_is_a_no_op() {
             assert_eq!(error.code(), "invalid_patch", "{lost:?}");
         }
     }
+}
+
+#[test]
+fn smartapply_follows_the_rules_for_names_and_edits_beside_a_patch() {
+    check(|case, diff, original| {
+        let rule = case["rule"].as_str()?;
+        if !["P18", "P19", "P20"].contains(&rule) {
+            return None;
+        }
+        // Without a strict result, smartapply may refuse what apply_anchored accepts.
+        let expected = case.get("strict").unwrap_or(&case["anchored"]);
+        let actual = smartapply(diff, original);
+        let same = match &actual {
+            Ok(updated) => expected["files"].is_object() && *updated == files(&expected["files"]),
+            Err(_) => case.get("strict").is_none() || !expected["files"].is_object(),
+        };
+        (!same).then(|| format!("{actual:?}, expected {expected}"))
+    });
 }

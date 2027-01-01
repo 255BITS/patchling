@@ -9,7 +9,7 @@ use anchored::Trace;
 use source::Source;
 
 const BEGIN: &str = "*** Begin Patch";
-const END_OF_FILE: &str = "*** End of File";
+pub(crate) const END_OF_FILE: &str = "*** End of File";
 
 #[derive(Clone, Copy, PartialEq)]
 enum Change {
@@ -28,6 +28,8 @@ pub struct Patch<'a> {
     logical: bool,
     /// A header holds a carriage return.
     cr: bool,
+    /// The patch holds a carriage return that is no part of a line ending.
+    lone: bool,
     /// Git metadata names the operation.
     git_mode: bool,
     /// The section starts without "diff --git".
@@ -72,12 +74,18 @@ fn delete(files: &mut Work<'_>, path: &str, patch: &Patch<'_>) -> Result<(), Pat
     } else {
         // Indexed Git patches spell out every removed byte. A changed
         // terminator counts as a local edit, including a missing final LF.
-        let source = rows(original, patch.literal_cr());
+        let literal_cr = patch.reads_cr(original);
+        patch.check_markers(literal_cr)?;
+        let source = rows(original, literal_cr);
         source.len() == patch.ops().count()
             && source.iter().zip(patch.ops()).all(|(row, op)| {
                 let unterminated = row.end.is_empty();
-                row.text == op.text
+                row.text == if literal_cr { op.text } else { head(op.text) }
                     && (unterminated == op.no_newline || (unterminated && !patch.indexed))
+                    && (!patch.indexed
+                        || !patch.literal_cr()
+                        || literal_cr
+                        || op.text.ends_with('\r') == row.end.starts_with('\r'))
             })
     };
     if !complete {
@@ -119,16 +127,17 @@ fn update(
 }
 
 // Mixed framing: a header can end in CR while CRs in body rows are file data.
-fn head(line: &str) -> &str {
+pub(crate) fn head(line: &str) -> &str {
     line.strip_suffix('\r').unwrap_or(line)
+}
+
+pub(crate) fn is_begin(line: &str) -> bool {
+    line.trim_end_matches(SPACE) == BEGIN
 }
 
 /// Whether a file section or an envelope starts here.
 pub fn starts(lines: &[&str]) -> bool {
-    is_header(lines)
-        || lines
-            .first()
-            .is_some_and(|s| s.trim_end_matches(SPACE) == BEGIN)
+    is_header(lines) || lines.first().is_some_and(|s| is_begin(s))
 }
 
 // The name after a --- or +++ marker, which a model can write as -- or ++.
@@ -141,7 +150,7 @@ fn side<'a>(line: &'a str, marker: &str) -> Option<&'a str> {
 
 // The names of a header pair. The old marker may be lost before "a/x", if the
 // new side and a hunk follow.
-fn pair<'a>(lines: &[&'a str]) -> Option<(&'a str, &'a str)> {
+pub(crate) fn pair<'a>(lines: &[&'a str]) -> Option<(&'a str, &'a str)> {
     let [old, new, rest @ ..] = lines else {
         return None;
     };
@@ -153,19 +162,19 @@ fn pair<'a>(lines: &[&'a str]) -> Option<(&'a str, &'a str)> {
     Some((old, side(new, "++")?))
 }
 
-fn is_pair(lines: &[&str]) -> bool {
+pub(crate) fn is_pair(lines: &[&str]) -> bool {
     pair(lines).is_some()
 }
 
 // The names of a Git header. A model can drop the command before "a/x b/x".
-fn git_names<'a>(lines: &[&'a str]) -> Option<&'a str> {
+pub(crate) fn git_names<'a>(lines: &[&'a str]) -> Option<&'a str> {
     let line = head(lines.first()?);
     line.strip_prefix("diff --git ").or_else(|| {
         (line.starts_with("a/") && line.contains(" b/") && !is_pair(lines)).then_some(line)
     })
 }
 
-fn is_header(lines: &[&str]) -> bool {
+pub(crate) fn is_header(lines: &[&str]) -> bool {
     git_names(lines).is_some() || is_pair(lines)
 }
 
@@ -180,7 +189,7 @@ fn is_row(line: &str) -> bool {
     line.starts_with([' ', '+', '-'])
 }
 
-fn skip_blank<'a, 'b>(mut lines: &'b [&'a str]) -> &'b [&'a str] {
+pub(crate) fn skip_blank<'a, 'b>(mut lines: &'b [&'a str]) -> &'b [&'a str] {
     while lines.first() == Some(&"") {
         lines = &lines[1..];
     }
@@ -189,8 +198,20 @@ fn skip_blank<'a, 'b>(mut lines: &'b [&'a str]) -> &'b [&'a str] {
 
 // A hunk row can look like "--- a/x" too. Only the usual spelling of a file
 // header with its hunk, or a hunkless deletion at the end, starts a section.
-fn is_path_pair(lines: &[&str]) -> bool {
-    let [old, new, rest @ ..] = lines else {
+pub(crate) fn is_path_pair(lines: &[&str]) -> bool {
+    names_one_path(lines)
+        && match skip_blank(&lines[2..]).first() {
+            Some(line) => line.starts_with("@@"),
+            None => side(head(lines[1]), "++").is_some_and(|name| {
+                let name = name.split_once('\t').map_or(name, |(name, _)| name);
+                name.trim_end_matches(SPACE) == "/dev/null"
+            }),
+        }
+}
+
+/// Whether a header pair is in the usual spelling, whatever follows.
+pub(crate) fn names_one_path(lines: &[&str]) -> bool {
+    let [old, new, ..] = lines else {
         return false;
     };
     let (Some(old), Some(new)) = (
@@ -203,19 +224,14 @@ fn is_path_pair(lines: &[&str]) -> bool {
         let name = s.split_once('\t').map_or(s, |(name, _)| name);
         name.trim_end_matches(SPACE)
     });
-    let shaped = if old == "/dev/null" || new == "/dev/null" {
+    if old == "/dev/null" || new == "/dev/null" {
         old != new
     } else {
         let quoted = old.strip_prefix('"').zip(new.strip_prefix('"'));
         let (old, new) = quoted.unwrap_or((old, new));
         old.strip_prefix("a/")
             .is_some_and(|x| !x.is_empty() && new.strip_prefix("b/") == Some(x))
-    };
-    shaped
-        && match skip_blank(rest).first() {
-            Some(line) => line.starts_with("@@"),
-            None => new == "/dev/null",
-        }
+    }
 }
 
 fn edge(lines: &[&str]) -> bool {
@@ -223,7 +239,7 @@ fn edge(lines: &[&str]) -> bool {
 }
 
 // The length of a git format-patch signature and any mail after it.
-fn signature(lines: &[&str]) -> Option<usize> {
+pub(crate) fn signature(lines: &[&str]) -> Option<usize> {
     let [first, version, ..] = lines else {
         return None;
     };
@@ -326,6 +342,14 @@ pub fn parse<'a>(
             return Err(Invalid("truncated patch"));
         }
     }
+    if text.ends_with('\r') {
+        // No line feed follows this carriage return, so that it is no line ending.
+        for section in &mut sections {
+            if let Edit::Unified(patch) = &mut section.edit {
+                patch.lone |= patch.ops().last().is_some_and(|op| op.text.ends_with('\r'));
+            }
+        }
+    }
     Ok(sections)
 }
 
@@ -390,6 +414,8 @@ fn envelopes<'a>(
                     ranges: None,
                     label: None,
                     cr: false,
+                    lone: false,
+                    marked: false,
                     eof: false,
                     ops,
                 };
@@ -432,6 +458,7 @@ fn envelopes<'a>(
                 indexed: false,
                 logical,
                 cr: false,
+                lone: false,
                 git_mode: false,
                 bare: true,
                 leftover: false,
@@ -634,9 +661,9 @@ fn section<'a>(
     {
         return Err(Invalid("rows without a hunk header"));
     }
-    let cr = start[..start.len() - lines.len()]
-        .iter()
-        .any(|s| head(s).contains('\r'));
+    let header = &start[..start.len() - lines.len()];
+    let cr = header.iter().any(|s| head(s).contains('\r'));
+    let lone = header.iter().any(|s| head(head(s)).contains('\r'));
     let mut hunks = Vec::new();
     let scope = Scope {
         change,
@@ -665,6 +692,7 @@ fn section<'a>(
             indexed,
             logical,
             cr,
+            lone,
             git_mode: preamble.change.is_some(),
             bare,
             leftover,
@@ -687,6 +715,54 @@ impl Patch<'_> {
                 || self.hunks.iter().any(|h| h.cr)
                 || self.ops().any(|op| op.text.contains('\r')))
     }
+
+    // Whether the line endings in the rows are data for this file. If every line of the
+    // file ends the same way, they say nothing, in whatever mixture a model or an editor
+    // left them. But they are data if Git wrote the patch and its old rows still end like
+    // the file, or if a hunk removes a row and adds it again with another ending.
+    fn reads_cr(&self, original: &str) -> bool {
+        if !self.literal_cr() {
+            return false;
+        }
+        let Some(ending) = uniform(original) else {
+            return true;
+        };
+        if self.lone
+            || self.hunks.iter().any(|h| h.lone)
+            || self.ops().any(|op| head(op.text).contains('\r'))
+        {
+            return true;
+        }
+        let in_header = self.cr || self.hunks.iter().any(|h| h.cr || h.marked);
+        let has_cr = |op: &Op<'_>| op.text.ends_with('\r');
+        let mut old = self.ops().filter(|op| op.kind != '+').peekable();
+        if !in_header && !self.ops().any(has_cr) {
+            // Chats and editors drop each CR from a Git patch. Without an old row,
+            // nothing shows it.
+            return ending != "\r" && old.peek().is_none();
+        }
+        ending == "\r"
+            || self.hunks.iter().any(Hunk::changes_endings)
+            || (self.indexed
+                && old.peek().is_some()
+                && old.all(|op| has_cr(op) == (ending == "\r\n")))
+    }
+
+    fn check_markers(&self, literal_cr: bool) -> Result<(), PatchError> {
+        if literal_cr && self.hunks.iter().any(|h| h.marked) {
+            return Err(Invalid("bad end-of-file marker"));
+        }
+        Ok(())
+    }
+
+    // The hunks without the line endings that are no data.
+    fn logical_hunks(&self) -> Vec<Hunk<'_>> {
+        let mut hunks = self.hunks.clone();
+        for op in hunks.iter_mut().flat_map(|h| &mut h.ops) {
+            op.text = head(op.text);
+        }
+        hunks
+    }
 }
 
 #[derive(Clone)]
@@ -705,6 +781,7 @@ struct Scope<'a> {
     source: Option<&'a str>,
 }
 
+#[derive(Clone)]
 struct Hunk<'a> {
     /// The declared position, or None for a hunk without line numbers.
     hint: Option<usize>,
@@ -713,9 +790,24 @@ struct Hunk<'a> {
     label: Option<&'a str>,
     /// The header holds a carriage return.
     cr: bool,
+    /// That carriage return is no part of a line ending.
+    lone: bool,
+    /// An end-of-file marker ends with a carriage return.
+    marked: bool,
     /// The edit ends at the last line of the file.
     eof: bool,
     ops: Vec<Op<'a>>,
+}
+
+// The ending of every line, if there is only one.
+fn uniform(text: &str) -> Option<&'static str> {
+    let count = |end: &str| text.matches(end).count();
+    match [count("\n"), count("\r"), count("\r\n")] {
+        [0, 0, _] => None,
+        [_, 0, _] => Some("\n"),
+        [0, _, _] => Some("\r"),
+        [lf, cr, both] => (lf == both && cr == both).then_some("\r\n"),
+    }
 }
 
 fn range(raw: &str) -> Result<(usize, usize), PatchError> {
@@ -768,6 +860,46 @@ fn blank_context(lines: &[&str], i: usize, end: &mut usize) -> bool {
     next.first().is_some_and(|s| is_row(s)) && !is_pair(next)
 }
 
+// The end of a hunk whose rows match both declared counts exactly.
+fn counted_rows(
+    lines: &[&str],
+    mut open: [usize; 2],
+    ends: impl Fn(&[&str]) -> bool,
+) -> Option<usize> {
+    let mut i = 0;
+    let mut nonblank = 0;
+    while open != [0, 0] {
+        let rest = &lines[i..];
+        let row = *rest.first()?;
+        if ends(rest) {
+            return None;
+        }
+        let sides = match row.as_bytes().first() {
+            Some(b'\\') => [0, 0],
+            Some(b'-') => [1, 0],
+            Some(b'+') => [0, 1],
+            Some(b' ') => [1, 1],
+            _ if blank_context(lines, i, &mut nonblank) => [1, 1],
+            _ => return None,
+        };
+        open = [
+            open[0].checked_sub(sides[0])?,
+            open[1].checked_sub(sides[1])?,
+        ];
+        i += 1;
+    }
+    Some(i + usize::from(lines.get(i).is_some_and(|s| s.starts_with('\\'))))
+}
+
+/// The rows of a counted hunk, with its header.
+pub(crate) fn counted(lines: &[&str], ends: impl Fn(&[&str]) -> bool) -> Option<usize> {
+    let ([Some(old), Some(new)], _) = hunk_ranges(lines[0].trim_end_matches(SPACE))? else {
+        return None;
+    };
+    let count = |side| range(side).ok().map(|(_, count)| count);
+    counted_rows(&lines[1..], [count(old)?, count(new)?], ends).map(|end| end + 1)
+}
+
 impl Scope<'_> {
     fn ends_hunk(&self, lines: &[&str]) -> bool {
         if self.indexed || self.envelope || !is_path_pair(lines) {
@@ -779,31 +911,8 @@ impl Scope<'_> {
             .is_some_and(|s| s.split(['\r', '\n']).any(|line| line == deleted))
     }
 
-    // The end of a hunk whose rows match both declared counts exactly.
-    fn counted(&self, lines: &[&str], mut open: [usize; 2]) -> Option<usize> {
-        let mut i = 0;
-        let mut nonblank = 0;
-        while open != [0, 0] {
-            let rest = &lines[i..];
-            let row = *rest.first()?;
-            if self.ends_hunk(rest) {
-                return None;
-            }
-            let sides = match row.as_bytes().first() {
-                Some(b'\\') => [0, 0],
-                Some(b'-') => [1, 0],
-                Some(b'+') => [0, 1],
-                Some(b' ') => [1, 1],
-                _ if blank_context(lines, i, &mut nonblank) => [1, 1],
-                _ => return None,
-            };
-            open = [
-                open[0].checked_sub(sides[0])?,
-                open[1].checked_sub(sides[1])?,
-            ];
-            i += 1;
-        }
-        Some(i + usize::from(lines.get(i).is_some_and(|s| s.starts_with('\\'))))
+    fn counted(&self, lines: &[&str], open: [usize; 2]) -> Option<usize> {
+        counted_rows(lines, open, |rest| self.ends_hunk(rest))
     }
 
     // The next boundary after missing or inaccurate counts. A header pair is
@@ -842,12 +951,13 @@ impl<'a> Hunk<'a> {
         let mut ranges = None;
         let mut label = None;
         let mut declared = None;
-        let mut cr = false;
+        let (mut cr, mut lone) = (false, false);
         // The first hunk of an Update File body can omit its header.
         if !scope.envelope || lines.first().is_some_and(|s| s.starts_with("@@")) {
             let line = take(lines)?;
             let header = line.trim_end_matches(SPACE);
             cr = head(line).contains('\r');
+            lone = head(head(line)).contains('\r');
             match hunk_ranges(header) {
                 Some(([Some(old), Some(new)], _)) => {
                     if anchored
@@ -871,6 +981,7 @@ impl<'a> Hunk<'a> {
                 None if header == "@@" || scope.envelope => {
                     let text = header[2..].trim_matches(SPACE);
                     cr = text.contains('\r');
+                    lone = cr;
                     label = Some(text);
                 }
                 _ => return Err(Invalid("bad hunk header")),
@@ -898,6 +1009,9 @@ impl<'a> Hunk<'a> {
             return Err(Invalid("hunk ends in a stripped blank row"));
         }
         let ops = operations(body)?;
+        let marked = body
+            .iter()
+            .any(|s| s.starts_with('\\') && s.ends_with('\r'));
         *lines = &lines[end + junk.unwrap_or(0)..];
         let next = skip_blank(lines);
         let eof = next
@@ -936,6 +1050,8 @@ impl<'a> Hunk<'a> {
             ranges,
             label,
             cr,
+            lone,
+            marked,
             eof,
             ops,
         })
@@ -995,6 +1111,8 @@ impl<'a> Hunk<'a> {
             ranges: None,
             label: None,
             cr: false,
+            lone: false,
+            marked: false,
             eof: false,
             ops: edit.to_vec(),
         };
@@ -1004,6 +1122,9 @@ impl<'a> Hunk<'a> {
             .narrow(source, 0, &[[start, removed]], |_| [start, start + removed])
             .is_empty()
         {
+            return Err(missing());
+        }
+        if self.in_other_block(source, start, start + removed) {
             return Err(missing());
         }
         if source[start + removed - 1].end.is_empty() {
@@ -1073,6 +1194,140 @@ impl<'a> Hunk<'a> {
         } else {
             inside
         }
+    }
+
+    // Whether a row is removed and added again with another line ending.
+    fn changes_endings(&self) -> bool {
+        let side = |kind: char| {
+            let ops = self.ops.iter().filter(move |op| op.kind == kind);
+            ops.map(|op| op.text).collect::<HashSet<_>>()
+        };
+        let (removed, added) = (side('-'), side('+'));
+        let only = |one: &HashSet<&str>, other: &HashSet<&str>| {
+            one.iter()
+                .any(|text| text.strip_suffix('\r').is_some_and(|s| other.contains(s)))
+        };
+        only(&removed, &added) || only(&added, &removed)
+    }
+
+    // Models copy blank rows from the prompt that are past the end of the file. Leave out
+    // the fewest blank context rows at the end of a hunk, so that the other old rows end at
+    // the last line. None if the hunk fits as it is, or not even then.
+    fn without_blank_end(&self, source: &Source<'_>) -> Option<(Self, usize)> {
+        let starts = |ops: &[Op<'_>]| {
+            let old: Vec<_> = ops.iter().filter(|op| op.kind != '+').collect();
+            let same = |at: &usize| {
+                source[*at..]
+                    .iter()
+                    .zip(&old)
+                    .all(|(r, o)| r.text == o.text)
+            };
+            let found = source.starts(&old, 0, 0).into_iter().filter(same);
+            found.take(2).collect::<Vec<_>>()
+        };
+        for end in (1..self.ops.len()).rev() {
+            let op = &self.ops[end];
+            if op.kind != ' ' || !blank(op.text) || op.no_newline {
+                return None;
+            }
+            let kept = &self.ops[..end];
+            let old: Vec<_> = kept.iter().filter(|op| op.kind != '+').collect();
+            let Some(start) = source.len().checked_sub(old.len()) else {
+                continue;
+            };
+            let last = source[start..].iter().zip(&old);
+            if old.iter().all(|op| blank(op.text))
+                || last.clone().any(|(row, op)| row.text != op.text)
+            {
+                continue;
+            }
+            let only = starts(&self.ops).is_empty() && starts(kept).first() == Some(&start);
+            let mut hunk = self.clone();
+            hunk.ops.truncate(end);
+            return only.then_some((hunk, start));
+        }
+        None
+    }
+
+    // Whether the line number tells that the place is above the end of the hunk before it,
+    // at `cursor`. Then a later copy of the rows is another place. `highest` is the highest
+    // line number so far.
+    fn is_above(&self, source: &Source<'_>, cursor: usize, highest: usize) -> bool {
+        let old: Vec<_> = self.ops.iter().filter(|op| op.kind != '+').collect();
+        let Some(hint) = self.hint.filter(|_| !old.is_empty()) else {
+            return false;
+        };
+        let fits = |at: usize| {
+            source
+                .get(at..at + old.len())
+                .is_some_and(|rows| rows.iter().zip(&old).all(|(row, op)| row.text == op.text))
+        };
+        (hint < cursor && fits(hint))
+            || (hint < highest
+                && source
+                    .starts(&old, 0, 0)
+                    .into_iter()
+                    .find(|&at| fits(at))
+                    .is_some_and(|at| at < cursor))
+    }
+
+    // Whether the context above an edit belongs to another block than the place at
+    // `start..end`: a quoted row is in the file once, and its block ends before that place.
+    // Any other context row near the place, on its own side of the edit, outweighs that.
+    fn in_other_block(&self, source: &Source<'_>, start: usize, end: usize) -> bool {
+        let key = |text: &str| {
+            let text: String = text.split_whitespace().collect();
+            text.trim_end_matches(';').to_owned()
+        };
+        let indent = |text: &str| text.len() - text.trim_start_matches([' ', '\t']).len();
+        let here = indent(source[start].text);
+        let closer = |text: &str| {
+            let text = text.strip_suffix([';', ',']).unwrap_or(text);
+            text.chars().all(|c| " \t})]".contains(c))
+        };
+        let [above, below] = outer_context(&self.ops);
+        let last = self.ops.len() - below;
+        let keys: Vec<_> = source.iter().map(|row| key(row.text)).collect();
+        let mut found = false;
+        for (k, op) in self.ops.iter().enumerate() {
+            if op.kind != ' ' || !op.text.contains(|c: char| c.is_ascii_alphanumeric()) {
+                continue;
+            }
+            let wanted = key(op.text);
+            let rows: Vec<_> = (0..keys.len()).filter(|&i| keys[i] == wanted).collect();
+            let (ahead, distance) = if k < above {
+                (true, above - k)
+            } else {
+                (false, k + 1 - last)
+            };
+            let near = rows.iter().any(|&row| {
+                let gap = if ahead {
+                    start.checked_sub(row)
+                } else {
+                    (row + 1).checked_sub(end)
+                };
+                gap.is_some_and(|gap| gap > 0 && gap <= 2 * distance + 3)
+            });
+            if let &[row] = &rows[..] {
+                let depth = indent(source[row].text);
+                // Near the place, only the head of a block is certain to be another one.
+                if ahead && row < start && (!near || depth < here) {
+                    let closed = (row + 1..start).any(|i| {
+                        let text = source[i].text;
+                        // Not deeper than the quoted row, and less deep than the edit
+                        !closer(text) && indent(text) <= depth && indent(text) < here
+                    });
+                    if closed {
+                        found = true;
+                        continue;
+                    }
+                }
+            }
+            if near {
+                return false;
+            }
+        }
+        found
     }
 
     // An insertion without old rows fits an empty file, or without line numbers
@@ -1172,7 +1427,7 @@ fn operations<'a>(rows: &[&'a str]) -> Result<Vec<Op<'a>>, PatchError> {
             Some(b'\\') => {
                 let last = ops
                     .last_mut()
-                    .filter(|op| !op.no_newline && *row == "\\ No newline at end of file")
+                    .filter(|op| !op.no_newline && head(row) == "\\ No newline at end of file")
                     .ok_or(Invalid("bad end-of-file marker"))?;
                 last.no_newline = true;
                 continue;
@@ -1205,13 +1460,19 @@ fn replay(
     mode: Mode,
     trace: Option<&mut Trace>,
 ) -> Result<String, PatchError> {
-    let hunks = &patch.hunks[..];
     let anchored = mode == Mode::Anchored;
-    let literal_cr = patch.literal_cr();
-    let keep_bom = anchored
-        && original.starts_with('\u{feff}')
-        && !patch.ops().any(|op| op.text.starts_with('\u{feff}'));
+    let keep_bom =
+        original.starts_with('\u{feff}') && !patch.ops().any(|op| op.text.starts_with('\u{feff}'));
     let original = if keep_bom { &original[3..] } else { original };
+    let literal_cr = patch.reads_cr(original);
+    patch.check_markers(literal_cr)?;
+    let logical;
+    let hunks = if literal_cr || !patch.literal_cr() {
+        &patch.hunks[..]
+    } else {
+        logical = patch.logical_hunks();
+        &logical[..]
+    };
     let source = Source::new(rows(original, literal_cr), hunks);
     let comments =
         anchored && !patch.indexed && !literal_cr && anchored::allow_comments(original, &source);
@@ -1230,8 +1491,19 @@ fn replay(
     let mut result = String::with_capacity(original.len());
     let mut cursor = 0;
     let mut ended = false;
+    let mut highest = 0;
     for hunk in hunks {
         let recovered;
+        let shorter = (!anchored)
+            .then(|| hunk.without_blank_end(&source))
+            .flatten();
+        let hunk = shorter.as_ref().map_or(hunk, |(hunk, _)| hunk);
+        if !anchored {
+            if hunk.is_above(&source, cursor, highest) {
+                return Err(PatchError::Ambiguous(path.to_owned()));
+            }
+            highest = highest.max(hunk.hint.unwrap_or(0));
+        }
         let (hunk, start) = if anchored {
             (hunk, hunk.hint.ok_or(Invalid("missing source range"))?)
         } else {

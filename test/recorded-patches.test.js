@@ -37,8 +37,12 @@ test('the front pages warn that smartapply can edit another function', async () 
   const [, source] = section.match(/```python\n(.*?)```/s), [, diff] = section.match(/```diff\n(.*?)```/s);
   const files = { 'billing.py': source };
   assert.throws(() => applyAnchored(diff, files), { code: 'ambiguous' });
-  const { files: updated, results: [{ status }] } = await smartapplyDetailed(diff, files, offline);
-  if (status === 'failed') return; // Better than the pages say.
+  const refused = await smartapplyDetailed(diff, files, offline);
+  assert.equal(refused.results[0].status, 'failed');
+  assert.deepEqual(refused.files, files);
+  // The file does not show that this context belongs elsewhere.
+  const unknown = diff.replace('def charge(', 'def pay(');
+  const { files: updated, results: [{ status }] } = await smartapplyDetailed(unknown, files, offline);
   assert.equal(status, 'adapted');
   assert.equal(updated['billing.py'], source.replace('enabled = True', 'enabled = False'));
   for (const path of ['README.md', 'landing/index.html', 'landing/llms.txt']) assert.match(read(path), /another function/, path);

@@ -3,35 +3,38 @@
 //! indentation drift when there is no exact match.
 
 use crate::PatchError::{self, Invalid};
-use crate::{blank, rows, split, unified, Edit, Files, Mode, Row, Section, Work, SPACE};
+use crate::{blank, labels, rows, split, unified, Edit, Files, Mode, Row, Section, Work, SPACE};
 use std::borrow::Cow;
 use std::collections::HashSet;
 
 pub(crate) const SEARCH: &str = "<<<<<<< SEARCH";
 const DIVIDER: &str = "=======";
-const REPLACE: &str = ">>>>>>> REPLACE";
+pub(crate) const REPLACE: &str = ">>>>>>> REPLACE";
 
 // A filename occupies its own line. Backticks allow spaces in paths.
-fn filename(line: &str) -> Option<&str> {
+pub(crate) fn filename(line: &str) -> Option<&str> {
     if let Some(quoted) = line.strip_prefix('`') {
         return quoted
             .strip_suffix('`')
             .filter(|name| !name.is_empty() && !name.contains(|c: char| c == '`' || c < ' '));
     }
     // A route such as app/[id]/page.tsx needs an extension.
-    let route = |c: char| is_plain(c) || "[]()$~#=,&".contains(c);
     (plain(line) || (line.chars().all(route) && extension(line) && !outside(line))).then_some(line)
+}
+
+pub(crate) fn route(c: char) -> bool {
+    is_plain(c) || "[]()$~#=,&".contains(c)
 }
 
 fn is_plain(c: char) -> bool {
     c.is_alphanumeric() || "_./@+-".contains(c)
 }
 
-fn plain(line: &str) -> bool {
+pub(crate) fn plain(line: &str) -> bool {
     !line.is_empty() && line.chars().all(is_plain)
 }
 
-fn extension(line: &str) -> bool {
+pub(crate) fn extension(line: &str) -> bool {
     line.rsplit_once('.').is_some_and(|(_, end)| {
         end.bytes().all(|b| b.is_ascii_alphanumeric())
             && end.bytes().any(|b| b.is_ascii_alphabetic())
@@ -70,7 +73,7 @@ fn names_file(line: &str) -> bool {
 }
 
 // The path in an info string, after the language or alone.
-fn info_target(info: &str) -> Option<&str> {
+pub(crate) fn info_target(info: &str) -> Option<&str> {
     match info.split_once(SPACE) {
         Some((_, name)) => Some(name.trim_matches(SPACE)),
         None => info.contains(['.', '/']).then_some(info),
@@ -79,7 +82,7 @@ fn info_target(info: &str) -> Option<&str> {
 
 // Whether a whole file follows a raw patch, which would lose it. Hunk rows
 // above a stray fence do not name one.
-fn hides_file(lines: &[&str]) -> bool {
+pub(crate) fn hides_file(lines: &[&str]) -> bool {
     let mut previous = "";
     let mut i = 0;
     while i < lines.len() {
@@ -109,7 +112,7 @@ fn hides_file(lines: &[&str]) -> bool {
     false
 }
 
-fn fence(s: &str) -> Option<(&str, &str)> {
+pub(crate) fn fence(s: &str) -> Option<(&str, &str)> {
     let marker = s.chars().next().filter(|c| matches!(c, '`' | '~'))?;
     let info = s.trim_start_matches(marker);
     let width = s.len() - info.len();
@@ -143,6 +146,14 @@ fn skip_empty<'a, 'b>(mut lines: &'a [Row<'b>]) -> &'a [Row<'b>] {
 pub struct Block<'a> {
     search: Vec<Row<'a>>,
     replacement: Vec<Row<'a>>,
+}
+
+impl Block<'_> {
+    /// Whether it would fill a file with a diff.
+    pub fn writes_diff(&self, path: &str, files: &Files) -> bool {
+        let rows: Vec<_> = self.replacement.iter().map(|row| row.text).collect();
+        self.search.is_empty() && labels::writes_diff(path, "", &rows, files)
+    }
 }
 
 /// Split a reply into edits. Text around them is ignored, but a reply that

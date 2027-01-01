@@ -18,6 +18,7 @@ use std::fmt;
 mod blocks;
 #[cfg(feature = "http")]
 pub mod decisions;
+mod labels;
 pub mod model;
 mod paths;
 pub mod sources;
@@ -259,9 +260,14 @@ fn run<'a>(
     if patch.contains('\0') {
         return Err(PatchError::Invalid("binary input"));
     }
+    let patch = labels::rewrite(patch, files)?;
     let mut groups: Vec<(String, Vec<Edit<'_>>)> = Vec::new();
     let mut index = BTreeMap::new();
-    for Section { path, edit } in blocks::parse(patch, files, mode)? {
+    for Section { path, edit } in blocks::parse(&patch, files, mode)? {
+        if matches!(&edit, Edit::Search(blocks) if blocks.iter().any(|block| block.writes_diff(&path, files)))
+        {
+            return Err(PatchError::Invalid("an empty SEARCH block holds a diff"));
+        }
         let group = *index.entry(path.clone()).or_insert(groups.len());
         if group == groups.len() {
             groups.push((path, Vec::new()));

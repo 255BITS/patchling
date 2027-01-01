@@ -1,4 +1,12 @@
 export function hasLiteralCR(patch: any): any;
+/**
+ * Whether the line endings in the rows of a patch for this file are data. If every line of the file ends the same way,
+ * they say nothing, in whatever mixture a model or an editor left them. But they are data if Git wrote the patch and
+ * its old rows still end like the file, or if a hunk removes a row and adds it again with another ending.
+ * @param {string} patch
+ * @param {string | undefined} original
+ */
+export function readsCR(patch: string, original: string | undefined): any;
 export function hasGitIndex(patch: any): any;
 export function contentLines(text: any, literalCR: any): any;
 /**
@@ -29,8 +37,8 @@ export function looseEdits(text: string, lookup: (path: string | null) => string
 /**
  * What that caller also gets in place of an error. `cutOff` tells that rows can be missing at the
  * end, `fenced` that the patch is the content of fences. `outside` collects the text that belongs to
- * no section, with the number of edits above it.
- * @typedef {{lookup: (path: string | null) => string | undefined, cutOff: boolean, fenced: boolean,
+ * no section, with the number of edits above it. Without another name, a hunk belongs to the file `only`.
+ * @typedef {{lookup: (path: string | null) => string | undefined, only: string | null, cutOff: boolean, fenced: boolean,
  *   outside: {before: number, lines: string[]}[]}} Salvage
  */
 /**
@@ -38,28 +46,29 @@ export function looseEdits(text: string, lookup: (path: string | null) => string
  * content, or name a real a/ or b/ directory. `ambiguous` collects unsettled paths.
  * `complete` tells that the text cannot be cut off.
  * @typedef {{anchored?: boolean, lookup?: (path: string | null) => string | undefined, ambiguous?: Set<string>, complete?: boolean,
- *   salvage?: Salvage}} ParseOptions
+ *   salvage?: Salvage, onLoose?: () => void}} ParseOptions `onLoose` is called for text that is no part of a diff
  * @param {string} diffText
  * @param {ParseOptions} [options]
  * @returns {Array<[string,string[]]>}
  * @throws {PatchError} Anchored callers never get an empty list for a refused reply.
  */
 export function parsePatchGroups(diffText: string, options?: ParseOptions): Array<[string, string[]]>;
+export function headerName(path: any): any;
 /**
  * Read a reply for a caller that reports on each hunk. Sections stay in order, one for each
  * edit block. One that cannot be used does not stop the others.
  * @param {string} diffText
- * @param {{lookup: (path: string | null) => string | undefined, ambiguous: Set<string>, unnamed: boolean}} options
- *   `unnamed` allows SEARCH blocks without a path.
+ * @param {{lookup: (path: string | null) => string | undefined, ambiguous: Set<string>, only: string | null}} options
+ *   `only` is the file of hunks and SEARCH blocks that name none.
  * @returns {{sections: Section[], format: 'unified' | 'envelope' | 'blocks', cutOff: boolean,
  *   beside: (LooseEdit & {before: number, follows: string | null})[]}} `beside` holds the edits outside the sections, with the
  *   number of those above them and the file of the last one.
  * @throws {PatchError} if the formats are mixed, or an edit is incomplete or has no usable form
  */
-export function readReply(diffText: string, { lookup, ambiguous, unnamed }: {
+export function readReply(diffText: string, { lookup, ambiguous, only }: {
     lookup: (path: string | null) => string | undefined;
     ambiguous: Set<string>;
-    unnamed: boolean;
+    only: string | null;
 }): {
     sections: Section[];
     format: "unified" | "envelope" | "blocks";
@@ -219,9 +228,10 @@ export function applyDiff(files: Record<string, string>, diffText: string): {
  * a later intent check can still see the `+`/`-` lines.
  *
  * @param {string} patch
+ * @param {string} [original] the file, if the line endings of its rows matter
  * @returns {Array<{ hint: number, ops: Array<{ kind: string, text: string }>, bare?: boolean, label?: string, atEnd?: boolean }> | null}
  */
-export function parsePatchHunks(patch: string): Array<{
+export function parsePatchHunks(patch: string, original?: string): Array<{
     hint: number;
     ops: Array<{
         kind: string;
@@ -343,10 +353,11 @@ export type Label = {
 /**
  * What that caller also gets in place of an error. `cutOff` tells that rows can be missing at the
  * end, `fenced` that the patch is the content of fences. `outside` collects the text that belongs to
- * no section, with the number of edits above it.
+ * no section, with the number of edits above it. Without another name, a hunk belongs to the file `only`.
  */
 export type Salvage = {
     lookup: (path: string | null) => string | undefined;
+    only: string | null;
     cutOff: boolean;
     fenced: boolean;
     outside: {
@@ -355,9 +366,7 @@ export type Salvage = {
     }[];
 };
 /**
- * `lookup` returns a file's current text. It settles headers which could also be
- * content, or name a real a/ or b/ directory. `ambiguous` collects unsettled paths.
- * `complete` tells that the text cannot be cut off.
+ * `onLoose` is called for text that is no part of a diff
  */
 export type ParseOptions = {
     anchored?: boolean;
@@ -365,6 +374,7 @@ export type ParseOptions = {
     ambiguous?: Set<string>;
     complete?: boolean;
     salvage?: Salvage;
+    onLoose?: () => void;
 };
 /**
  * `trustCounts` reads `++` rows literally in every exactly counted hunk.

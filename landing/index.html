@@ -169,7 +169,7 @@
   <div class="whygrid">
     <div>
       <p><b><code class="inline">applyAnchored</code> refuses ambiguous edits.</b> It corrects line numbers. It corrects row counts too, except below a Git <code class="inline">index</code> line. If an edit does not fit, or fits two places, you get an error.</p>
-      <p><b><code class="inline">smartapply</code> recovers more.</b> Pass an empty key and it stays offline. It applied 163 of 200 recorded model patches exactly and none wrongly, but the engine was tuned on those patches. It can change another function instead of the one the diff quotes, choose the nearest of several copies or adapt names, so check the result.</p>
+      <p><b><code class="inline">smartapply</code> recovers more.</b> Pass an empty key and it stays offline. It applied 163 of 200 recorded model patches exactly and none wrongly, but the engine was tuned on those patches. It can change another function than the one that the diff quotes. It can also choose the nearest of several copies or adapt names, so check the result.</p>
       <p>In Python, call <code class="inline">apply_anchored(diff, files)</code> or <code class="inline">smartapply(diff, files, api_key="")</code>.</p>
       <a class="btn" href="https://github.com/255BITS/patchling#which-function-to-call">Which function to call <span aria-hidden="true">↗</span></a>
     </div>

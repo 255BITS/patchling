@@ -1,6 +1,6 @@
 /** Aider's path-labelled whole-file and SEARCH/REPLACE formats. */
 import { blockSites } from './line-index.js';
-import { PatchError, lineFraming, startsPatch, trim, trimEnd } from './patch-syntax.js';
+import { PatchError, headerPair, lineFraming, startsPatch, trim, trimEnd } from './patch-syntax.js';
 import { splitLinesKeepEnds } from './text.js';
 
 export const SEARCH = '<<<<<<< SEARCH';
@@ -21,13 +21,13 @@ const unifiedStart = /^(?:diff --git |a\/[^ \t\v\f]+[ \t\v\f]+b\/|---?[ \t\v\f]|
 export const FENCE = /^(`{3,}|~{3,})([^`~]*)$/;
 const PLAIN = /^[\p{L}\p{N}_./@+\-]+$/u;
 const ROUTE = /^[\p{L}\p{N}_./@+\-[\]()$~#=,&]+$/u;
-const EXTENSION = /\.[0-9]*[A-Za-z][A-Za-z0-9]*$/;
+export const EXTENSION = /\.[0-9]*[A-Za-z][A-Za-z0-9]*$/;
 // A heading, a home directory, an alias or variable, or an attribute is not a relative path.
 const NO_ROUTE = /^(?:#|[~$][^/]*\/|(?:file|filename|name|path|src|title)=)/i;
 
 // A filename occupies its own line. Backticks allow spaces in paths. A route
 // such as app/[id]/page.tsx needs an extension.
-function filename(label) {
+export function filename(label) {
   const quoted = /^`([^`\x00-\x1f]+)`$/.exec(label);
   if (quoted) return quoted[1];
   if (PLAIN.test(label)) return label;
@@ -72,22 +72,83 @@ export function infoTarget(info) {
   return info.match(/^[^ \t\v\f]+[ \t\v\f]+([^\n]+)$/)?.[1] ?? (/[./]/.test(info) ? info : '');
 }
 
+// A file that holds a patch can be written as a whole. Anywhere else, diff rows in a file are a mistake.
+const PATCH_FILE = /\.(?:diff|patch|rej)$/i;
+export const isPatchFile = path => PATCH_FILE.test(path);
+
+/** Whether an info string marks a diff. A path may follow. */
+const isDiffInfo = info => /^(?:diff|patch)(?:[ \t\v\f]|$)/.test(info);
+
+/** Whether the first header pair in the rows of a patch names this path. */
+function editsPath(rows, path) {
+  const i = rows.findIndex((_, j) => headerPair(rows, j));
+  return i >= 0 && headerPair(rows, i).some(([, name]) => trimEnd(name).replace(/^[ab]\//, '') === path);
+}
+
+// Comments, and what Git, Subversion and mails write above the first file header or hunk of a diff.
+const PREAMBLE = /^(?:\/\/|#|--|;|%|={3,}|\*\*\*|(?:Index|From|Date|Subject|Author):|(?:From|commit|diff|index|Only in) |(?:(?:old|new|new file|deleted file) mode|(?:dis)?similarity index|(?:rename|copy) (?:from|to)) )/;
+// A row of a diff, or a line between two of its files.
+const DIFF_ROW = /^(?:[-+ \\]|@@|[0-9]+\.[0-9])/;
+
+// Whether a diff begins below such lines, or fills the rest of a text. A program or a Markdown file goes on below a diff in it.
+function startsBelow(rows) {
+  const at = rows.findIndex((row, i) => /^@@(?:[ \t-]|$)/.test(row) || startsPatch(rows, i));
+  if (at < 0) return false;
+  const rest = rows.slice(at);
+  return (rest.some(row => row.startsWith('@@')) || trimEnd(rest[0]) === '*** Begin Patch')
+    && (rows.slice(0, at).every(row => PREAMBLE.test(row)) || rest.every(row => DIFF_ROW.test(row) || PREAMBLE.test(row)));
+}
+
+/**
+ * Whether the text of a fence is a diff, so that it cannot be the content of a file. In a fence for diffs any text is.
+ * @param {string} info
+ * @param {string[]} inner
+ */
+function holdsDiff(info, inner) {
+  const rows = inner.filter(trim);
+  return rows.length > 0 && (isDiffInfo(info) || rows.slice(0, 2).some(row => row.startsWith('@@')) || startsPatch(rows, 0)
+    || startsBelow(rows)
+    // A list has markers as well, but with one space.
+    || (rows.every(row => /^[-+ \\@]/.test(row)) && (rows.some((row, i) => row[0] === '-' && rows[i + 1]?.[0] === '+')
+      || (rows.some(row => row[0] === ' ') && rows.some(row => /^\+(?! [^ ])/.test(row))))));
+}
+
+/**
+ * Whether a block for a whole file would write a diff into it. A patch file may hold one. But if it exists
+ * and the block starts with a hunk, that can also be an edit of the patch file.
+ * @param {string | undefined} original
+ * @param {EditBlock} edit
+ * @returns {boolean}
+ */
+export function writesDiff(original, { path, search, replacement, patch }) {
+  if (search?.length) return false; // An empty SEARCH fills an empty file.
+  const rows = splitLinesKeepEnds(replacement).map(withoutEol);
+  const info = search ? '' : trim(FENCE.exec(withoutEol(splitLinesKeepEnds(patch)[1] ?? ''))?.[2] ?? '');
+  return isPatchFile(path) ? !!original && !!rows.find(trim)?.startsWith('@@') : holdsDiff(info, rows);
+}
+
 /**
  * `row` is the line of the reply where the block starts, without the path above it.
  * @typedef {{path: string | null, search: string[] | null, replacement: string, patch: string, row: number}} EditBlock
  */
 
 /**
+ * A patch in a reply, from the line `row` up to `end`. `path` is the file that the fence itself names.
+ * @typedef {{text: string, framing: string | null, open: boolean, row: number, end: number, path: string | null}} FencedPatch
+ */
+/**
  * Return null for other diff formats, [] for incomplete edit syntax.
  * Each entry carries a self-contained patch for the existing [path, patch] API.
  * @returns {EditBlock[] | null}
  * @param {string} text
  * @param {boolean} [singleFile] allow bare SEARCH blocks in a single-file applier
- * @param {{text: string, framing: string | null, open: boolean}[]} [patches] collects unified patches. Anchored callers pass it, and then
+ * @param {FencedPatch[]} [patches] collects unified patches. Anchored callers pass it, and then
  *   nothing with an unclear target is ignored and different edit formats cannot be mixed.
  * @param {boolean} [complete] tells that the text cannot be cut off
+ * @param {Map<number, string | null>} [fences] collects the lines that open a fence with a diff below a path line, or an uncommon one. The value is
+ *   the path if backticks or the info string set it apart from prose.
  */
-export function readEditBlocks(text, singleFile = false, patches = undefined, complete = false) {
+export function readEditBlocks(text, singleFile = false, patches = undefined, complete = false, fences = undefined) {
   if (!text.includes(SEARCH) && !text.includes('```') && !text.includes('~~~')) return null;
   const source = splitLinesKeepEnds(text);
   const lines = source.map(withoutEol);
@@ -116,7 +177,7 @@ export function readEditBlocks(text, singleFile = false, patches = undefined, co
     // A unified hunk (including Markdown source) belongs to the legacy parser.
     if (patches && (startsPatch(lines, i) || line.startsWith('@@'))) {
       if (edits.length || patches.length || misnamed || followedByEdit(lines, i + 1)) return [];
-      patches.push({ text: raw(i, lines.length), framing: lineFraming(text), open: true });
+      patches.push({ text: raw(i, lines.length), framing: lineFraming(text), open: true, row: i, end: lines.length, path: null });
       return null;
     }
     if (!patches && unifiedStart.test(line)) {
@@ -147,22 +208,32 @@ export function readEditBlocks(text, singleFile = false, patches = undefined, co
     let body = i + 1;
     while (body < end && !trim(lines[body])) body++;
     const quoted = label && above.startsWith('`');
+    // Some agents put the path after the language, or use a path as the info string.
+    const infoPath = infoTarget(info);
+    const inHeader = infoPath && !infoPath.includes('=') ? filename(infoPath) : null;
+    const target = inHeader ?? label;
     const named = /^(?:diff|patch)$/.test(info) && !quoted;
     const inner = lines.slice(i + 1, end);
     // A single word or filename above a fenced diff is often introductory
     // text. Writing the entire patch into that file would discard its source.
-    // An explicitly backtick-quoted path still denotes a whole patch file.
-    const holdsPatch = (named || (!info && !quoted && !PLAIN.test(above)))
-      && inner.some((row, j) => startsPatch(inner, j) || (named && row.startsWith('@@')));
+    // So would it with any other file, unless an explicit path names a patch file.
+    const first = lines.slice(body, end), explicit = quoted || inHeader ? target : null;
+    const startsDiff = isDiffInfo(info) ? inner.some((row, j) => startsPatch(inner, j) || row.startsWith('@@'))
+      : first.length > 0 && (first[0].startsWith('@@') || startsPatch(first, 0));
+    const labelled = target && startsDiff && (!isPatchFile(target) || editsPath(inner, target));
+    const holdsPatch = labelled || ((named || (!info && !quoted && !PLAIN.test(above)))
+      && inner.some((row, j) => startsPatch(inner, j) || (named && row.startsWith('@@'))));
     if (patches && holdsPatch && holdsSample(inner)) return [];
     if (holdsPatch || (!patches && close === '```' && info === 'diff' && !above.startsWith('`')
         && unifiedStart.test(lines[body]))) {
       // The reply stopped inside an open fence, so rows may be lost.
       if (edits.length || (!complete && end === lines.length)) return [];
+      if (labelled && label && inHeader && label !== inHeader) return [];
       if (patches) {
         const patch = raw(i + 1, end);
-        patches.push({ text: patch, framing: lineFraming(patch), open: false });
+        patches.push({ text: patch, framing: lineFraming(patch), open: false, row: i, end: end + 1, path: explicit });
       }
+      if (labelled || close !== '```') fences?.set(i, explicit);
       fenced = !patches;
       previous = close;
       i = end + 1;
@@ -170,10 +241,7 @@ export function readEditBlocks(text, singleFile = false, patches = undefined, co
     }
     if (patches && (patches.length || (named && label))) return [];
     let path = label;
-    // Some agents put the path after the language, or use a path as the info string.
-    const infoPath = infoTarget(info);
     if (infoPath) {
-      const inHeader = infoPath.includes('=') ? null : filename(infoPath);
       if ((inHeader || patches) && path && path !== inHeader) return [];
       path = inHeader;
     }

@@ -1534,6 +1534,7 @@
     },
     {
       "name": "malformed-markers-triple-plus-header-creation",
+      "unreadable": true,
       "category": "malformed-markers",
       "language": "javascript",
       "original": {},
@@ -1560,6 +1561,7 @@
     },
     {
       "name": "malformed-markers-quad-plus-both-headers",
+      "unreadable": true,
       "category": "malformed-markers",
       "language": "javascript",
       "original": {

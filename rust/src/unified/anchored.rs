@@ -1,6 +1,7 @@
 //! Anchored matching never prefers a closer coordinate over a competing hit.
 use super::{outer_context, Files, Hunk, Op, PatchError, Source};
 use crate::{blank, SPACE};
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 /// A local preview. Keep both maps private. Only `hunks` omits the text.
@@ -41,7 +42,8 @@ pub struct HunkDecision {
     /// - `blocked`: not attempted, or in conflict with an earlier hunk.
     pub status: &'static str,
     /// How a finished hunk was found: `exact`, `comment_gap` when the old rows
-    /// omit standalone comments, or `postimage` when already applied.
+    /// omit standalone comments, `trailing_blank` when blank context rows are past
+    /// the end of the file, or `postimage` when already applied.
     pub method: Option<&'static str>,
     /// Why a hunk is unresolved.
     ///
@@ -367,7 +369,29 @@ fn select<'a>(
     });
     let &[only] = &chosen[..] else {
         if found.is_empty() {
-            return Err(PatchError::NoMatch(path.to_owned()));
+            let Some((cut, start)) = hunk.without_blank_end(source) else {
+                return Err(PatchError::NoMatch(path.to_owned()));
+            };
+            let length = source.len() - start;
+            let [above, below] = outer_context(&cut.ops);
+            let changed = |_| [start + above, source.len() - below];
+            if hunk
+                .narrow(source, cursor, &[[start, length]], changed)
+                .is_empty()
+            {
+                return Err(PatchError::NoMatch(path.to_owned()));
+            }
+            candidates.push(one_based([start, length]));
+            if let Some(again) = repeated(&cut.ops, source, [start, length]) {
+                candidates.push(one_based(again));
+                return Err(PatchError::Ambiguous(path.to_owned()));
+            }
+            return Ok(Some(Hunk {
+                hint: Some(start),
+                label: None,
+                eof: false,
+                ..cut
+            }));
         }
         if chosen.is_empty() {
             return Ok(None);
@@ -390,6 +414,8 @@ fn select<'a>(
     ops.splice(site.insert..site.insert, site.comments);
     Ok(Some(Hunk {
         cr: false,
+        lone: false,
+        marked: false,
         hint: Some(site.start),
         ranges: hunk.ranges,
         label: None,
@@ -517,11 +543,15 @@ pub(super) fn ordered<'a>(
                             d.status = "satisfied";
                             d.method = Some("postimage");
                         } else {
-                            let extra = length - d.counts[0];
-                            d.counts = [length, d.counts[1] + extra];
+                            let old = d.counts[0];
+                            d.counts = [length, d.counts[1] + length - old];
                             count = d.counts[1];
                             d.status = "matched";
-                            d.method = Some(if extra > 0 { "comment_gap" } else { "exact" });
+                            d.method = Some(match length.cmp(&old) {
+                                Ordering::Less => "trailing_blank",
+                                Ordering::Equal => "exact",
+                                Ordering::Greater => "comment_gap",
+                            });
                             checked.push(aligned);
                         }
                     }

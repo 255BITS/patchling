@@ -1,3 +1,4 @@
+export function filename(label: any): any;
 export function namesPath(text: any): any;
 /**
  * The file that a label above an edit names. readEditBlocks() accepts fewer forms, since there
@@ -8,8 +9,20 @@ export function namesPath(text: any): any;
 export function labelName(line: string, lookup: (path: string) => string | undefined): string;
 export function infoTarget(info: any): any;
 /**
+ * Whether a block for a whole file would write a diff into it. A patch file may hold one. But if it exists
+ * and the block starts with a hunk, that can also be an edit of the patch file.
+ * @param {string | undefined} original
+ * @param {EditBlock} edit
+ * @returns {boolean}
+ */
+export function writesDiff(original: string | undefined, { path, search, replacement, patch }: EditBlock): boolean;
+/**
  * `row` is the line of the reply where the block starts, without the path above it.
  * @typedef {{path: string | null, search: string[] | null, replacement: string, patch: string, row: number}} EditBlock
+ */
+/**
+ * A patch in a reply, from the line `row` up to `end`. `path` is the file that the fence itself names.
+ * @typedef {{text: string, framing: string | null, open: boolean, row: number, end: number, path: string | null}} FencedPatch
  */
 /**
  * Return null for other diff formats, [] for incomplete edit syntax.
@@ -17,15 +30,13 @@ export function infoTarget(info: any): any;
  * @returns {EditBlock[] | null}
  * @param {string} text
  * @param {boolean} [singleFile] allow bare SEARCH blocks in a single-file applier
- * @param {{text: string, framing: string | null, open: boolean}[]} [patches] collects unified patches. Anchored callers pass it, and then
+ * @param {FencedPatch[]} [patches] collects unified patches. Anchored callers pass it, and then
  *   nothing with an unclear target is ignored and different edit formats cannot be mixed.
  * @param {boolean} [complete] tells that the text cannot be cut off
+ * @param {Map<number, string | null>} [fences] collects the lines that open a fence with a diff below a path line, or an uncommon one. The value is
+ *   the path if backticks or the info string set it apart from prose.
  */
-export function readEditBlocks(text: string, singleFile?: boolean, patches?: {
-    text: string;
-    framing: string | null;
-    open: boolean;
-}[], complete?: boolean): EditBlock[] | null;
+export function readEditBlocks(text: string, singleFile?: boolean, patches?: FencedPatch[], complete?: boolean, fences?: Map<number, string | null>): EditBlock[] | null;
 /** @param {string} patch Grouped patch emitted by readEditBlocks. */
 export function isParsedEditBlock(patch: string): boolean;
 /**
@@ -58,6 +69,8 @@ export function applyEditBlocks(original: string, edits: EditBlock[]): string;
 export const SEARCH: "<<<<<<< SEARCH";
 export const REPLACE: ">>>>>>> REPLACE";
 export const FENCE: RegExp;
+export const EXTENSION: RegExp;
+export function isPatchFile(path: any): boolean;
 /**
  * A file that stays split across its blocks. Doing that once per block made many small edits to a
  * large file quadratic.
@@ -85,4 +98,15 @@ export type EditBlock = {
     replacement: string;
     patch: string;
     row: number;
+};
+/**
+ * A patch in a reply, from the line `row` up to `end`. `path` is the file that the fence itself names.
+ */
+export type FencedPatch = {
+    text: string;
+    framing: string | null;
+    open: boolean;
+    row: number;
+    end: number;
+    path: string | null;
 };

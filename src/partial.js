@@ -1,13 +1,13 @@
 /** Apply each hunk that fits and report on every one. Nothing here calls a model. */
 import {
   ALREADY_THERE, DriftIndex, END_OF_FILE, HUNK_HEADER_RE, WORD, applySinglePatch, checkOperation, contentLines,
-  driftCopies, dropsNewline, fileLookup, hasGitIndex, hasLiteralCR, hasText, hunkOffset, isHunk, locateExact, placeDrifted,
+  driftCopies, dropsNewline, fileLookup, hasGitIndex, hasLiteralCR, hasText, headerName, hunkOffset, isHunk, locateExact, placeDrifted, readsCR,
   looseEdits, readHunks, readReply, replacementBody, replayHunks, sectionKind,
 } from './applydiff.js';
 import { changedRows, diagnose, findSites, gapCheck, repeated } from './anchored.js';
-import { BlockFile, elidesFile, locateBlock, readEditBlocks } from './editblocks.js';
+import { BlockFile, elidesFile, locateBlock, readEditBlocks, writesDiff } from './editblocks.js';
 import { blockSites, indexedSites, worthIndexing } from './line-index.js';
-import { PatchError, checkArguments, headerPair, lineFraming, safeMapPath, startsPatch, trim, trimEnd } from './patch-syntax.js';
+import { PatchError, checkArguments, headerPair, safeMapPath, trim, trimEnd } from './patch-syntax.js';
 import { splitLines } from './text.js';
 
 /** @typedef {'exact' | 'whitespace' | 'names' | 'context' | 'line_number'} PartialMethod */
@@ -87,7 +87,7 @@ export function applyPartial(diffText, files, { accept } = {}) {
   const ambiguous = new Set();
   let reply;
   try {
-    reply = readReply(diffText, { lookup, ambiguous, unnamed: only !== null });
+    reply = readReply(diffText, { lookup, ambiguous, only });
   } catch (error) {
     if (!(error instanceof PatchError)) throw error;
     const edits = looseEdits(diffText.replace(/^\ufeff/, ''), lookup);
@@ -118,8 +118,8 @@ export function applyPartial(diffText, files, { accept } = {}) {
   });
   const blocks = reply.format === 'blocks';
   const sections = reply.sections.map(([named, patch, error = null, bare = false, label = null], at) => {
-    // A hunk without a header belongs to the only file, unless a line above it names another one.
-    const target = named ?? (error ? error.path ?? null : label === null || label.name === only ? only : null);
+    // A hunk without a header belongs to the file that a line above it names, or else to the only file.
+    const target = named ?? (error ? error.path ?? null : label === null ? only : lookup(label.name) !== undefined ? label.name : null);
     const path = target ?? (label === null || label.name === '/dev/null' ? null : label.name);
     const section = blocks ? { path, patch, head: [], hunks: [], items: [newItem(path, patch.slice(named === null ? 0 : patch.indexOf('\n') + 1))] }
       : splitSection(path, patch, bare, reply.format === 'envelope', label);
@@ -367,8 +367,8 @@ function applyHunks(state, { items }, patch, { accepted, open, headerless }) {
   if (source.startsWith('\ufeff') && !items.some(item => item.body.some(row => row.slice(1).startsWith('\ufeff')))) {
     [mark, source] = ['\ufeff', source.slice(1)];
   }
-  // Chats and editors drop each CR from a Git patch. Then its rows cannot fit a CRLF file literally.
-  const literalCR = hasLiteralCR(patch) && (patch.includes('\r') || lineFraming(source) === null);
+  const literalCR = readsCR(patch, source);
+  if (!literalCR) for (const { hunk } of items) for (const op of hunk?.ops ?? []) op.text = op.text.replace(/\r$/, '');
   const lines = contentLines(source, literalCR);
   const file = {
     index: new DriftIndex(lines, worthIndexing(items)), lines, accepted, indexed: worthIndexing(items),
@@ -623,14 +623,6 @@ function blankEnd(text) {
   return end;
 }
 
-/** Whether a whole-file block holds a diff, although its file is none. @param {string} patch the path, the fence and the rows */
-function holdsDiff(patch) {
-  const [path, fence, ...text] = splitLines(patch), rows = text.slice(0, -1).filter(trim);
-  if (!rows.length || /\.(?:diff|patch|rej)`$/i.test(path)) return false;
-  return (/^[`~]+[ \t]*(?:diff|patch)[ \t]*$/.test(fence) && rows.some(row => /^[-+@]/.test(row))) || rows[0].startsWith('@@') || startsPatch(rows, 0)
-    || (rows.every(row => /^[-+ \\@]/.test(row)) && rows.some((row, i) => row[0] === '-' && rows[i + 1]?.[0] === '+'));
-}
-
 /** Apply one whole-file or SEARCH/REPLACE block. @returns {Region[] | null} null if the whole file is new */
 function applyBlock(state, patch, item, accepted) {
   const [edit] = readEditBlocks(patch, true);
@@ -644,7 +636,7 @@ function applyBlock(state, patch, item, accepted) {
     const text = textOf(state);
     if (text === replacement) settle(item, 'already_there', 0);
     else if (search && text) refuse(item, 'already_exists');
-    else if (!search && holdsDiff(patch)) refuse(item, 'unsupported_section');
+    else if (writesDiff(text, edit)) refuse(item, 'unsupported_section');
     else if (text && elidesFile(text, [edit])) refuse(item, 'elided_file');
     else if (isAccepted('exact')) {
       settle(item, 'applied', 0);
@@ -751,7 +743,7 @@ function refusedPatch(sections, beside, format) {
   const cutOff = sections.at(-1)?.items.at(-1).report.reason === 'cut_off';
   const looksComplete = patch => {
     try {
-      return !readReply(patch, { lookup: () => undefined, ambiguous: new Set(), unnamed: true }).cutOff;
+      return !readReply(patch, { lookup: () => undefined, ambiguous: new Set(), only: '' }).cutOff;
     } catch (error) {
       if (!(error instanceof PatchError)) throw error;
       return false; // Nobody can apply it as it is.
@@ -761,13 +753,6 @@ function refusedPatch(sections, beside, format) {
   const patch = [...unnamed, ...labelled, ...texts].map(text => text.endsWith('\n') ? text : text + '\n').join('');
   // An edit that was cut off must not look complete. An open fence tells so.
   return cutOff && looksComplete(patch) ? '```diff\n' + patch : patch;
-}
-
-// Git quotes a path that a header line could not hold as it is.
-function headerName(path) {
-  if (!/["\\\x00-\x1f\x7f]|^[ ]|[ ]$/.test(path)) return path;
-  const names = { '\t': 't', '\n': 'n', '\r': 'r', '"': '"', '\\': '\\' };
-  return `"${path.replace(/["\\\x00-\x1f\x7f]/g, c => '\\' + (names[c] ?? c.charCodeAt(0).toString(8).padStart(3, '0')))}"`;
 }
 
 /** @param {Item} item @param {number} shift how many lines the refused hunks above it add */

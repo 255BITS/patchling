@@ -298,8 +298,11 @@ fn diff_fences_do_not_overwrite_a_one_word_introduction() {
     assert_eq!(out["patch"], "keep\n");
     assert_eq!(out["f"], "new\n");
     let literal = format!("`patch`\n```diff\n{body}```");
-    let out = apply_diff(&literal, &files).unwrap();
-    assert_eq!(out["patch"], body);
+    // The line above and the header name different files.
+    let error = apply_diff(&literal, &files).unwrap_err();
+    assert_eq!(error.code(), "invalid_patch");
+    let out = apply_diff(&literal.replace("`patch`", "`f.patch`"), &files).unwrap();
+    assert_eq!(out["f.patch"], body);
     assert_eq!(out["f"], "old\n");
     assert!(apply_diff("patch\n```diff\n--- a/f\n```", &files).is_err());
     assert!(apply_diff(&format!("f\n```\nnew\n```\n{patch}"), &files).is_err());
