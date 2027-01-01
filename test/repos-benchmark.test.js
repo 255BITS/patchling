@@ -2,7 +2,7 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ceilingUsd, createBudget, createClient, createReplay } from '../benchmark/repos/client.js';
@@ -83,6 +83,30 @@ test('reports from pytest and node:test give test names', () => {
   const node = '<testsuites>\n<testsuite name="outer"><testsuite name="inner"><testcase name="a" time="1" classname="test"/></testsuite>'
     + '<testcase name="b" classname="test" failure="x"><failure type="e" message="m">text</failure></testcase></testsuite><testcase name="c" classname="test"/></testsuites>';
   assert.deepEqual(readReport(node), { passed: ['c', 'outer > inner > a'], failed: ['outer > b'] });
+});
+
+test('a forged report cannot freeze or stop the runner', () => {
+  const size = 8e6, fill = text => text.repeat(size / text.length);
+  const started = performance.now();
+  for (const report of [fill('<testcase a '), fill('<testcase a="'), '<testcase "' + fill('<testcase a '), '<testcase ' + fill('""') + '>',
+    fill('<testsuite name="x">') + fill('<testcase name="y"/>'), `<testsuite name="${fill('x')}">` + fill('<testcase name="y"/>')]) {
+    assert.deepEqual(readReport(report), { passed: [], failed: [] }, report.slice(0, 40));
+  }
+  // The old pattern needed a minute for half a megabyte. This is 64 MB.
+  assert.ok(performance.now() - started < 30_000);
+  assert.deepEqual(readReport('</testcase></testsuite></testsuite><testcase name="a"/>'), { passed: ['a'], failed: [] });
+});
+
+test('no exit status of the tests looks like a failure of the engine', async () => {
+  // Stands in for the engine: runs only the script of the container, in the scratch folder.
+  const engine = join(scratch, 'engine');
+  writeFileSync(engine, `#!/bin/sh\nwhile [ "$1" != -c ]; do shift; done\nscript=$(printf %s "$2" | sed 's#/tmp/#${scratch}/#g')\nshift 2\ncd '${scratch}' && exec sh -c "$script" "$@"\n`, { mode: 0o755 });
+  for (const [status, exit] of [[0, 0], [1, 1], [125, 1]]) {
+    const result = await runTests(engine, { language: 'python', command: ['sh', '-c', `exit ${status}`] }, new Map());
+    assert.deepEqual([result.exit, result.stopped], [exit, null], `status ${status}`);
+  }
+  writeFileSync(engine, '#!/bin/sh\necho no such image >&2\nexit 125\n');
+  await assert.rejects(runTests(engine, { language: 'python', command: ['true'] }, new Map()), /could not start the container: no such image/);
 });
 
 test('only the chosen tests passing counts as a pass', () => {
@@ -322,6 +346,30 @@ test('the edit check separates proven, plausible and wrong edits', () => {
   assert.equal(checkEdit(stale, files, { 'src/sum.js': fixed.replace('  const second = Number(b);\n', '') }).check, 'wrong');
   assert.equal(checkEdit(stale, files, { 'src/sum.js': before.replace('first - second', 'first + other') }).check, 'adapted');
   assert.equal(checkEdit('<<<<<<< SEARCH\na\n=======\nb\n>>>>>>> REPLACE\n', files, files).check, 'unchecked');
+  // A tool that never adapts a diff has no excuse for other lines.
+  assert.equal(checkEdit(stale, files, { 'src/sum.js': fixed }, { verbatim: true }).check, 'lines');
+  assert.equal(checkEdit(stale, files, { 'src/sum.js': before.replace('first - second', 'first + other') }, { verbatim: true }).check, 'wrong');
+});
+
+test('the edit check accepts right edits in envelopes and repeated diffs', async () => {
+  const update = '*** Update File: src/sum.js\n@@\n   const second = Number(b);\n-  return first - second;\n+  return first + second;\n }\n';
+  const add = '*** Add File: src/new.js\n+export const one = 1;\n+export const two = 2;\n';
+  const files = { 'src/sum.js': before, 'src/old.js': 'old\n' };
+  for (const parts of [add + update, update + add, update.replace('@@\n', '') + add, '*** Delete File: src/old.js\n' + update, update + '*** Delete File: src/old.js\n']) {
+    const patch = `*** Begin Patch\n${parts}*** End Patch\n`;
+    const after = await modes.anchored(patch, files);
+    assert.equal(after['src/sum.js'], fixed);
+    assert.equal(checkEdit(patch, files, after, { verbatim: true }).check, 'lines', parts);
+    assert.equal(checkEdit(patch, files, { ...after, 'src/sum.js': before }).check, 'wrong', parts);
+    assert.equal(checkEdit(patch, files, { ...files, 'src/sum.js': fixed }).check, 'wrong', parts);
+  }
+  for (const between of ['', '```\nAgain:\n```diff\n']) {
+    const { rows, outcomes } = await scripted(diffAnswer(source.patch + between + source.patch));
+    assert.equal(outcomes.anchored, 'pass');
+    const { diff } = rows.find(row => row.type === 'generation');
+    assert.equal(checkEdit(diff, files, { ...files, 'src/sum.js': fixed }).check, 'git');
+    assert.equal(checkEdit(diff, files, files).check, 'wrong');
+  }
 });
 
 test('a tool that reports success for a wrong edit scores wrong_edit', async t => {
@@ -331,6 +379,16 @@ test('a tool that reports success for a wrong edit scores wrong_edit', async t =
   const { rows, outcomes } = await scripted(fakeSend('reference', suite.sources));
   assert.deepEqual(outcomes, { anchored: 'wrong_edit', 'smartapply-offline': 'pass', 'smartapply-repair': 'pass' });
   assert.ok(rows.filter(row => row.type === 'trial').every(row => row.disagrees));
+});
+
+test('changed lines that differ from the diff are a wrong edit by applyAnchored and listed for smartapply', async t => {
+  const original = { ...modes };
+  const stale = source.patch.replace('Number(a)', 'parse(a)');
+  for (const mode of Object.keys(modes)) modes[mode] = async (diff, files) => ({ ...files, 'src/sum.js': before.replace('first - second', 'first + other') });
+  t.after(() => Object.assign(modes, original));
+  const { rows, outcomes } = await scripted(diffAnswer(stale));
+  assert.deepEqual(outcomes, { anchored: 'wrong_edit', 'smartapply-offline': 'fail', 'smartapply-repair': 'fail' });
+  assert.match(report(rows), /Check by hand, some changed lines differ from the diff: m smartapply-offline sum \(fail\), m smartapply-repair sum \(fail\)\./);
 });
 
 test('the report counts every planned task and gives an honest interval', () => {

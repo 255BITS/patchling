@@ -83,13 +83,15 @@ function tally(lines, sign, counts = new Map()) {
   return counts;
 }
 
-/** Net lines that a unified diff adds (+) and removes (-). Null if it has no hunks, as with edit blocks. */
-function requestedLines(patch) {
+/** Net lines that a diff or envelope adds (+) and removes (-). Null if it has no hunks, as with edit blocks. */
+function requestedLines(patch, before) {
   const counts = new Map();
   let inside = false, hunks = 0;
   const lines = patch.split('\n');
   for (const [index, line] of lines.entries()) {
-    if (line.startsWith('@@')) { inside = true; hunks++; }
+    const [, action, path] = /^\*\*\* (Add|Update|Delete) File: (.*?)\s*$/.exec(line) ?? [];
+    if (action === 'Delete') tally((before[path] ?? '').split('\n'), -1, counts);
+    if (action || line.startsWith('@@')) { inside = true; hunks++; }
     else if (line.startsWith('diff --git ') || (line.startsWith('--- ') && lines[index + 1]?.startsWith('+++ '))) inside = false;
     else if (inside && /^[+-]/.test(line)) tally([line.slice(1)], line[0] === '+' ? 1 : -1, counts);
   }
@@ -103,11 +105,20 @@ function requestedLines(patch) {
  * - `adapted`: as many lines changed as requested, but some differ, for example after a rename.
  * - `unchecked`: the reply has no hunks to compare with.
  * - `wrong`: the result differs from Git's, or edits were lost or made up.
+ * With `verbatim` the tool never adapts a diff, so `adapted` is `wrong` too.
  */
-export function checkEdit(patch, before, after) {
+export function checkEdit(patch, before, after, { verbatim = false } = {}) {
+  const edit = compareEdit(patch, before, after, verbatim);
+  // A reply can repeat a whole file section. Patchling skips the copy, but Git and the line counts do not.
+  const sections = patch.split(/^(?=diff --git |--- .*\n\+\+\+ )/m);
+  const once = [...new Map(sections.map(section => [section.trimEnd(), section])).values()].join('');
+  return edit.check === 'wrong' && once !== patch ? compareEdit(once, before, after, verbatim) : edit;
+}
+
+function compareEdit(patch, before, after, verbatim) {
   const git = applyWithGit(patch, before);
   if (git) return sameFiles(git, after) ? { check: 'git' } : { check: 'wrong', detail: 'differs from git apply' };
-  const wanted = requestedLines(patch);
+  const wanted = requestedLines(patch, before);
   if (!wanted) return { check: 'unchecked' };
   const made = new Map();
   for (const text of Object.values(after)) tally(text.split('\n'), 1, made);
@@ -127,7 +138,7 @@ export function checkEdit(patch, before, after) {
     else extra.remove -= difference;
   }
   if (!examples.length) return { check: 'lines' };
-  if (lost.add === extra.add && lost.remove === extra.remove) return { check: 'adapted' };
+  if (!verbatim && lost.add === extra.add && lost.remove === extra.remove) return { check: 'adapted' };
   return { check: 'wrong', detail: `lines differ from the diff: ${examples.slice(0, 3).join(' | ')}` };
 }
 
@@ -191,7 +202,7 @@ export async function trials(task, source, generation, { model, maxTokens, reque
     }
     const elapsed = performance.now() - started;
     if (files) {
-      const edit = checkEdit(generation.diff, source.visible, files);
+      const edit = checkEdit(generation.diff, source.visible, files, { verbatim: mode === 'anchored' });
       const result = digest(Object.entries(files).sort());
       const { tree, unfit } = project(task, source, files);
       if (tree && !tested.has(result)) tested.set(result, await test(task, tree));

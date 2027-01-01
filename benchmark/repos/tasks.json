@@ -111,7 +111,7 @@
     "base": "28416f9ca0420de3f39298693c8e5472ff41b62c",
     "reference": "c43733c2a4370f39a7ee561c7385194150ba6480",
     "date": "2026-12-13",
-    "license": { "spdx": "MIT", "file": "LICENSE", "notice": "Copyright 2024 Jens Oliver Meiert" },
+    "license": { "spdx": "MIT", "file": "LICENSE.txt", "notice": "Copyright 2024 Jens Oliver Meiert" },
     "goal": "checkMarkup skips everything inside svg and math elements, except HTML inside foreignObject in SVG. Other elements can hold HTML there as well. Also check the HTML inside desc and title in SVG, and inside mi, mo, mn, ms and mtext in MathML. This must work both with and without the jsx option. SVG and MathML content around these elements stays unchecked, so in <svg><desc><center></desc><image/></svg> only center is reported. The text of a title outside SVG is treated as before.",
     "visible": ["src/index.js"],
     "tests": ["bin/obsohtml.test.js"],

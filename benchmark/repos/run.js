@@ -81,6 +81,7 @@ async function prove(task, source, test) {
   const problems = [];
   const other = source.changed.filter(path => !task.visible.includes(path) && !task.tests.includes(path) && !/\.(md|rst)$/.test(path));
   if (other.length) problems.push(`the reference change also touches ${other.join(', ')}`);
+  if (!source.before.get(task.license.file)?.content.includes(task.license.notice)) problems.push(`${task.license.file} does not hold the license notice`);
   // A refusal is a result to record, not a reason to drop the task. That would favor Patchling.
   const refusesReference = {};
   for (const mode of ['anchored', 'smartapply-offline']) {

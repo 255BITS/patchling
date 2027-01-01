@@ -39,6 +39,8 @@ export function report(rows) {
   }
   const disagree = [...new Set(trials.filter(row => row.disagrees).map(row => `${row.model} ${row.task}`))];
   if (disagree.length) lines.push('', `The modes made different edits from the same diff: ${disagree.join(', ')}.`);
+  const adapted = trials.filter(row => row.edit === 'adapted').map(row => `${row.model} ${row.mode} ${row.task} (${row.outcome})`);
+  if (adapted.length) lines.push('', `Check by hand, some changed lines differ from the diff: ${adapted.join(', ')}.`);
   if (!end?.complete) lines.push('', `Incomplete run${end?.reason ? `: ${end.reason.replace(/\.$/, '')}` : ''}. Missing trials count as errors.`);
   return lines.join('\n');
 }

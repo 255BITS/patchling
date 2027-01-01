@@ -147,24 +147,32 @@ export function tar(files) {
 const entities = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", '#10': '\n', '#9': '\t', '#13': '\r' };
 const unescape = text => text.replace(/&(#?\w+);/g, (all, name) => entities[name] ?? all);
 
-/** Names of the tests that passed and failed in a JUnit report from pytest or node:test. */
+/**
+ * Names of the tests that passed and failed in a JUnit report from pytest or node:test.
+ * Model-written code can forge this file, and it is read outside the container. So the pattern takes linear time,
+ * and a report whose test names add up to more than the output limit counts as empty.
+ */
 export function readReport(xml) {
-  const passed = [], failed = [], suites = [];
-  let test = null;
+  const passed = [], failed = [], suites = [''];
+  let test = null, size = 0;
   const finish = () => {
-    if (test.skipped) return;
-    (test.failed ? failed : passed).push(test.name);
+    if (test && !test.skipped) (test.failed ? failed : passed).push(test.name);
+    test = null;
   };
-  for (const [, close, tag, text, empty] of xml.matchAll(/<(\/?)(testsuite|testcase|failure|error|skipped)\b((?:[^>"]|"[^"]*")*?)(\/?)>/g)) {
+  for (const [, close, tag, text] of xml.matchAll(/<(\/?)(testsuite|testcase|failure|error|skipped)\b([^<>"]*(?:"[^"]*"[^<>"]*){0,99})>/g)) {
+    const empty = text.endsWith('/');
     const attribute = key => unescape(new RegExp(`\\b${key}="([^"]*)"`).exec(text)?.[1] ?? '');
     if (tag === 'testsuite') {
+      const name = attribute('name');
       if (close) suites.pop();
-      else if (!empty) suites.push(attribute('name'));
+      else if (!empty) suites.push((suites.at(-1) ?? '') + (name === 'pytest' ? '' : name + ' > '));
     } else if (tag === 'testcase') {
-      if (close) { finish(); test = null; continue; }
-      const scope = attribute('classname') && attribute('classname') !== 'test' ? [attribute('classname')] : suites.filter(name => name !== 'pytest');
-      test = { name: [...scope, attribute('name')].join(' > '), failed: false, skipped: false };
-      if (empty) { finish(); test = null; }
+      if (close) { finish(); continue; }
+      const scope = attribute('classname');
+      test = { name: (scope && scope !== 'test' ? scope + ' > ' : suites.at(-1) ?? '') + attribute('name'), failed: false, skipped: false };
+      size += test.name.length;
+      if (size > limits.output) return { passed: [], failed: [] };
+      if (empty) finish();
     } else if (test && !close) {
       test[tag === 'skipped' ? 'skipped' : 'failed'] = true;
     }
@@ -180,8 +188,9 @@ export async function runTests(engine, task, files) {
   const command = reporters[task.language](task.command);
   // The report goes to stdout alone. What the tests print goes to stderr, cut to the end.
   // Test programs can turn the time limit into an ordinary exit status, so the script measures the time itself.
+  // Status 125 from the tests becomes 1, because 125 would look like a failure of the engine and end the run.
   const script = `tar -x -f - || exit 125; start=$(date +%s); timeout -k 5 ${limits.seconds} "$@" >/tmp/log 2>&1; code=$?; `
-    + `[ $(($(date +%s) - start)) -lt ${limits.seconds} ] || code=124; tail -c 4000 /tmp/log >&2; cat ${reportPath} 2>/dev/null; exit $code`;
+    + `[ $(($(date +%s) - start)) -lt ${limits.seconds} ] || code=124; [ $code -ne 125 ] || code=1; tail -c 4000 /tmp/log >&2; cat ${reportPath} 2>/dev/null; exit $code`;
   const started = performance.now();
   const environment = Object.entries(task.environment ?? {}).map(([key, value]) => `${key}=${value}`);
   const result = await inContainer(engine, task.language, script, ['env', ...environment, ...command], tar(files), limits.seconds + 120);

@@ -41,11 +41,21 @@ Patchling's public `generateDiff` asks the model once per task. Each mode then a
 | `pass` | The chosen tests pass, no other test fails and none is missing. |
 | `fail` | The diff was applied and the tests do not all pass. |
 | `refused` | Patchling refused the diff. |
-| `wrong_edit` | Patchling reported success, but the files differ from the diff. This counts even if the tests pass. |
+| `wrong_edit` | Patchling reported success, but the edit check below failed. This counts even if the tests pass. |
 | `no_diff` | The model declined, sent no diff or reached the output limit. |
 | `error` | The provider failed or a replay had no recorded reply. |
 
-To find wrong edits, the runner compares the result with `git apply` if every hunk fits at the lines it names. Otherwise it compares the changed lines with the diff. That second check cannot prove that an edit is in the right place. Such rows have `edit: "lines"`, and `disagrees: true` if two modes made different files from one diff.
+To find wrong edits, the runner compares the result with `git apply` if every hunk fits at the lines it names. Otherwise it compares the changed lines with the diff, which cannot prove that an edit is in the right place. Each applied row says in `edit` what was checked:
+
+| `edit` | Meaning |
+| --- | --- |
+| `git` | The files equal Git's result. |
+| `lines` | Exactly the lines in the diff changed. Their place is not proven. |
+| `adapted` | As many lines changed as the diff asks for, but some differ. `smartapply` does this on purpose, for example after a rename. It can also be a wrong edit, so the report lists these rows to check by hand. `applyAnchored` never adapts a diff, so there it counts as `wrong`. |
+| `unchecked` | The reply has no hunks to compare with, only edit blocks. |
+| `wrong` | The files differ from Git's result, or lines are missing or made up. The outcome is `wrong_edit`. |
+
+Rows have `disagrees: true` if two modes made different files from one diff.
 
 ## Run it
 
@@ -103,7 +113,8 @@ Project tests and model-written code are untrusted. They run only in a container
 - **12 tasks are a small sample.** If a model passes all 12, its 95% interval is still 76% to 100%. At 6 of 12 it is 25% to 75%. The benchmark can show large differences between models. It cannot rank similar ones. Differences between modes are more reliable, because all modes apply the same diff.
 - **The tasks are easier than daily work.** They were picked by hand for small changes, fast tests and few dependencies. The model is shown the right files, which hides the problem of finding them.
 - **One attempt per task.** `generateDiff` uses temperature 1 by default, so a second run can give other results.
-- **The goals were written by Claude Opus 5.6** after reading the real change and its tests. They name the behavior that the tests check. This could favor Claude models. At least three reference changes were also written with help from a Claude model.
+- **The goals were written by Claude Opus 5.6** after reading the real change and its tests. This could favor Claude models. At least three reference changes were also written with help from a Claude model.
+- **At least two goals ask for more than their tests check.** A solution of `babelfish-script-before-region` also passes if it never raises the requested error for a second region or script. One of `pychord-omitted-notes` also passes if it tries a missing third before a missing fifth.
 - **Newer models may know the changes.** All commits are public. A model trained after December 2026 may have seen them.
 - **Some suites are partial.** Tests that need Git, type checkers or other extra tools are left out. The command in `tasks.json` is exact.
 - **Cheating is not detected.** Model-written code runs in the same process as the tests. The runner catches code that ends early, not code that fakes results.
