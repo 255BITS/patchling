@@ -103,3 +103,42 @@ window plus 30 minutes. OpenAI temporarily retains response data even with
 `store: false`. A transport failure or deadline can leave a paid job running.
 The client retries transient reads of the same response and never resubmits
 the proposal. Calling it again creates a new request.
+
+### Reconnect after an interruption
+
+With `http` enabled, use `openai_background_with_checkpoint` to persist
+the private ID before polling. The caller owns durable storage. Record a
+request fingerprint, model, start time, phase and input hashes before
+submitting. Associate the ID with that record atomically. A callback error
+stops the wait and leaves any accepted job on the provider.
+
+```rust,no_run
+# #[cfg(feature = "http")]
+# mod recoverable {
+use patchling::model::{
+    extract_diff, generate_diff, openai_background_with_checkpoint,
+    reconnect_openai_background, ChatOptions, CompletionWindow, ModelError,
+};
+
+fn propose(key: &str, input: &str, save: impl FnOnce(&str) -> Result<(), ModelError>)
+    -> Result<String, ModelError>
+{
+    generate_diff(input, "Translate into French", Some("gpt-6.3-astra"), |request| {
+        openai_background_with_checkpoint(
+            request, key, ChatOptions::default(), CompletionWindow::Soonest, save,
+        )
+    })
+}
+
+fn recover(key: &str, saved_id: &str) -> Result<String, ModelError> {
+    let reply = reconnect_openai_background(saved_id, key, None, CompletionWindow::Soonest)?;
+    extract_diff(&reply)
+}
+# }
+# fn main() {}
+```
+
+Keep IDs private. Retrieval issues GET requests only and returns completed
+assistant text. Use `extract_diff` and check the original input hashes
+before applying anything. If no ID was saved or the response has expired,
+check provider history before deciding to start another paid request.

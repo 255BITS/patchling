@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The Rust crate is packaged for crates.io. Install it with `cargo add patchling`.
+- Save the ID of an OpenAI background proposal before the first poll with `openAIBackground.onAccepted` in JavaScript or `openai_background_with_checkpoint` in Rust. Read it again later with `reconnectOpenAIDiff` or `reconnect_openai_background`, which only send GET requests.
+
 ## [0.3.7] — 2027-01-01 (unreleased)
 
 - Added [use cases with screenshots](docs/use-cases.md): moving water, floor tiles and firelight, each trained from one sentence.

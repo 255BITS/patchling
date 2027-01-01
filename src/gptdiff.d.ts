@@ -73,6 +73,26 @@ export function callLlmForDiff(systemPrompt: string, userPrompt: string, filesCo
     totalTokens: number;
 }>;
 /**
+ * Retrieve an accepted proposal using GET only. The token counts belong
+ * to the original generation. Repeated retrievals report the same usage.
+ * @param {string} responseId private value saved by openAIBackground.onAccepted
+ * @param {{ apiKey: string, baseUrl: string, signal?: AbortSignal,
+ *   completionWindow?: 'soonest'|'2h'|'8h', timeoutMs?: number }} opts
+ * @returns {Promise<{ diff: string, promptTokens: number, completionTokens: number, totalTokens: number }>}
+ */
+export function reconnectOpenAIDiff(responseId: string, opts: {
+    apiKey: string;
+    baseUrl: string;
+    signal?: AbortSignal;
+    completionWindow?: "soonest" | "2h" | "8h";
+    timeoutMs?: number;
+}): Promise<{
+    diff: string;
+    promptTokens: number;
+    completionTokens: number;
+    totalTokens: number;
+}>;
+/**
  * Generate a git diff from an environment string and a goal.
  *
  * @param {string} environment  the codebase as a string (see buildEnvironment)
@@ -84,8 +104,9 @@ export function callLlmForDiff(systemPrompt: string, userPrompt: string, filesCo
  * @param {number} [opts.maxTokens]
  * @param {string} [opts.apiKey]
  * @param {string} [opts.baseUrl]
- * @param {{completionWindow?: 'soonest'|'2h'|'8h', timeoutMs?: number}} [opts.openAIBackground]
- *   Poll one OpenAI proposal. Requires direct openAIOptions(). Stopping can leave a paid request running.
+ * @param {{completionWindow?: 'soonest'|'2h'|'8h', timeoutMs?: number,
+ *   onAccepted?: (responseId: string) => void | Promise<void>}} [opts.openAIBackground]
+ *   Poll one direct OpenAI proposal. Save its private ID in onAccepted before the first poll.
  * @param {string} [opts.prepend]    text prepended to the system prompt
  * @param {number} [opts.budgetTokens]
  * @param {Array}  [opts.images]
@@ -112,6 +133,7 @@ export function generateDiff(environment: string, goal: string, opts?: {
     openAIBackground?: {
         completionWindow?: "soonest" | "2h" | "8h";
         timeoutMs?: number;
+        onAccepted?: (responseId: string) => void | Promise<void>;
     };
     prepend?: string;
     budgetTokens?: number;
