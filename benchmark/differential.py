@@ -32,7 +32,7 @@ def cases():
         raise ValueError("Empty benchmark corpus")
     for example in examples:
         yield {"name": example["name"], "original": example["original"], "diff": example["diff"],
-               "refused": example.get("refused", False)}
+               "refused": example.get("refused", False) or example.get("unreadable", False)}
 
     # Compare against an independent expected map, not just the other runtime.
     # Rust reads these same inputs in rust/tests/conformance.rs.

@@ -22,7 +22,7 @@ pub fn validate(path: &str) -> Result<(), PatchError> {
 }
 
 // Git quotes paths as C strings, encoding non-ASCII bytes in octal.
-fn decode(name: &str) -> Result<String, PatchError> {
+pub fn decode(name: &str) -> Result<String, PatchError> {
     if !name.starts_with('"') {
         return Ok(name.to_owned());
     }
@@ -62,6 +62,24 @@ fn decode(name: &str) -> Result<String, PatchError> {
         return Err(invalid());
     }
     String::from_utf8(result).map_err(|_| invalid())
+}
+
+/// Quote a path that a header line could not hold as it is.
+pub fn encode(path: &str) -> String {
+    let odd = |c: char| matches!(c, '"' | '\\') || c.is_ascii_control();
+    if !path.contains(odd) && !path.starts_with(' ') && !path.ends_with(' ') {
+        return path.to_owned();
+    }
+    let mut result = String::from('"');
+    for c in path.chars() {
+        match c {
+            '"' | '\\' => result.extend(['\\', c]),
+            _ if c.is_ascii_control() => result.push_str(&format!("\\{:03o}", u32::from(c))),
+            _ => result.push(c),
+        }
+    }
+    result.push('"');
+    result
 }
 
 /// Parse a single --- or +++ path, retaining spaces inside it and ignoring

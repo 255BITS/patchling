@@ -45,3 +45,18 @@ test('transform can generate with a model and apply without one', async () => {
   assert.ok(result.verified);
   assert.match(result.log[0].error, /without a model/);
 });
+
+const header = '--- a/f.js\n+++ b/f.js\n';
+for (const [name, original, diff, expected] of [
+  ['an insertion below a row that changed is refused', 'class A {\n  die() {\n    this.dead = true;\n  }\n}\n', `${header}@@ -3,3 +3,4 @@\n     this.dead = true;\n   }; // end\n+  hop() {}\n }\n`, 'no_match'],
+  ['an insertion above a row that did not change is placed', 'let speed = 1;\nlet lives = 3;\nfunction jump() {\n  hero.y -= 2;\n}\n', `${header}@@ -2,3 +2,4 @@\n let lives = 4; // three\n+let score = 0;\n function jump() {\n   hero.y -= 2;\n`,
+    'let speed = 1;\nlet lives = 3;\nlet score = 0;\nfunction jump() {\n  hero.y -= 2;\n}\n'],
+  ['numbered hunks out of order are refused', 'x\na\ny\nx\na\ny\nx\na\ny\n', `${header}@@ -4,3 +4,3 @@\n x\n-a\n+b\n y\n@@ -1,3 +1,3 @@\n x\n-a\n+c\n y\n`, 'no_match'],
+  ['a hunk in a fence below a path is applied', 'a\n', '`f.js`\n```diff\n@@ -1 +1 @@\n-a\n+b\n```\n', 'b\n'],
+  ['a hunk without a path is refused', 'a\n', '```diff\n@@ -1 +1 @@\n-a\n+b\n```\n', 'invalid_patch'],
+  ['a CRLF file gets CRLF rows from a Git patch with LF', 'a\r\nb\r\n', `diff --git a/f.js b/f.js\nindex 1234567..89abcde 100644\n${header}@@ -1,2 +1,3 @@\n a\n+added\n b\n`, 'a\r\nadded\r\nb\r\n'],
+]) test(`smartapply, local only: ${name}`, async () => {
+  const run = smartapply(diff, { 'f.js': original }, { localOnly: true });
+  if (/^[a-z_]+$/.test(expected)) await assert.rejects(run, { code: expected });
+  else assert.deepEqual(await run, { 'f.js': expected });
+});

@@ -44,6 +44,11 @@ const REPLAY_DIFFERS = [
   // applyDiff trusts exact counts. applyPatchToFile refuses when every added row is doubled.
   'all-additions-doubled',
   'doubled-plus-evidence-is-per-hunk',
+  // The map shows that the quoted name is a file.
+  'bare-hunk-below-path-with-space',
+  // The single-file functions read context rows literally.
+  'blank-context-past-the-end', 'blank-context-past-an-unterminated-end', 'two-blank-context-rows-past-the-end',
+  'blank-context-past-an-insertion-at-the-end',
 ];
 test('per-file patch strings replay to the same files', () => {
   const differs = [];

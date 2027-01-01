@@ -198,6 +198,26 @@ export function findSites(index, hunk, { unterminated, comments, indexed }, curs
 }
 
 /**
+ * Models copy blank rows from the prompt that are past the end of the file. Leave out the fewest blank context rows at the
+ * end of a hunk, so that the other old rows end at the last line. Null if the hunk fits as it is, or not even then.
+ * @param {string[]} lines
+ * @param {Operation[]} ops
+ * @returns {{start: number, ops: Operation[]} | null}
+ */
+export function withoutBlankEnd(lines, ops) {
+  const rows = list => list.filter(op => op.kind !== 'add').map(op => op.text);
+  for (let end = ops.length - 1; end > 0; end--) {
+    const { kind, text, noNewline } = ops[end];
+    if (kind !== 'context' || trim(text) || noNewline) return null;
+    const kept = ops.slice(0, end), old = rows(kept), start = lines.length - old.length;
+    if (!old.some(trim) || start < 0 || old.some((text, i) => lines[start + i] !== text)) continue;
+    const fits = !blockSites(lines, rows(ops)).next().done;
+    return fits || blockSites(lines, old).next().value !== start ? null : { start, ops: kept };
+  }
+  return null;
+}
+
+/**
  * Say why the old rows of a hunk are nowhere in the file. The estimate is the closest place.
  * @param {LineIndex} index
  * @param {Operation[]} old
@@ -308,9 +328,15 @@ export function anchorHunks(source, lines, hunks, unterminated, literal, plan) {
     if (!old.length && checked.at(-1)?.ops.some(op => op.noNewline && op.kind !== 'del')) {
       throw new PatchError('Content after the end-of-file marker', { hunk: number + 1 });
     }
-    const { hits, mislabelled, ...found } = old.length ? findSites(index, hunk, file, cursor)
+    const { mislabelled, ...found } = old.length ? findSites(index, hunk, file, cursor)
       : { hits: [{ start: lines.length, end: lines.length, ops }], post: [] };
-    let { post } = found;
+    let { hits, post } = found, trailing = false;
+    const cut = hits.length || post.length || mislabelled ? null : withoutBlankEnd(lines, ops);
+    const site = cut && { ...cut, end: lines.length };
+    if (site && narrowSites([{ ...site, ...changedRows(site.ops, site) }], hunk, index).length) {
+      hits = [site];
+      trailing = true;
+    }
     if (mislabelled) {
       if (!plan) {
         throw new PatchError('The hunk label rules out every match', { code: 'no_match', reason: 'label_mismatch', hunk: number + 1 });
@@ -318,7 +344,7 @@ export function anchorHunks(source, lines, hunks, unterminated, literal, plan) {
       record.reason = 'label_mismatch';
       continue;
     }
-    if (old.length && hits.length === 1 && !post.length) post = repeated(lines, ops, hits[0]);
+    if (old.length && hits.length === 1 && !post.length) post = repeated(lines, trailing ? hits[0].ops : ops, hits[0]);
     const sites = [...hits, ...post];
     if (!plan && sites.length === 1) sites.push(...disputed(lines, hunk, sites[0].start, cursor));
     record.candidates = sites.map(({ start, end }) => [start + 1, end - start]);
@@ -359,7 +385,7 @@ export function anchorHunks(source, lines, hunks, unterminated, literal, plan) {
       record.method = 'postimage';
       record.status = 'satisfied';
     } else {
-      record.method = match.ops === ops ? 'exact' : 'comment_gap';
+      record.method = trailing ? 'trailing_blank' : match.ops === ops ? 'exact' : 'comment_gap';
       record.status = 'matched';
       record.counts = [length, next.length + length - old.length];
       record.staged[1] = record.counts[1];

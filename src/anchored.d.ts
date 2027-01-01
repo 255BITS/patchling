@@ -70,6 +70,17 @@ export function findSites(index: LineIndex, hunk: Hunk, { unterminated, comments
     mislabelled?: boolean;
 };
 /**
+ * Models copy blank rows from the prompt that are past the end of the file. Leave out the fewest blank context rows at the
+ * end of a hunk, so that the other old rows end at the last line. Null if the hunk fits as it is, or not even then.
+ * @param {string[]} lines
+ * @param {Operation[]} ops
+ * @returns {{start: number, ops: Operation[]} | null}
+ */
+export function withoutBlankEnd(lines: string[], ops: Operation[]): {
+    start: number;
+    ops: Operation[];
+} | null;
+/**
  * Say why the old rows of a hunk are nowhere in the file. The estimate is the closest place.
  * @param {LineIndex} index
  * @param {Operation[]} old
