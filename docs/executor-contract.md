@@ -81,7 +81,9 @@ Text above the first patch header and ordinary text after a complete numbered
 hunk are ignored. So are mail signatures. Diff fences are unwrapped. They have to be closed. A patch in a
 fence for another language, such as `` ```python ``, is an example, also inside another fence, unless a
 [path line](#a-path-above-a-diff) is above it. An edit outside the fences, or two kinds of edit in one reply, is
-`invalid_patch`. That includes a hunk above the first file header, and a `-` row above a `+` row beside a fenced diff. So is
+`invalid_patch`. That includes a hunk above the first file header, and a `-` row above a `+` row beside a fenced diff.
+Below a line that names a file, rows that only add or only remove count too, also above the `@@` line of a hunk, but a list does not. In a fence without a path, a `-` row above a `+` row
+can be the output of a test. It is an edit only if the file that the text above names has the removed row. So is
 a whole file above or below a patch, and a NUL character anywhere. One leading
 byte order mark is dropped.
 
@@ -125,19 +127,23 @@ backticks and `src/a.js:` are prose, and a fence below them is an example.**
 
 Models often name the file in the line above a diff, with or without file headers.
 
-- A fence holds a diff if its language is `diff` or `patch`, or if its text starts with file headers or with `@@`.
-  **Such a text is never written into the file that the line names.** With file headers, it edits the file in the headers.
+- A fence holds a diff if its language is `diff` or `patch`, or if its text starts with file headers or with `@@`. Comments
+  and the lines that Git, Subversion or a mail write above a diff, such as `index 1234567..89abcde` or `Index: a.js`, may come first.
+  So may other text if only rows of a diff follow it. With such lines on top, a fence below a path is `invalid_patch` unless its language is
+  `diff` or `patch`.
+  **Such a text is never written into the file that the line names**, nor by an empty SEARCH block. With file headers, it edits the file in the headers.
 - If the line and the headers name different files, the reply is `invalid_patch`. A shorter path agrees with a longer one
   that ends in it, such as `a.js` and `src/a.js`. So does a word without a dot, a slash or backticks, such as `Patch`.
 - **A hunk without file headers belongs to the file that the nearest line above it names.** The line can stand above the fence,
   directly above the `@@` or in the info string. These forms count, also with a colon, with bold text or in a heading:
   `` `src/a.js` ``, `src/a.js`, `File: src/a.js`, `In src/a.js:`, `Index: src/a.js`, `*** Update File: src/a.js`, and only one of
-  the lines `--- a/src/a.js` and `+++ b/src/a.js`. Blank lines and a sentence may follow.
-- The map must have that file. If it does not, or if the last sentence above the hunk speaks of another file,
-  as in ``Now `b.js`:``, the reply is `invalid_patch`.
+  the lines `--- a/src/a.js` and `+++ b/src/a.js`. Blank lines and sentences may follow.
+- The map must have that file. If it does not, the reply is `invalid_patch`.
+- **So is a reply in which a sentence or a list item between that line and the hunk speaks of another file**, as in ``Now `b.js`:``.
+  The last one that speaks of any file counts. Text in closed code fences that hold no edit, such as the output of a command, does not count.
 - A line with the name of another file below a complete hunk starts an edit of that file. It is not a row of the hunk.
 - Without such a line, a hunk without file headers is `invalid_patch`. In the functions that are not portable, a second diff fence
-  without a name continues the file above it.
+  without a name continues the file above it, unless the text between them speaks of another file.
 - A path that ends in `.diff`, `.patch` or `.rej` can get a diff as its text. Above a `diff` or `patch` fence with
   file headers, the line must then be in backticks. If the headers name
   the patch file itself, they edit it. If the file exists and the fence starts with `@@`, both are possible, and the reply is `invalid_patch`.
@@ -402,7 +408,8 @@ These differ on purpose. Do not swap one for another without reading this.
   takes a new name only if the old rows at that place show it for that use. If they do not settle the name or
   the place, the model is asked. Its reply must then have the names that are settled.
 - The looser repairs refuse a hunk whose context contradicts the place: a quoted row above the edit is in the file once, above the
-  place, and its block ends before it. Another quoted row near the place outweighs that. A quoted row that the file does not have says nothing, so
+  place, and its block ends before it. Another quoted row whose block holds the place outweighs that, such as `class A {`. In INI, Markdown and
+  other files without indentation there are no blocks. A quoted row that the file does not have says nothing. So
   [an edit of another function](alternatives.md#context-from-another-function) is still possible.
 - An insertion next to a row that changed in the file is placed only if the row on its other side is still there.
 - The looser repairs never use the line number to choose a place. If it names another place that resembles the old rows,
@@ -441,7 +448,7 @@ The result has `files`, `hunks` and `refusedPatch` (`refused_patch` in Python).
 - **Correct a refused hunk before you apply it again.** One that was outside the fences or that an earlier hunk ruled out
   can fit without a correction.
 - If the map has only one file, a hunk that names no file belongs to it, unless the hunk only adds lines. A
-  [line above the hunk](#a-path-above-a-diff) and the file of the edits above count as a
+  [line above the hunk](#a-path-above-a-diff), a sentence above it and the file of the edits above count as a
   name. If that is another file, the hunk is refused as `no_file_header`.
 - If the line above and the file headers name different files, the hunks are refused as `unsupported_section`.
 - Hunks for a file are matched against its text before the section, and never change the same line. Each section sees the
