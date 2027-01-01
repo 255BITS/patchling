@@ -783,20 +783,33 @@ function locateExact(hunk, index, cursor, indexed, unterminated) {
   if (!sites.length) throw new PatchError('No match for a hunk', { code: 'no_match' });
   const copies = sites.length;
   const atLastLine = site => site.end === lines.length;
-  // Only the last line of an unterminated file can have an old row with a marker.
-  // A marker on an added row also selects the last line, but never against a line number.
-  if (marked && sites.some(atLastLine) && (old.some(op => op.noNewline) ? unterminated : bare)) {
-    sites = sites.filter(atLastLine);
-  }
+  // Git marks the last old row if the file lacks a final line break, and the last
+  // added row if the result does. Without a line number that selects the last line.
+  const next = ops.filter(op => op.kind !== 'del').at(-1);
+  const selects = old.at(-1).noNewline ? unterminated : next?.kind === 'add' && next.noNewline;
+  if (bare && selects && sites.some(atLastLine)) sites = sites.filter(atLastLine);
   if (bare) sites = narrowSites(sites.map(site => ({ ...site, ...changedRows(ops, site) })), hunk, index);
   if (!sites.length) throw new PatchError('The hunk label rules out every match', { code: 'no_match', reason: 'label_mismatch' });
   const site = sites.reduce((best, other) => Math.abs(other.start - hint) < Math.abs(best.start - hint) ? other : best);
-  // Any other marker is wrong, or contradicts the line number or the label. It can
-  // be ignored where the old rows occur once, but it never chooses between copies.
+  // Any other marker is wrong, or contradicts the line number or the label. It is
+  // ignored if the old rows occur once. Otherwise no copy fits all the evidence.
   if ((bare && sites.length > 1) || (marked && copies > 1 && !atLastLine(site))) {
     throw new PatchError('Ambiguous hunk', { code: 'ambiguous' });
   }
   return site.start;
+}
+
+/**
+ * Whether a marker on the last added row removes the final line break. If the last
+ * old row is marked in a terminated file, that is a mistake, and so is its copy on
+ * the new row. But a diff repeats a row only to change the line break.
+ * @param {import('./anchored.js').Operation[]} ops
+ * @param {boolean} unterminated whether the file lacks a final line break
+ */
+function dropsNewline(ops, unterminated) {
+  const old = ops.filter(op => op.kind !== 'add').at(-1), next = ops.filter(op => op.kind !== 'del').at(-1);
+  return unterminated || !old?.noNewline
+    || (old.kind === 'del' && next?.kind === 'add' && old.text === next.text);
 }
 
 /**
@@ -823,10 +836,10 @@ function applySinglePatch(originalContent, patch, options = {}) {
 
   // Track whether the final line pushed to `newLines` should be left without a
   // trailing newline in the reassembled output. This is true either because
-  // the patch marks that line with "\ No newline at end of file" and no marked
-  // old row contradicts the file, or because the line is carried over verbatim
-  // from the original file's own unmodified last line and the original file
-  // itself had no trailing newline.
+  // the patch marks that added line with "\ No newline at end of file" (see
+  // dropsNewline), or because the line is carried over verbatim from the
+  // original file's own unmodified last line and the original file itself had
+  // no trailing newline.
   const originalNoTrailingNewline =
     !!originalContent && !(literalCR ? originalContent.endsWith('\n') : /[\r\n]$/.test(originalContent));
   if (anchored) {
@@ -848,9 +861,7 @@ function applySinglePatch(originalContent, patch, options = {}) {
   for (const hunk of hunks) {
     const pos = anchored ? hunk.hint
       : locateExact(hunk, index, cursor, worthIndexing(hunks), originalNoTrailingNewline);
-    // A marked old row in a terminated file is a mistake, so a marked new row does
-    // not ask to remove the final line break either.
-    const dropsNewline = originalNoTrailingNewline || !hunk.ops.some(op => op.kind !== 'add' && op.noNewline);
+    const drops = dropsNewline(hunk.ops, originalNoTrailingNewline);
 
     // Copy untouched lines between the previous hunk and this one.
     for (let k = cursor; k < pos; k++) pushOriginal(k);
@@ -865,7 +876,7 @@ function applySinglePatch(originalContent, patch, options = {}) {
         const source = idx > removedStart ? Math.min(removedStart + added, idx - 1) : Math.max(0, idx - 1);
         newLines.push(op.text + ending(source));
         added++;
-        endsWithoutNewline = !!op.noNewline && dropsNewline;
+        endsWithoutNewline = !!op.noNewline && drops;
       } else if (op.kind === 'del') {
         if (added) {
           removedStart = idx;
@@ -874,7 +885,7 @@ function applySinglePatch(originalContent, patch, options = {}) {
         idx += 1; // consume the original line without emitting it
       } else {
         pushOriginal(idx); // context: keep the original line
-        if (op.noNewline) endsWithoutNewline = dropsNewline;
+        if (op.noNewline) endsWithoutNewline = originalNoTrailingNewline;
         idx += 1;
         removedStart = idx;
         added = 0;
@@ -1065,21 +1076,6 @@ export function fileOperation(original, patch) {
 /** @param {string} source @param {string} patch @returns {string | null} */
 export function anchoredUpdate(source, patch) {
   return sectionKind(patch) === 'edit' ? applySinglePatch(source, patch, { anchored: true }) : null;
-}
-
-/**
- * Whether the anchored matcher finds the exact old rows of every hunk with the
- * help of an end-of-file marker. applyPatchToFile refuses such a section if the
- * marker and the line number select different copies.
- * @param {string} source
- * @param {string} patch a section which anchoredUpdate applies
- */
-export function selectedByMarker(source, patch) {
-  if (!/^\\ No newline at end of file$/m.test(patch)) return false;
-  /** @type {import('./anchored.js').HunkDecision[]} */
-  const hunks = [];
-  applySinglePatch(source, patch, { anchored: true, plan: { path: '', section: 1, blocked: false, hunks } });
-  return hunks.every(hunk => hunk.method === 'exact');
 }
 
 /**

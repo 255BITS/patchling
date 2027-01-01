@@ -7,8 +7,9 @@ const withoutEnding = (line) => line.replace(/(?:\r\n|\r|\n)$/, '');
 const MARKER = '\\ No newline at end of file';
 
 /**
- * Whether the last line of this hunk loses its line break. A marked old row in
- * a terminated file is a mistake and does not ask for that.
+ * Whether the last line of this hunk loses its line break. If the last old row is
+ * marked in a terminated file, that is a mistake and does not ask for it. But a
+ * diff repeats a row only to change the line break.
  * @param {string} hunk
  * @param {boolean} terminated whether the file ends with a line break
  */
@@ -16,7 +17,9 @@ function endsUnterminated(hunk, terminated) {
   const rows = hunk.split('\n');
   const marked = rows.at(-1) === MARKER;
   if (!terminated) return marked || !rows.includes(MARKER);
-  return marked && !rows.some((row, i) => row === MARKER && !rows[i - 1].startsWith('+'));
+  const added = i => rows[i].startsWith('+') || (rows[i] === MARKER && rows[i - 1].startsWith('+'));
+  const old = rows.filter((_, i) => !added(i));
+  return marked && (old.at(-1) !== MARKER || old.at(-2) === '-' + rows.at(-2).slice(1));
 }
 
 // Every recognizable old-side line must agree on the same offset. A stale

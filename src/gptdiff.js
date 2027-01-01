@@ -14,7 +14,6 @@ import {
   checkOperation,
   fileLookup,
   replayPatch,
-  selectedByMarker,
   applyAdaptedIdentifiers,
   applyChangesOnly,
   diffOutputViolatesIntent,
@@ -523,7 +522,7 @@ async function runSmartapply(diffText, files, opts, detailed) {
         const anchored = refusing(path, error => path + ': ' + error.message, () => anchoredUpdate(original, patch));
         if (anchored !== null) {
           result.set(path, anchored);
-          return anchored === clean || (clean === null && selectedByMarker(original, patch)) ? 'clean' : 'adapted';
+          return anchored === clean ? 'clean' : 'adapted';
         }
       }
       if (clean !== null) {

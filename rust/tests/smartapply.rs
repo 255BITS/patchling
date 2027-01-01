@@ -56,6 +56,19 @@ fn a_wrong_end_of_file_marker_never_moves_an_edit() {
     assert!(smartapply(&format!("{hunk} b\n{marker}"), &files).is_err());
     let added = format!("{}{marker}", hunk.replace(",3", ",2"));
     assert!(smartapply(&added, &project("a\nx\na\nx\n")).is_err());
+    // A true marker does not outweigh the line number either.
+    let files = project("a\nx\nb\na\nx\nb");
+    let marked = format!("{hunk} b\n{marker}");
+    for apply in [apply_diff, smartapply] {
+        assert!(matches!(
+            apply(&marked, &files),
+            Err(PatchError::Ambiguous(_))
+        ));
+        for start in [3, 4, 9] {
+            let near = marked.replace("@@ -1,", &format!("@@ -{start},"));
+            assert_eq!(apply(&near, &files).unwrap(), project("a\nx\nb\na\ny\nb"));
+        }
+    }
 }
 
 #[test]

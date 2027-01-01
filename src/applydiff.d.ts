@@ -68,14 +68,6 @@ export function fileOperation(original: string | undefined, patch: string): "app
 /** @param {string} source @param {string} patch @returns {string | null} */
 export function anchoredUpdate(source: string, patch: string): string | null;
 /**
- * Whether the anchored matcher finds the exact old rows of every hunk with the
- * help of an end-of-file marker. applyPatchToFile refuses such a section if the
- * marker and the line number select different copies.
- * @param {string} source
- * @param {string} patch a section which anchoredUpdate applies
- */
-export function selectedByMarker(source: string, patch: string): boolean;
-/**
  * Apply a proposal offline using unique, ordered anchors, exact deletions,
  * narrowly recognized comment gaps and complete postimages. No model calls.
  *

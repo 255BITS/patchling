@@ -312,18 +312,23 @@ These differ on purpose. Do not swap one for another without reading this.
 - The strict functions accept an insertion placed only by its line number and exactly counted `++`
   rows. They skip neither comments nor applied hunks. A numbered hunk that matches at its number is
   accepted even if there are other copies, unless an [end-of-file marker](#matching) contradicts it.
-- A wrong end-of-file marker never chooses a place. Rust refuses the hunk. `applyDiff` and `smartapply`
-  in JavaScript, and both in Python, ignore the marker if the old rows occur once, or if the line
-  number or label already selects the copy at the end of the file. Otherwise they refuse the hunk too.
-  A marker on an added row is also wrong if the line number selects another copy.
-- A marked old row in a file with a final line break is such a mistake. The file then keeps its final
-  line break, even if an added row is marked too.
+- An end-of-file marker does not outweigh a line number or a label. If the old rows occur more than once, a
+  hunk with a marker is refused unless its line number or label selects the copy at the end of the file.
+  Without a line number, a correct marker on the last old or last added row selects that copy, unless the
+  label rules it out. In Rust only one on an old row does.
+- If the old rows occur once, Rust refuses a wrong marker. The others ignore it.
+- A marker on the last old row of a file with a final line break is wrong. In JavaScript and Python the
+  file then keeps that line break, even if the last added row is marked too. Only a marked pair with
+  the same text, such as `-x` and `+x`, still removes it.
 - The strict functions and `smartapply` can add the lines again when an insertion is applied twice, for
   example with context on only one side. With `anchoredContext: true` or `anchored_context=True` it is refused.
 - `smartapply` in JavaScript and Python tries looser local repairs, then sends
   the text to the configured provider, which can cost money. JavaScript calls are async.
   `anchoredContext: true` or `anchored_context=True` tries the anchored rules first.
   An ambiguous hunk is then refused. Other mismatches can still cause a model call.
+- With that option, a marked hunk is also `ambiguous` if the old rows are exactly at its line number but
+  the marker selects another copy. If they are not there, the marker decides as in
+  [rule 7](#matching). JavaScript then reports the status `adapted`, Python `clean`.
 - Without that option, `smartapply` in JavaScript and Python returns the files unchanged for
   a reply without an edit. The portable functions refuse it.
 - `applyDiff` and `smartapply` in JavaScript, and both in Python, ignore a code fence without a path
