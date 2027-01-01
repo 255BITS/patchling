@@ -6,7 +6,7 @@ To apply a patch, call `applyAnchored(diff, files)` in JavaScript or `apply_anch
 
 `smartapply` in JavaScript and Python can call a paid model when no local match is found. Python `apply_diff` writes to disk.
 
-Install with `npm install patchling` or `python -m pip install patchling`. The Rust crate is used from source. npm versions up to 0.3.6 do not export `PatchError` or set error codes.
+Install with `npm install patchling`, `python -m pip install patchling` or `cargo add patchling`. npm versions up to 0.3.6 do not export `PatchError` or set error codes.
 
 ## Docs
 
