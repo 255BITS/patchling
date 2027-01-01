@@ -45,6 +45,33 @@ fn reject_ambiguous_targets_even_if_a_coordinate_looks_right() {
 }
 
 #[test]
+fn a_wrong_end_of_file_marker_never_moves_an_edit() {
+    let files = project("a\nx\nb\na\nx\nb\n");
+    let hunk = "--- a/f\n+++ b/f\n@@ -1,3 +1,3 @@\n a\n-x\n+y\n";
+    let marker = "\\ No newline at end of file\n";
+    assert_eq!(
+        smartapply(&format!("{hunk} b\n"), &files).unwrap(),
+        project("a\ny\nb\na\nx\nb\n")
+    );
+    assert!(smartapply(&format!("{hunk} b\n{marker}"), &files).is_err());
+    let added = format!("{}{marker}", hunk.replace(",3", ",2"));
+    assert!(smartapply(&added, &project("a\nx\na\nx\n")).is_err());
+    // A true marker does not outweigh the line number either.
+    let files = project("a\nx\nb\na\nx\nb");
+    let marked = format!("{hunk} b\n{marker}");
+    for apply in [apply_diff, smartapply] {
+        assert!(matches!(
+            apply(&marked, &files),
+            Err(PatchError::Ambiguous(_))
+        ));
+        for start in [3, 4, 9] {
+            let near = marked.replace("@@ -1,", &format!("@@ -{start},"));
+            assert_eq!(apply(&near, &files).unwrap(), project("a\nx\nb\na\ny\nb"));
+        }
+    }
+}
+
+#[test]
 fn stale_recovery_cannot_bypass_patch_checks() {
     let files = project("current\ntarget\nkeep\nnext\n");
     let indexed = format!("diff --git a/f b/f\nindex 123..456 100644\n{STALE}");

@@ -67,6 +67,25 @@ test('EOF repair preserves the last line ending and a fenced block in the excerp
   }
 });
 
+test('EOF repair removes the final newline only if the patch asks for it', async () => {
+  const lines = base();
+  lines.splice(-2, 2, '[red]', "mode = 'old'");
+  const source = lines.join('\n') + '\n', marker = '\n\\ No newline at end of file';
+  for (const [patch, expected, tail = ''] of [
+    [fuzzy('red') + marker, edit(source).slice(0, -1)],
+    // The marked old row contradicts the file, so the markers ask for no change.
+    [fuzzy('red').replace('"old"', '"old"' + marker) + marker, edit(source)],
+    [fuzzy('red').replace('"old"', '"old"' + marker), edit(source)],
+    // A repeated row can only mean the line break.
+    [fuzzy('red') + '\n-tail' + marker + '\n+tail' + marker, edit(source) + 'tail', 'tail\n'],
+    // Git never marks an earlier row, so that one says nothing about the file.
+    [fuzzy('red').replace('[red]', '[red]' + marker) + marker, edit(source).slice(0, -1)],
+  ]) {
+    const result = await smartapply(header + patch, { 'settings.ini': source + tail }, { callLlmForApply: async (_path, region) => edit(region) });
+    assert.equal(result['settings.ini'], expected);
+  }
+});
+
 test('an empty region, truncated padding or collateral edits cannot produce a successful splice', async () => {
   const lines = base();
   lines.splice(180, 2, '[red]', "mode = 'old'");

@@ -9,7 +9,7 @@
  * smartapply when no local match is found.
  */
 
-export { generateDiff, smartapply, smartapplyDetailed, buildEnvironment, callLlmForDiff, callLlmForApply, callLlmForApplyWithThink, SmartApplyError } from './gptdiff.js';
+export { generateDiff, reconnectOpenAIDiff, smartapply, smartapplyDetailed, buildEnvironment, callLlmForDiff, callLlmForApply, callLlmForApplyWithThink, SmartApplyError } from './gptdiff.js';
 export { transform } from './transform.js';
 export {
   filterRelevant,

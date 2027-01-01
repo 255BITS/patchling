@@ -397,6 +397,39 @@ updated = smartapply(diff, files)</pre>
     <a class="btn" href="https://255bits.github.io/patchling-examples/gallery.html">All 13 examples <span aria-hidden="true">↗</span></a>
   </div>
   <p class="lead">A game level, a website and a character all start as text files. Open a project to see how a patch changes the result.</p>
+    <article class="noodle-feature" id="nanoodle" aria-labelledby="nanoodle-name">
+      <div class="noodle-story">
+        <small>In production at nanoodle</small>
+        <h3 id="nanoodle-name"><a href="https://nanoodle.com/">Type a sentence. The noodles rewire themselves. <span aria-hidden="true">↗</span></a></h3>
+        <p>nanoodle chains AI models into workflows you can see. Each workflow is also a text file, so Patchling can ask a model to edit it. Ask for a voice, and two new lines become a node on the canvas, already wired up.</p>
+        <p>It doesn’t stop at wiring. Patchling edits the code of nanoodle’s games and 3D builds too. It even helps rig 3D characters: a model patches one small JSON file, and 19 joints drop into place. <strong>Yes, a skeleton from a diff.</strong></p>
+        <div class="game-links">
+          <a href="https://nanoodle.com/">Open nanoodle</a>
+          <a href="https://github.com/nanoodlecom/nanoodle/blob/6cfc8dbb9/docs/media/describe-default-gpt-6.1-sol.gif">Watch a $0.0036 edit</a>
+          <a href="https://github.com/nanoodlecom/nanoodle">Source code</a>
+        </div>
+      </div>
+      <figure class="noodle-edit" id="noodle-edit">
+        <p class="noodle-ask"><span>Describe changes</span> add a node that speaks the result aloud</p>
+        <pre id="noodle-diff" tabindex="0" aria-label="Example diff"><code>--- a/noodle-graph.txt
++++ b/noodle-graph.txt
+@@ -3,2 +3,4 @@
+ node n2 llm
+ n2.prompt &lt;- n1.text
+<ins>+node n3 tts</ins>
+<ins>+n3.prompt &lt;- n2.text</ins></code></pre>
+        <svg viewBox="0 0 520 142" role="img" aria-label="A Text node feeds an LLM node. The edit adds a Speech node, wired to the LLM.">
+          <g class="noodle-wires" fill="none" stroke-width="4" stroke-linecap="round">
+            <path d="M138 62C168 62 162 86 192 86" stroke="#7c8cff"/>
+            <path class="noodle-new-wire" pathLength="1" d="M328 86C358 86 352 62 382 62" stroke="#ff79c6"/>
+          </g>
+          <g class="noodle-node"><rect x="8" y="24" width="130" height="76" rx="11"/><text x="22" y="49">Text</text><path d="M22 66h88M22 80h58"/><circle cx="138" cy="62" r="6"/></g>
+          <g class="noodle-node"><rect x="192" y="42" width="136" height="76" rx="11"/><text x="208" y="67">LLM</text><path d="M208 84h92M208 98h64"/><circle cx="192" cy="86" r="6"/><circle cx="328" cy="86" r="6"/></g>
+          <g class="noodle-node noodle-new"><rect x="382" y="24" width="130" height="76" rx="11"/><text x="398" y="49">Speech</text><path d="M400 73v6M410 68v16M420 64v24M430 70v12M440 63v26M450 61v30M460 68v16M470 72v8M480 65v22M490 71v10"/><circle cx="382" cy="62" r="6"/></g>
+        </svg>
+        <figcaption>Example edit in nanoodle’s workflow format</figcaption>
+      </figure>
+    </article>
     <article class="game-feature" id="saltmere" aria-labelledby="saltmere-name">
       <img src="brand/covers/saltmere.webp" width="850" height="378" loading="lazy" alt="A fireball crosses Bell Bridge toward the opposing commanders.">
       <div>
@@ -461,7 +494,6 @@ updated = smartapply(diff, files)</pre>
       </div>
     </a>
   </div>
-  <p>In production, <a href="https://nanoodle.com">nanoodle</a> uses Patchling to edit visual workflows.</p>
 </section>
 
 <section id="models">
@@ -580,6 +612,18 @@ cargo run --example apply</code></pre>
 </footer>
 
 <script>
+// Play the nanoodle edit once as it scrolls into view. Without this, or with reduced motion, it shows the finished edit.
+(() => {
+  const edit = document.getElementById("noodle-edit");
+  if (!("IntersectionObserver" in window) || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  edit.classList.add("waiting");
+  const seen = new IntersectionObserver(([entry]) => {
+    if (!entry.isIntersecting) return;
+    seen.disconnect();
+    edit.classList.replace("waiting", "playing");
+  }, { threshold: .45 });
+  seen.observe(edit);
+})();
 const menuToggle = document.querySelector(".menu-toggle");
 menuToggle.onclick = () => menuToggle.setAttribute("aria-expanded", menuToggle.getAttribute("aria-expanded") !== "true");
 document.querySelector(".site-links").onclick = () => menuToggle.setAttribute("aria-expanded", "false");

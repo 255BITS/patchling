@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
+import { applyAnchored } from '../src/index.js';
 
 const html = readFileSync(new URL('../landing/index.html', import.meta.url), 'utf8');
 const deferred = () => { let resolve; const promise = new Promise((done) => { resolve = done; }); return { promise, resolve }; };
@@ -323,4 +324,12 @@ test('concurrent opens share a request, and a late old-account result cannot rep
   first.resolve(catalog('old-account')); await Promise.all([old, duplicate]);
   assert.equal((await api.loadModels())[0].id, 'new-account');
   assert.equal(requests, 2);
+});
+
+test('the nanoodle diff on the page wires a new speech node to the workflow', () => {
+  const diff = html.match(/<pre id="noodle-diff"[^>]*><code>([^]*?)<\/code>/)[1]
+    .replace(/<\/?ins>/g, '').replaceAll('&lt;', '<') + '\n';
+  const before = 'node n1 text\nn1.text = "A door in the sea."\nnode n2 llm\nn2.prompt <- n1.text\n';
+  assert.deepEqual(applyAnchored(diff, { 'noodle-graph.txt': before }),
+    { 'noodle-graph.txt': before + 'node n3 tts\nn3.prompt <- n2.text\n' });
 });
