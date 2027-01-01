@@ -1,29 +1,41 @@
 /**
+ * LLM completion client for Patchling.
+ *
+ * Speaks the OpenAI-compatible chat-completions protocol (used by NanoGPT)
+ * over `fetch`, so it runs unchanged in the browser and in Node 18+. An
+ * Anthropic branch is included for parity with the Python implementation.
+ */
+/**
  * Opt into direct OpenAI for one operation. Keep the returned secret on the server.
  * @param {object} [opts]
  * @param {string} [opts.apiKey] Defaults to OPENAI_API_KEY
  * @param {string} [opts.model] Defaults to gpt-6-luna
  * @param {string} [opts.reasoningEffort] Independent effort for this operation
  */
-export function openAIOptions({ apiKey, model, reasoningEffort }?: {
+export declare function openAIOptions({ apiKey, model, reasoningEffort }?: {
     apiKey?: string;
     model?: string;
     reasoningEffort?: string;
 }): {
-    reasoningEffort?: string;
     apiKey: string;
     baseUrl: string;
     model: string;
+    reasoningEffort?: string;
 };
 /** Recognize the direct endpoint without rerouting proxy paths or other hosts.
  * @param {string} baseUrl
  */
-export function usesAnthropicMessages(baseUrl: string): boolean;
+export declare function usesAnthropicMessages(baseUrl: string): boolean;
+/**
+ * @param {string} baseUrl
+ * @returns {string}
+ */
+declare function domainForUrl(baseUrl: string): string;
 /**
  * @param {unknown} reason
  * @param {{ tool_calls?: unknown[], function_call?: unknown, refusal?: unknown }} [part]
  */
-export function rejectIncompleteReason(reason: unknown, part?: {
+export declare function rejectIncompleteReason(reason: unknown, part?: {
     tool_calls?: unknown[];
     function_call?: unknown;
     refusal?: unknown;
@@ -35,7 +47,7 @@ export function rejectIncompleteReason(reason: unknown, part?: {
  * @param {string} [opts.apiKey]
  * @param {string} [opts.baseUrl]
  * @param {string} opts.model
- * @param {Array<object>} opts.messages
+ * @param {Array<Record<string, any>>} opts.messages
  * @param {number} [opts.maxTokens]
  * @param {number} [opts.temperature]
  * @param {number} [opts.budgetTokens] Anthropic extended-thinking budget
@@ -52,11 +64,11 @@ export function rejectIncompleteReason(reason: unknown, part?: {
  * @param {number} [opts.retryBaseMs] base backoff in ms (default 1500, exponential, capped 30s)
  * @returns {Promise<{choices: Array<{message: {content: string}}>, usage: object}>}
  */
-export function callLlm({ apiKey, baseUrl, model, messages, maxTokens, temperature, budgetTokens, reasoningEffort, onToken, signal, fetchImpl, maxRetries, retryBaseMs, }: {
+export declare function callLlm({ apiKey, baseUrl, model, messages, maxTokens, temperature, budgetTokens, reasoningEffort, onToken, signal, fetchImpl, maxRetries, retryBaseMs, }: {
     apiKey?: string;
     baseUrl?: string;
     model: string;
-    messages: Array<object>;
+    messages: Array<Record<string, any>>;
     maxTokens?: number;
     temperature?: number;
     budgetTokens?: number;
@@ -80,16 +92,12 @@ export function callLlm({ apiKey, baseUrl, model, messages, maxTokens, temperatu
  * @param {string} [apiKey]
  * @returns {string | undefined}
  */
-export function resolveApiKey(apiKey?: string): string | undefined;
+export declare function resolveApiKey(apiKey?: string): string | undefined;
 /**
  * Resolve the effective base URL, preferring an explicit override then the
  * PATCHLING_LLM_BASE_URL environment variable, then the NanoGPT default.
  * @param {string} [baseUrl]
  * @returns {string}
  */
-export function resolveBaseUrl(baseUrl?: string): string;
-/**
- * @param {string} baseUrl
- * @returns {string}
- */
-export function domainForUrl(baseUrl: string): string;
+export declare function resolveBaseUrl(baseUrl?: string): string;
+export { domainForUrl };

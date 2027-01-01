@@ -10,7 +10,7 @@
  * @param {string} s
  * @returns {string[]}
  */
-export function splitLinesKeepEnds(s: string): string[];
+export declare function splitLinesKeepEnds(s: string): string[];
 /**
  * Split a string into lines WITHOUT keeping line endings, mirroring Python's
  * `str.splitlines()` — notably, a single trailing newline does not produce a
@@ -19,7 +19,7 @@ export function splitLinesKeepEnds(s: string): string[];
  * @param {string} s
  * @returns {string[]}
  */
-export function splitLines(s: string): string[];
+export declare function splitLines(s: string): string[];
 /**
  * Color-code a diff for terminal output: lines starting with '-' in red and
  * lines starting with '+' in green. Other lines are untouched.
@@ -27,7 +27,7 @@ export function splitLines(s: string): string[];
  * @param {string} diffText
  * @returns {string}
  */
-export function colorCodeDiff(diffText: string): string;
+export declare function colorCodeDiff(diffText: string): string;
 /**
  * Extract and remove the chain-of-thought reasoning block from an LLM response.
  *
@@ -37,7 +37,7 @@ export function colorCodeDiff(diffText: string): string;
  * @param {string} fullResponse
  * @returns {[string, string]} tuple of [finalContent, reasoning]
  */
-export function swallowReasoning(fullResponse: string, preserveWhitespace?: boolean): [string, string];
+export declare function swallowReasoning(fullResponse: string, preserveWhitespace?: boolean): [string, string];
 /**
  * If the LLM wrapped the file content in a Markdown code fence, unwrap it.
  *
@@ -50,15 +50,15 @@ export function swallowReasoning(fullResponse: string, preserveWhitespace?: bool
  * @param {string} original
  * @returns {string}
  */
-export function stripBadOutput(updated: string, original: string): string;
+export declare function stripBadOutput(updated: string, original: string): string;
 /**
- * Extract the bodies of all ```diff fenced code blocks from `text`.
+ * Extract the bodies of all fenced `diff` code blocks from `text`.
  * Mirrors the MarkdownParser + "diff" tool collection in the Python source.
  *
  * @param {string} text
  * @returns {string[]} block bodies in document order
  */
-export function extractDiffBlocks(text: string): string[];
+export declare function extractDiffBlocks(text: string): string[];
 /**
  * Remove `<think>...</think>` blocks from a response, returning the content
  * outside any think tool. Mirrors call_llm_for_apply_with_think_tool_available.
@@ -66,4 +66,4 @@ export function extractDiffBlocks(text: string): string[];
  * @param {string} response
  * @returns {string}
  */
-export function stripThinkTags(response: string, preserveWhitespace?: boolean): string;
+export declare function stripThinkTags(response: string, preserveWhitespace?: boolean): string;

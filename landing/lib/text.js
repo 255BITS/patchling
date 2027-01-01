@@ -198,7 +198,7 @@ export function stripBadOutput(updated, original) {
 }
 
 /**
- * Extract the bodies of all ```diff fenced code blocks from `text`.
+ * Extract the bodies of all fenced `diff` code blocks from `text`.
  * Mirrors the MarkdownParser + "diff" tool collection in the Python source.
  *
  * @param {string} text

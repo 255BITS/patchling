@@ -1,4 +1,10 @@
 /**
+ * Diff parsing and in-memory diff application, ported from gptdiff's
+ * applydiff.py. The browser has no filesystem, so `applyDiff` operates on a
+ * plain `{ path: content }` map instead of a project directory on disk.
+ */
+import { anchorHunks } from './anchored.js';
+/**
  * Parse unified diffs, Aider SEARCH/REPLACE edits, or path-labelled whole-file blocks.
  *
  * Handles file creations (`--- /dev/null`), deletions (`+++ /dev/null` or
@@ -9,7 +15,12 @@
  * @returns {Array<[string, string]>} list of [filePath, patch] tuples
  * @throws {PatchError} for ambiguous Git paths, unsupported operations or malformed envelopes
  */
-export function parseDiffPerFile(diffText: string): Array<[string, string]>;
+export declare function parseDiffPerFile(diffText: string): Array<[string, string]>;
+export type ParseOptions = {
+    anchored?: boolean;
+    lookup?: (path: string | null) => string | undefined;
+    ambiguous?: Set<string>;
+};
 /**
  * `lookup` returns a file's current text. It settles headers which could also be
  * content, or name a real a/ or b/ directory. `ambiguous` collects unsettled paths.
@@ -19,7 +30,7 @@ export function parseDiffPerFile(diffText: string): Array<[string, string]>;
  * @returns {Array<[string,string[]]>}
  * @throws {PatchError} Anchored callers never get an empty list for a refused reply.
  */
-export function parsePatchGroups(diffText: string, options?: ParseOptions): Array<[string, string[]]>;
+export declare function parsePatchGroups(diffText: string, options?: ParseOptions): Array<[string, string[]]>;
 /**
  * Apply a single-file unified diff or edit block to `originalContent`.
  *
@@ -35,19 +46,25 @@ export function parsePatchGroups(diffText: string, options?: ParseOptions): Arra
  * @param {string} patch
  * @returns {string | null} the patched content, or null if the patch fails
  */
-export function applyPatchToFile(originalContent: string, patch: string): string | null;
+export declare function applyPatchToFile(originalContent: string, patch: string): string | null;
 /**
  * Like applyPatchToFile, but a refusal throws and says why.
  * @param {string} originalContent
  * @param {string} patch
  * @returns {string}
  */
-export function replayPatch(originalContent: string, patch: string): string;
+export declare function replayPatch(originalContent: string, patch: string): string;
+export type ReplayOptions = {
+    anchored?: boolean;
+    trustCounts?: boolean;
+    additionsCreate?: boolean;
+    plan?: Parameters<typeof anchorHunks>[5];
+};
 /**
  * Check a per-file patch for deletion without interpreting literal edit-block content.
  * @param {string} patch
  */
-export function isDeletionPatch(patch: string): boolean;
+export declare function isDeletionPatch(patch: string): boolean;
 /**
  * Check a parsed section before either deterministic replay or model repair.
  * An explicit creation must not prepend to a populated file. A deletion with
@@ -58,15 +75,15 @@ export function isDeletionPatch(patch: string): boolean;
  * @returns {'apply' | 'keep' | 'delete'}
  * @throws {PatchError}
  */
-export function checkOperation(original: string | undefined, patch: string, options?: ReplayOptions): "apply" | "keep" | "delete";
+export declare function checkOperation(original: string | undefined, patch: string, options?: ReplayOptions): 'apply' | 'keep' | 'delete';
 /**
  * @param {string | undefined} original
  * @param {string} patch
  * @returns {'apply' | 'keep' | 'delete' | 'conflict'} checkOperation, with every refusal as 'conflict'
  */
-export function fileOperation(original: string | undefined, patch: string): "apply" | "keep" | "delete" | "conflict";
+export declare function fileOperation(original: string | undefined, patch: string): 'apply' | 'keep' | 'delete' | 'conflict';
 /** @param {string} source @param {string} patch @returns {string | null} */
-export function anchoredUpdate(source: string, patch: string): string | null;
+export declare function anchoredUpdate(source: string, patch: string): string | null;
 /**
  * Apply a proposal offline using unique, ordered anchors, exact deletions,
  * narrowly recognized comment gaps and complete postimages. No model calls.
@@ -78,7 +95,13 @@ export function anchoredUpdate(source: string, patch: string): string | null;
  * @returns {Record<string, string>} A new map. The input is never mutated.
  * @throws {PatchError} on a malformed, unsafe, ambiguous or unresolved edit
  */
-export function applyAnchored(diffText: string, files: Record<string, string>): Record<string, string>;
+export declare function applyAnchored(diffText: string, files: Record<string, string>): Record<string, string>;
+export type AnchoredPlan = {
+    files: Record<string, string>;
+    staged: Record<string, string>;
+    pending: string[];
+    hunks: import('./anchored.js').HunkDecision[];
+};
 /**
  * @typedef {{files: Record<string, string>, staged: Record<string, string>,
  *   pending: string[], hunks: import('./anchored.js').HunkDecision[]}} AnchoredPlan
@@ -91,7 +114,9 @@ export function applyAnchored(diffText: string, files: Record<string, string>): 
  * @returns {AnchoredPlan}
  * @throws {PatchError} on malformed input, unsafe paths or file operation conflicts
  */
-export function planAnchored(diffText: string, files: Record<string, string>): AnchoredPlan;
+export declare function planAnchored(diffText: string, files: Record<string, string>): AnchoredPlan;
+/** @param {Record<string, string>} files @returns {(path: string | null) => string | undefined} */
+export declare const fileLookup: (files: Record<string, string>) => (path: string | null) => string | undefined;
 /**
  * Apply a unified diff or path-labelled edit blocks to an in-memory file map.
  *
@@ -101,7 +126,7 @@ export function planAnchored(diffText: string, files: Record<string, string>): A
  *   `changed` is true iff at least one file was created, modified, or deleted.
  *   `files` is a new map; on failure it equals the input (no partial changes).
  */
-export function applyDiff(files: Record<string, string>, diffText: string): {
+export declare function applyDiff(files: Record<string, string>, diffText: string): {
     changed: boolean;
     files: Record<string, string>;
 };
@@ -117,7 +142,7 @@ export function applyDiff(files: Record<string, string>, diffText: string): {
  * @param {string} patch
  * @returns {Array<{ hint: number, ops: Array<{ kind: string, text: string }>, bare?: boolean, label?: string, atEnd?: boolean }> | null}
  */
-export function parsePatchHunks(patch: string): Array<{
+export declare function parsePatchHunks(patch: string): Array<{
     hint: number;
     ops: Array<{
         kind: string;
@@ -127,6 +152,11 @@ export function parsePatchHunks(patch: string): Array<{
     label?: string;
     atEnd?: boolean;
 }> | null;
+export type LocatedLine = {
+    text: string;
+    source: number;
+    added: boolean;
+};
 /**
  * Whether `updatedContent` does something other than apply this diff's
  * `+`/`-` lines to `originalContent`.
@@ -140,7 +170,7 @@ export function parsePatchHunks(patch: string): Array<{
  * @param {string} patch
  * @returns {boolean}
  */
-export function diffOutputViolatesIntent(originalContent: string, updatedContent: string, patch: string): boolean;
+export declare function diffOutputViolatesIntent(originalContent: string, updatedContent: string, patch: string): boolean;
 /**
  * Apply only the `+`/`-` lines of a patch, ignoring context lines that are
  * not actually in the file.
@@ -158,7 +188,7 @@ export function diffOutputViolatesIntent(originalContent: string, updatedContent
  * @param {string} patch
  * @returns {string | null}
  */
-export function applyIntentIgnoringBadContext(originalContent: string, patch: string): string | null;
+export declare function applyIntentIgnoringBadContext(originalContent: string, patch: string): string | null;
 /**
  * Deterministic +/- apply that rewrote at least one added identifier onto
  * a name the file already uses. Null when the hunk cannot be anchored or
@@ -168,7 +198,7 @@ export function applyIntentIgnoringBadContext(originalContent: string, patch: st
  * @param {string} patch
  * @returns {string | null}
  */
-export function applyAdaptedIdentifiers(originalContent: string, patch: string): string | null;
+export declare function applyAdaptedIdentifiers(originalContent: string, patch: string): string | null;
 /**
  * Last deterministic smartapply step, shared with Python's apply_changes_only.
  * Each hunk must have a unique best deletion site or sufficiently matching
@@ -177,36 +207,4 @@ export function applyAdaptedIdentifiers(originalContent: string, patch: string):
  * @param {string} patch
  * @returns {string | null}
  */
-export function applyChangesOnly(original: string, patch: string): string | null;
-export function fileLookup(files: Record<string, string>): (path: string | null) => string | undefined;
-/**
- * `lookup` returns a file's current text. It settles headers which could also be
- * content, or name a real a/ or b/ directory. `ambiguous` collects unsettled paths.
- */
-export type ParseOptions = {
-    anchored?: boolean;
-    lookup?: (path: string | null) => string | undefined;
-    ambiguous?: Set<string>;
-};
-/**
- * `trustCounts` reads `++` rows literally in every exactly counted hunk.
- * `additionsCreate` lets anchored additions without old rows create an absent file.
- */
-export type ReplayOptions = {
-    anchored?: boolean;
-    trustCounts?: boolean;
-    additionsCreate?: boolean;
-    plan?: Parameters<typeof anchorHunks>[5];
-};
-export type AnchoredPlan = {
-    files: Record<string, string>;
-    staged: Record<string, string>;
-    pending: string[];
-    hunks: import("./anchored.js").HunkDecision[];
-};
-export type LocatedLine = {
-    text: string;
-    source: number;
-    added: boolean;
-};
-import { anchorHunks } from './anchored.js';
+export declare function applyChangesOnly(original: string, patch: string): string | null;

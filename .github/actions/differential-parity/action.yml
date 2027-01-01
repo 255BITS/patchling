@@ -3,12 +3,12 @@ description: Check the JavaScript, Python and Rust implementations using the js 
 runs:
   using: composite
   steps:
-    - uses: actions/setup-node@v4
+    - uses: actions/setup-node@v7
       with:
         node-version-file: js/.nvmrc
-    - uses: actions/setup-python@v5
+    - uses: actions/setup-python@v7
       with:
-        python-version: '3.11'
+        python-version: '3.15'
     - run: python -m pip install -e './python[test]'
       shell: bash
     - name: Install Rust and build the conformance driver

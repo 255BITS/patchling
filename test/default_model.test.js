@@ -29,7 +29,7 @@ test('TypeScript declares the runtime defaults for both generation and filtering
     ['filter', 'DEFAULT_FILTER_MODEL', DEFAULT_FILTER_MODEL],
   ]) {
     const dts = readFileSync(new URL(`../src/${file}.d.ts`, import.meta.url), 'utf8');
-    assert.ok(dts.includes(`export const ${name}: "${model}";`), name);
+    assert.ok(dts.includes(`export declare const ${name} = "${model}";`), name);
     assert.ok(!dts.includes(RETIRED));
   }
 });

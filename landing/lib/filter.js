@@ -916,7 +916,7 @@ function resolveLimit(value, fallback) {
 }
 
 /**
- * @param {object} fields
+ * @param {Record<string, any>} fields
  * @returns {RelevanceDecision}
  */
 function decisionObject(fields) {
