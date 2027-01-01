@@ -20,7 +20,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
-import { parseDiffPerFile, applyPatchToFile, applyAdaptedIdentifiers, applyChangesOnly, fileOperation } from '../src/applydiff.js';
+import { parseDiffPerFile, applyPatchToFile, applyChangesOnly, fileOperation } from '../src/applydiff.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -96,7 +96,7 @@ for (const ex of examples) {
 
     let applied = operation === 'keep' ? original : applyPatchToFile(original ?? '', patch);
     if (applied === null && smart) {
-      applied = applyAdaptedIdentifiers(original ?? '', patch) ?? applyChangesOnly(original ?? '', patch);
+      applied = applyChangesOnly(original ?? '', patch);
     }
 
     if (applied === null) {
@@ -147,7 +147,7 @@ const pct = (n, d) => (d ? ((100 * n) / d).toFixed(1) + '%' : '—');
 
 console.log(`\nCorpus: ${examples.length} examples, ${totalFiles} file-patches`);
 console.log(`Source: ${corpusPath}`);
-console.log(`Strategy: ${smart ? 'strict, rename, changes-only' : 'strict'}; expectations: ${reviewed ? 'reviewed' : 'original'}\n`);
+console.log(`Strategy: ${smart ? 'strict, changed context' : 'strict'}; expectations: ${reviewed ? 'reviewed' : 'original'}\n`);
 
 console.log('Per-file deterministic outcome:');
 console.log(`  clean-correct : ${FILE.cleanCorrect}  (${pct(FILE.cleanCorrect, totalFiles)})`);

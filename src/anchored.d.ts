@@ -34,6 +34,21 @@ export function narrowSites<Site extends {
     label?: string;
     atEnd?: boolean;
 }, index: LineIndex): Site[];
+/**
+ * The whole result of a hunk can already be there and still hold its old rows.
+ * So can added rows without context above or below them. Then the match does not
+ * tell whether the file wants the added rows once more.
+ * @param {string[]} lines
+ * @param {Operation[]} ops
+ * @param {{start: number, end: number}} site
+ */
+export function repeated(lines: string[], ops: Operation[], { start, end }: {
+    start: number;
+    end: number;
+}): {
+    start: number;
+    end: any;
+}[];
 /** @typedef {{ kind: string, text: string, noNewline?: boolean }} Operation */
 /**
  * `bare` marks a header without line numbers. Its label and End of File flag can select a site.
@@ -49,7 +64,7 @@ export function narrowSites<Site extends {
 /**
  * A plan stages independently matched hunks. Without a plan the smart
  * caller gets all hunks or a refusal, never a partial replacement. It is also
- * refused a hunk whose line number and end-of-file marker name different copies.
+ * refused a hunk if only an end-of-file marker selects one of several copies.
  * @param {string} source
  * @param {string[]} lines
  * @param {Hunk[]} hunks

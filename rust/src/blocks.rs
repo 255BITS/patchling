@@ -5,6 +5,7 @@
 use crate::PatchError::{self, Invalid};
 use crate::{blank, rows, split, unified, Edit, Files, Mode, Row, Section, Work, SPACE};
 use std::borrow::Cow;
+use std::collections::HashSet;
 
 pub(crate) const SEARCH: &str = "<<<<<<< SEARCH";
 const DIVIDER: &str = "=======";
@@ -163,7 +164,7 @@ pub fn parse<'a>(text: &'a str, files: &Files, mode: Mode) -> Result<Vec<Section
     let mut misnamed = false;
     // Without these, a ======= line is ordinary prose around a raw patch.
     if ![SEARCH, "```", "~~~"].iter().any(|s| text.contains(s)) {
-        return unified::parse(text, text, files, mode);
+        return unified::parse(text, text, files, mode, true);
     }
     let mut i = 0;
     while i < rows.len() {
@@ -180,7 +181,7 @@ pub fn parse<'a>(text: &'a str, files: &Files, mode: Mode) -> Result<Vec<Section
             {
                 return Err(Invalid("mixed edit formats"));
             }
-            return unified::parse(&text[offsets[i]..], text, files, mode);
+            return unified::parse(&text[offsets[i]..], text, files, mode, true);
         }
         let marker = is_marker(&rows[i]);
         let opening = fence(line);
@@ -241,8 +242,12 @@ pub fn parse<'a>(text: &'a str, files: &Files, mode: Mode) -> Result<Vec<Section
             if (!diffs && !sections.is_empty()) || holds_sample(&lines[body_at..end]) {
                 return Err(Invalid("mixed edit formats"));
             }
+            // The reply stopped inside an open fence, so rows may be lost.
+            if !closed {
+                return Err(Invalid("unclosed code fence"));
+            }
             diffs = true;
-            sections.extend(unified::parse(raw, raw, files, mode)?);
+            sections.extend(unified::parse(raw, raw, files, mode, false)?);
             continue;
         }
         if diffs || (diff && label.is_some()) {
@@ -316,6 +321,60 @@ fn until<'b>(input: &mut &[Row<'b>], marker: &str) -> Result<Vec<Row<'b>>, Patch
     let body = input[..i].to_vec();
     *input = &input[i + 1..];
     Ok(body)
+}
+
+const COMMENTS: [&str; 10] = ["//", "#", "--", ";", "%", "/*", "*", "<!--", "{/*", "(*"];
+const ELISION: &str = " the rest remainder remaining of this your file code class function \
+    functions method methods content contents lines is are remain remains stay stays keep \
+    unchanged same as before here omitted for brevity existing previous other and ";
+
+// A comment in place of code, such as "// ... existing code ..." or
+// "# rest of the file unchanged".
+fn is_elision(line: &str) -> bool {
+    if !COMMENTS.iter().any(|leader| line.starts_with(leader)) {
+        return false;
+    }
+    let body = line.trim_start_matches(|c| "-/#;%*<!{( \t".contains(c));
+    let dots = ["...", "\u{2026}"];
+    let code = |c: char| c.is_ascii_alphanumeric() || "_$[{".contains(c);
+    if dots
+        .iter()
+        .any(|s| body.strip_prefix(s).is_some_and(|t| !t.starts_with(code)))
+    {
+        return true;
+    }
+    let words = body
+        .split(|c: char| !c.is_ascii_alphabetic())
+        .filter(|word| !word.is_empty())
+        .map(|word| format!(" {} ", word.to_ascii_lowercase()));
+    let telling = |word: &str| {
+        ["rest", "remainder", "unchanged", "same", "omitted"]
+            .iter()
+            .any(|name| word.eq_ignore_ascii_case(name))
+    };
+    words.clone().count() > 1
+        && words.into_iter().all(|word| ELISION.contains(&word))
+        && (dots.iter().any(|s| body.contains(s))
+            || body
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .any(telling))
+}
+
+/// Whether a whole-file block stands for more than it holds. A comment that
+/// the file already has is no evidence.
+pub fn elides_file(original: &str, replacement: &str) -> bool {
+    let trimmed = |text| {
+        rows(text, false)
+            .into_iter()
+            .map(|row| row.text.trim_matches(SPACE))
+    };
+    let mut found = trimmed(replacement)
+        .filter(|line| is_elision(line))
+        .peekable();
+    found.peek().is_some() && {
+        let known: HashSet<_> = trimmed(original).collect();
+        found.any(|line| !known.contains(line))
+    }
 }
 
 /// A row of the file during its edits.

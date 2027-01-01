@@ -56,10 +56,11 @@ function infoTarget(info) {
  * @returns {EditBlock[] | null}
  * @param {string} text
  * @param {boolean} [singleFile] allow bare SEARCH blocks in a single-file applier
- * @param {{text: string, framing: string | null}[]} [patches] collects unified patches. Anchored callers pass it, and then
+ * @param {{text: string, framing: string | null, open: boolean}[]} [patches] collects unified patches. Anchored callers pass it, and then
  *   nothing with an unclear target is ignored and different edit formats cannot be mixed.
+ * @param {boolean} [complete] tells that the text cannot be cut off
  */
-export function readEditBlocks(text, singleFile = false, patches = undefined) {
+export function readEditBlocks(text, singleFile = false, patches = undefined, complete = false) {
   if (!text.includes(SEARCH) && !text.includes('```') && !text.includes('~~~')) return null;
   const source = splitLinesKeepEnds(text);
   const lines = source.map(withoutEol);
@@ -88,7 +89,7 @@ export function readEditBlocks(text, singleFile = false, patches = undefined) {
     // A unified hunk (including Markdown source) belongs to the legacy parser.
     if (patches && (startsPatch(lines, i) || line.startsWith('@@'))) {
       if (edits.length || patches.length || misnamed || followedByEdit(lines, i + 1)) return [];
-      patches.push({ text: raw(i, lines.length), framing: lineFraming(text) });
+      patches.push({ text: raw(i, lines.length), framing: lineFraming(text), open: true });
       return null;
     }
     if (!patches && unifiedStart.test(line)) {
@@ -129,10 +130,11 @@ export function readEditBlocks(text, singleFile = false, patches = undefined) {
     if (patches && holdsPatch && holdsSample(inner)) return [];
     if (holdsPatch || (!patches && close === '```' && info === 'diff' && !above.startsWith('`')
         && unifiedStart.test(lines[body]))) {
-      if (edits.length) return [];
+      // The reply stopped inside an open fence, so rows may be lost.
+      if (edits.length || (!complete && end === lines.length)) return [];
       if (patches) {
         const patch = raw(i + 1, end);
-        patches.push({ text: patch, framing: lineFraming(patch) });
+        patches.push({ text: patch, framing: lineFraming(patch), open: false });
       }
       fenced = !patches;
       previous = close;
@@ -219,6 +221,35 @@ export function isParsedEditBlock(patch) {
 
 function quotePath(path) {
   return '`' + path + '`';
+}
+
+const COMMENT = /^(?:\/\/|#|--|;|%|\/\*|\*|<!--|\{\/\*|\(\*)/;
+const ELISION = new Set(('the rest remainder remaining of this your file code class function functions method methods '
+  + 'content contents lines is are remain remains stay stays keep unchanged same as before here omitted for brevity '
+  + 'existing previous other and').split(' '));
+const TELLING = /\.{3}|\u2026|\b(?:rest|remainder|unchanged|same|omitted)\b/i;
+
+// A comment in place of code, such as `// ... existing code ...` or `# rest of the file unchanged`.
+function isElision(line) {
+  if (!COMMENT.test(line)) return false;
+  const body = line.replace(/^[-/#;%*<!{( \t]+/, '');
+  if (/^(?:\.{3}|\u2026)(?![A-Za-z0-9_$[{])/.test(body)) return true;
+  const words = body.match(/[A-Za-z]+/g) ?? [];
+  return words.length > 1 && words.every(word => ELISION.has(word.toLowerCase())) && TELLING.test(body);
+}
+
+/**
+ * Whether a whole-file block stands for more than it holds. A comment that the
+ * file already has is no evidence.
+ * @param {string} original
+ * @param {EditBlock[]} edits
+ */
+export function elidesFile(original, edits) {
+  const rows = text => splitLinesKeepEnds(text).map(trim);
+  const found = edits.filter(edit => edit.search === null).flatMap(edit => rows(edit.replacement).filter(isElision));
+  if (!found.length) return false;
+  const known = new Set(rows(original));
+  return found.some(line => !known.has(line));
 }
 
 // Use exact lines first. With indentation drift, require one uniform prefix

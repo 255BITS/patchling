@@ -75,7 +75,7 @@ function planWindows(raw, patch) {
     const row = span.start - left + 1;
     const newCount = ops.filter(op => op.kind !== 'del').length;
     const localPatch = [`@@ -${row},${span.end - span.start} +${row},${newCount} @@${section}`, ...body].join('\n');
-    windows.push({ ...span, left, right, ops, hunk, localPatch });
+    windows.push({ ...span, left, right, ops, localPatch });
   }
   return windows.length ? windows : null;
 }
@@ -139,7 +139,7 @@ export async function repairWithWindows(original, patch, repair) {
   const pieces = [];
   for (const win of windows) {
     const region = raw.slice(win.left, win.right).join('');
-    const clean = windows.length > 1 ? applyPatchToFile(region, win.hunk) : null;
+    const clean = windows.length > 1 ? applyPatchToFile(region, win.localPatch) : null;
     const updated = clean ?? await repair(region, win.localPatch, true);
     let edit = replacement(raw, win, updated);
     if (edit === null && clean === null) {

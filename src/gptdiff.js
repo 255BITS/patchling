@@ -10,12 +10,11 @@ import { mapLimit, throwIfAborted, withSignal } from './async.js';
 import {
   anchoredUpdate,
   parsePatchGroups,
-  applyPatchToFile,
+  applyChangesOnly,
+  applyExact,
   checkOperation,
   fileLookup,
   replayPatch,
-  applyAdaptedIdentifiers,
-  applyChangesOnly,
   diffOutputViolatesIntent,
 } from './applydiff.js';
 import {
@@ -510,30 +509,23 @@ async function runSmartapply(diffText, files, opts, detailed) {
       return 'deleted';
     }
     const original = result.get(path) ?? '';
-    // Both runtimes try strict context, then renames, then anchored +/- edits.
+    // Both runtimes try strict context, then consistent renames and anchored +/- edits.
+    // A hunk whose added rows may already be there is refused. A repair cannot tell either.
     const block = isParsedEditBlock(patch);
-    const clean = block
-      ? refusing(path, error => `smartapply: ${error.message} in ${path}`, () => replayPatch(original, patch))
-      : opts.forceLlm ? null : applyPatchToFile(original, patch);
-    if (!opts.forceLlm) {
-      // Check for competing spans and complete postimages before a legacy
-      // matcher can choose a nearby copy or duplicate an insertion.
-      if (opts.anchoredContext && !block && result.has(path)) {
-        const anchored = refusing(path, error => path + ': ' + error.message, () => anchoredUpdate(original, patch));
-        if (anchored !== null) {
-          result.set(path, anchored);
-          return anchored === clean ? 'clean' : 'adapted';
-        }
-      }
-      if (clean !== null) {
-        result.set(path, clean);
-        return 'clean';
-      }
-      const adapted = applyAdaptedIdentifiers(original, patch) ?? applyChangesOnly(original, patch);
-      if (adapted !== null) {
-        result.set(path, adapted);
-        return 'adapted';
-      }
+    const local = step => refusing(path, error => `smartapply: ${error.message} in ${path}`, () => step(original, patch));
+    // Check for competing spans and complete postimages before another matcher
+    // can choose a nearby copy or duplicate an insertion.
+    const anchored = opts.anchoredContext && !opts.forceLlm && !block && result.has(path)
+      ? refusing(path, error => path + ': ' + error.message, () => anchoredUpdate(original, patch)) : null;
+    const clean = local(block ? replayPatch : applyExact);
+    if (anchored !== null) {
+      result.set(path, anchored);
+      return anchored === clean ? 'clean' : 'adapted';
+    }
+    const text = clean ?? local(applyChangesOnly);
+    if (text !== null && !opts.forceLlm) {
+      result.set(path, text);
+      return clean === null ? 'adapted' : 'clean';
     }
     // Fallback: the patch did not apply cleanly, let the LLM resolve it.
     // Bind the file path into the stream callback so concurrent per-file

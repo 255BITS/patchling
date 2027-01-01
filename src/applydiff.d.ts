@@ -13,7 +13,8 @@ export function parseDiffPerFile(diffText: string): Array<[string, string]>;
 /**
  * `lookup` returns a file's current text. It settles headers which could also be
  * content, or name a real a/ or b/ directory. `ambiguous` collects unsettled paths.
- * @typedef {{anchored?: boolean, lookup?: (path: string | null) => string | undefined, ambiguous?: Set<string>}} ParseOptions
+ * `complete` tells that the text cannot be cut off.
+ * @typedef {{anchored?: boolean, lookup?: (path: string | null) => string | undefined, ambiguous?: Set<string>, complete?: boolean}} ParseOptions
  * @param {string} diffText
  * @param {ParseOptions} [options]
  * @returns {Array<[string,string[]]>}
@@ -25,17 +26,26 @@ export function parsePatchGroups(diffText: string, options?: ParseOptions): Arra
  *
  * Each hunk is located by matching its context+deletion lines against the
  * original rather than trusting the `@@` line numbers, which LLM-generated
- * diffs frequently get slightly wrong. The `@@` start line is used only as a
- * hint: the matching position nearest to it wins. A bare `@@` has no hint and
- * must match one position, or be settled by its label or End of File marker.
- * The full block of context and deletion lines must match exactly, so a hunk
- * that does not apply cleanly returns `null` instead of silently corrupting the file.
+ * diffs frequently get slightly wrong. If these lines occur more than once, the
+ * `@@` start line has to name one of the copies. A bare `@@` must match one
+ * position, or be settled by its label or End of File marker. The full block of
+ * context and deletion lines must match exactly, so a hunk that does not apply
+ * cleanly returns `null` instead of silently corrupting the file. So does a hunk
+ * whose added lines may already be there, or a patch that stops inside a hunk.
  *
  * @param {string} originalContent
  * @param {string} patch
  * @returns {string | null} the patched content, or null if the patch fails
  */
 export function applyPatchToFile(originalContent: string, patch: string): string | null;
+/**
+ * Like applyPatchToFile, but throws if the added rows may already be there.
+ * @param {string} originalContent
+ * @param {string} patch
+ * @returns {string | null}
+ * @throws {PatchError}
+ */
+export function applyExact(originalContent: string, patch: string): string | null;
 /**
  * Like applyPatchToFile, but a refusal throws and says why.
  * @param {string} originalContent
@@ -142,37 +152,10 @@ export function parsePatchHunks(patch: string): Array<{
  */
 export function diffOutputViolatesIntent(originalContent: string, updatedContent: string, patch: string): boolean;
 /**
- * Apply only the `+`/`-` lines of a patch, ignoring context lines that are
- * not actually in the file.
- *
- * A context or `-` line may match with a uniform indentation shift, and the
- * hunk may sit somewhere other than the hunk header. Added lines are written
- * at that same indent. When drifted context pairs a diff name with the
- * file's own name (`user_id` in the diff, `uid` in the file), `+` lines are
- * rewritten onto those names. Returns null when a `-` line cannot be found
- * even then, when a pure insertion has no matching context to anchor it, or
- * when a body line is ambiguous. Never writes a context line that was not
- * already in the original.
- *
- * @param {string} originalContent
- * @param {string} patch
- * @returns {string | null}
- */
-export function applyIntentIgnoringBadContext(originalContent: string, patch: string): string | null;
-/**
- * Deterministic +/- apply that rewrote at least one added identifier onto
- * a name the file already uses. Null when the hunk cannot be anchored or
- * when no identifier changed, so the caller can still ask the model.
- *
- * @param {string} originalContent
- * @param {string} patch
- * @returns {string | null}
- */
-export function applyAdaptedIdentifiers(originalContent: string, patch: string): string | null;
-/**
  * Last deterministic smartapply step, shared with Python's apply_changes_only.
  * Each hunk must have a unique best deletion site or sufficiently matching
  * insertion context. An unanchored hunk sends the whole file to the model.
+ * Throws if the added rows may already be there, since a repair cannot tell either.
  * @param {string} original
  * @param {string} patch
  * @returns {string | null}
@@ -182,11 +165,13 @@ export function fileLookup(files: Record<string, string>): (path: string | null)
 /**
  * `lookup` returns a file's current text. It settles headers which could also be
  * content, or name a real a/ or b/ directory. `ambiguous` collects unsettled paths.
+ * `complete` tells that the text cannot be cut off.
  */
 export type ParseOptions = {
     anchored?: boolean;
     lookup?: (path: string | null) => string | undefined;
     ambiguous?: Set<string>;
+    complete?: boolean;
 };
 /**
  * `trustCounts` reads `++` rows literally in every exactly counted hunk.
@@ -204,9 +189,12 @@ export type AnchoredPlan = {
     pending: string[];
     hunks: import("./anchored.js").HunkDecision[];
 };
-export type LocatedLine = {
-    text: string;
-    source: number;
-    added: boolean;
+/**
+ * A drifted hunk in place. `rows` holds a file row for each operation: that of an
+ * old row, or the one an added row goes above. It is undefined for stale context.
+ */
+export type Placement = {
+    rows: (number | undefined)[];
+    shift: (text: string) => string | null;
 };
 import { anchorHunks } from './anchored.js';

@@ -5,15 +5,24 @@
  * @returns {EditBlock[] | null}
  * @param {string} text
  * @param {boolean} [singleFile] allow bare SEARCH blocks in a single-file applier
- * @param {{text: string, framing: string | null}[]} [patches] collects unified patches. Anchored callers pass it, and then
+ * @param {{text: string, framing: string | null, open: boolean}[]} [patches] collects unified patches. Anchored callers pass it, and then
  *   nothing with an unclear target is ignored and different edit formats cannot be mixed.
+ * @param {boolean} [complete] tells that the text cannot be cut off
  */
 export function readEditBlocks(text: string, singleFile?: boolean, patches?: {
     text: string;
     framing: string | null;
-}[]): EditBlock[] | null;
+    open: boolean;
+}[], complete?: boolean): EditBlock[] | null;
 /** @param {string} patch Grouped patch emitted by readEditBlocks. */
 export function isParsedEditBlock(patch: string): boolean;
+/**
+ * Whether a whole-file block stands for more than it holds. A comment that the
+ * file already has is no evidence.
+ * @param {string} original
+ * @param {EditBlock[]} edits
+ */
+export function elidesFile(original: string, edits: EditBlock[]): boolean;
 /**
  * Apply all blocks for one file in order, or throw without partial edits.
  * @param {string} original

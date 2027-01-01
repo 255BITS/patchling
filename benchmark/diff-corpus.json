@@ -287,7 +287,7 @@
       "original": {
         "db.py": "import sqlite3\n\n\nclass Database:\n    def __init__(self, path):\n        self.path = path\n        self.conn = None\n\n    def connect(self):\n        self.conn = sqlite3.connect(self.path)\n        return self.conn\n\n    def execute(self, query, params=()):\n        cur = self.conn.cursor()\n        cur.execute(query, params)\n        return cur.fetchall()\n\n    def close(self):\n        if self.conn:\n            self.conn.close()\n"
       },
-      "diff": "--- a/db.py\n+++ b/db.py\n@@ -8,8 +8,9 @@ class Database:\n \n     def connect(self):\n         self.conn = sqlite3.connect(self.path)\n+        self.conn.row_factory = sqlite3.Row\n         return self.conn\n \n     def execute(self, query, params=()):\n         cur = self.conn.cursor()\n         cur.execute(query, params)\n@@ -17,5 +18,7 @@ class Database:\n \n     def close(self):\n         if self.conn:\n             self.conn.close()\n+            self.conn = None\n",
+      "diff": "--- a/db.py\n+++ b/db.py\n@@ -8,8 +8,9 @@ class Database:\n \n     def connect(self):\n         self.conn = sqlite3.connect(self.path)\n+        self.conn.row_factory = sqlite3.Row\n         return self.conn\n \n     def execute(self, query, params=()):\n         cur = self.conn.cursor()\n         cur.execute(query, params)\n@@ -17,5 +18,6 @@ class Database:\n \n     def close(self):\n         if self.conn:\n             self.conn.close()\n+            self.conn = None\n",
       "expected": {
         "db.py": "import sqlite3\n\n\nclass Database:\n    def __init__(self, path):\n        self.path = path\n        self.conn = None\n\n    def connect(self):\n        self.conn = sqlite3.connect(self.path)\n        self.conn.row_factory = sqlite3.Row\n        return self.conn\n\n    def execute(self, query, params=()):\n        cur = self.conn.cursor()\n        cur.execute(query, params)\n        return cur.fetchall()\n\n    def close(self):\n        if self.conn:\n            self.conn.close()\n            self.conn = None\n"
       },
@@ -922,7 +922,7 @@
       "original": {
         "handler.py": "def handle(req):\n    if req.valid:\n        data = parse(req)\n        result = compute(data)\n        return result\n"
       },
-      "diff": "--- a/handler.py\n+++ b/handler.py\n@@ -1,5 +1,5 @@\n def handle(req):\n-    if req.valid:\n-        data = parse(req)\n-        result = compute(data)\n-        return result\n+    data = parse(req)\n+    result = compute(data)\n+    return result\n",
+      "diff": "--- a/handler.py\n+++ b/handler.py\n@@ -1,5 +1,4 @@\n def handle(req):\n-    if req.valid:\n-        data = parse(req)\n-        result = compute(data)\n-        return result\n+    data = parse(req)\n+    result = compute(data)\n+    return result\n",
       "expected": {
         "handler.py": "def handle(req):\n    data = parse(req)\n    result = compute(data)\n    return result\n"
       },

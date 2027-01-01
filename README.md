@@ -515,7 +515,9 @@ The parser accepts Git-quoted UTF-8 paths, spaces, paired mnemonic prefixes, and
 - `opts.callLlmForApply` receives the hunk and its source excerpt when the fallback can locate the edit. Return the complete updated excerpt. The excerpt includes up to 60 lines on either side. If a location is ambiguous, the callback receives the original file and its full patch. `onToken` streams the model reply, and `smartapply` returns the assembled, checked file.
 - `opts.forceLlm` sends the whole file directly to the model.
 
-A missing `---` before `a/path` can be recovered when `+++ b/path` and a hunk follow. Explicitly replacing an identifier wins over a reverse rename inferred from stale context. References outside the changed lines stay untouched. Run project checks before saving the result.
+A missing `---` before `a/path` can be recovered when `+++ b/path` and a hunk follow. If the file has renamed a name since the patch was made, added lines follow the new name, but only if the old lines at that place show it. Explicitly replacing an identifier wins over that. References outside the changed lines stay untouched. Run project checks before saving the result.
+
+These edits fail without a model request: one for a file that is not in `files` (`missing_file`), one whose added lines [may already be there](docs/executor-contract.md#matching) (`ambiguous`), and [a reply that stops in the middle of an edit](docs/executor-contract.md#incomplete-replies) or a whole file with a comment such as `// ... rest of the file unchanged ...` (`invalid_patch`).
 
 **Aider edit blocks.** Pass a relative path on its own line, followed by a fenced SEARCH/REPLACE block or the complete file in a code fence. Wrap a path with spaces or [unusual characters](docs/executor-contract.md#path-lines) in backticks. `app/[id]/page.tsx` needs none.
 

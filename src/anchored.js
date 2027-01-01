@@ -117,10 +117,15 @@ export function narrowSites(sites, { label, atEnd }, index) {
   return below.length > 1 ? below : [];
 }
 
-// The whole result of a hunk can already be there and still hold its old rows.
-// So can added rows without context above or below them. Then the match does not
-// tell whether the file wants the added rows once more.
-function repeated(lines, ops, { start, end }) {
+/**
+ * The whole result of a hunk can already be there and still hold its old rows.
+ * So can added rows without context above or below them. Then the match does not
+ * tell whether the file wants the added rows once more.
+ * @param {string[]} lines
+ * @param {Operation[]} ops
+ * @param {{start: number, end: number}} site
+ */
+export function repeated(lines, ops, { start, end }) {
   const isOld = op => op.kind !== 'add';
   const text = rows => rows.map(op => op.text);
   const next = text(ops.filter(op => op.kind !== 'del'));
@@ -139,12 +144,16 @@ function repeated(lines, ops, { start, end }) {
   return from < start || to > end ? [{ start: from, end: to }] : [];
 }
 
-// The copy that the line number names, if an end-of-file marker selected another one.
+// Another copy of the old rows, if an end-of-file marker selected one that the line
+// number does not name. A marker on the last old row is verified. So it gives way
+// only to the copy that the line number names.
 function disputed(lines, { ops, ranges }, start, cursor) {
-  const named = ranges?.[0][0] - 1;
-  if (!(named >= cursor) || named === start || !ops.some(op => op.noNewline)) return [];
   const old = ops.filter(op => op.kind !== 'add');
-  return old.every((op, i) => lines[named + i] === op.text) ? [{ start: named, end: named + old.length }] : [];
+  if (!ranges || !old.length || ranges[0][0] - 1 === start || !ops.some(op => op.noNewline)) return [];
+  for (const at of blockSites(lines, old.map(op => op.text), cursor)) {
+    if (at !== start && (at === ranges[0][0] - 1 || !old.at(-1).noNewline)) return [{ start: at, end: at + old.length }];
+  }
+  return [];
 }
 
 // Votes locate a diagnostic only. They can never authorize an edit.
@@ -200,7 +209,7 @@ function explain(source, old, record) {
 /**
  * A plan stages independently matched hunks. Without a plan the smart
  * caller gets all hunks or a refusal, never a partial replacement. It is also
- * refused a hunk whose line number and end-of-file marker name different copies.
+ * refused a hunk if only an end-of-file marker selects one of several copies.
  * @param {string} source
  * @param {string[]} lines
  * @param {Hunk[]} hunks
