@@ -198,6 +198,17 @@ for (const [name, diff] of Object.entries(refusedReplies)) {
   });
 }
 
+test('M1 only anchored smartapply lets an end-of-file marker outweigh the line number', async () => {
+  const marker = '\\ No newline at end of file\n', files = { x: '[a]\nold\n[b]\nold\n' };
+  const anchored = { ...noModel, anchoredContext: true };
+  assert.deepEqual(await smartapplyDetailed(edit('x') + marker, files, anchored),
+    { files: { x: '[a]\nold\n[b]\nnew' }, results: [{ path: 'x', status: 'clean', error: null }] });
+  await assert.rejects(smartapply(edit('x') + marker, files, noModel), /unexpected model request/);
+  const gap = await smartapplyDetailed('--- a/x\n+++ b/x\n@@ -1,5 +1,5 @@\n one\n two\n three\n-old\n+new\n four\n',
+    { x: 'one\ntwo\n// A note.\nthree\nold\nfour\n' }, anchored);
+  assert.equal(gap.results[0].status, 'adapted');
+});
+
 test('anchored smartapply leaves the files alone for a plain sentence', async () => {
   const files = { x: 'old\n' };
   assert.deepEqual(await smartapply('There is nothing to change.', files, { ...noModel, anchoredContext: true }), files);

@@ -67,6 +67,21 @@ test('EOF repair preserves the last line ending and a fenced block in the excerp
   }
 });
 
+test('EOF repair removes the final newline only if the patch asks for it', async () => {
+  const lines = base();
+  lines.splice(-2, 2, '[red]', "mode = 'old'");
+  const source = lines.join('\n') + '\n', marker = '\n\\ No newline at end of file';
+  for (const [patch, expected] of [
+    [fuzzy('red') + marker, edit(source).slice(0, -1)],
+    // The marked old row contradicts the file, so the markers ask for no change.
+    [fuzzy('red').replace('"old"', '"old"' + marker) + marker, edit(source)],
+    [fuzzy('red').replace('"old"', '"old"' + marker), edit(source)],
+  ]) {
+    const result = await smartapply(header + patch, { 'settings.ini': source }, { callLlmForApply: async (_path, region) => edit(region) });
+    assert.equal(result['settings.ini'], expected);
+  }
+});
+
 test('an empty region, truncated padding or collateral edits cannot produce a successful splice', async () => {
   const lines = base();
   lines.splice(180, 2, '[red]', "mode = 'old'");

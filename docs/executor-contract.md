@@ -168,7 +168,10 @@ section for the same file reads the earlier result. For each update hunk:
    [indented block](#labels-and-end-of-file) if its old rows also occur once further below.**
 6. A hunk without old rows is `invalid_patch`, with two exceptions. An empty file takes it
    below a bare `@@` or an old range of `0,0`. A bare `@@` with `*** End of File` below the hunk appends.
-7. An old row marked `\ No newline at end of file` must be the last line.
+7. An old row marked `\ No newline at end of file` must be the last line of a file without a
+   final line break. A hunk with a marked added row must end at the last line. Either marker can
+   select the last of several copies, whatever the line number says. A hunk with a marker that
+   fits no copy is refused, even if its rows occur once.
 
 **Missing context is not noticed if the remaining rows fit one place.** Added lines go directly
 next to the rows beside them. If a model leaves out a context row there, they land one line off.
@@ -308,7 +311,13 @@ These differ on purpose. Do not swap one for another without reading this.
 - `changed: false` and `False` also mean that nothing had to change. Neither says why.
 - The strict functions accept an insertion placed only by its line number and exactly counted `++`
   rows. They skip neither comments nor applied hunks. A numbered hunk that matches at its number is
-  accepted even if there are other copies.
+  accepted even if there are other copies, unless an [end-of-file marker](#matching) contradicts it.
+- A wrong end-of-file marker never chooses a place. Rust refuses the hunk. `applyDiff` and `smartapply`
+  in JavaScript, and both in Python, ignore the marker if the old rows occur once, or if the line
+  number or label already selects the copy at the end of the file. Otherwise they refuse the hunk too.
+  A marker on an added row is also wrong if the line number selects another copy.
+- A marked old row in a file with a final line break is such a mistake. The file then keeps its final
+  line break, even if an added row is marked too.
 - The strict functions and `smartapply` can add the lines again when an insertion is applied twice, for
   example with context on only one side. With `anchoredContext: true` or `anchored_context=True` it is refused.
 - `smartapply` in JavaScript and Python tries looser local repairs, then sends

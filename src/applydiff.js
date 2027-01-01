@@ -751,8 +751,9 @@ function parseHunks(patch, literalCR, { anchored = false, trustCounts = false } 
  * @param {LineIndex} index
  * @param {number} cursor
  * @param {boolean} indexed whether to build the index for this search
+ * @param {boolean} unterminated whether the file lacks a final line break
  */
-function locateExact(hunk, index, cursor, indexed) {
+function locateExact(hunk, index, cursor, indexed, unterminated) {
   const { lines } = index;
   const { hint, ops, bare, atEnd } = hunk;
   const old = ops.filter(op => op.kind !== 'add');
@@ -766,7 +767,6 @@ function locateExact(hunk, index, cursor, indexed) {
     if (hint > lines.length + 1) throw new PatchError('Insertion past the end of the file');
     return Math.min(Math.max(hint, cursor), lines.length);
   }
-  // Only the last line can lack a newline. A wrong marker still allows a unique site.
   const marked = ops.some(op => op.noNewline);
   const block = old.map(op => op.text);
   let starts;
@@ -781,14 +781,22 @@ function locateExact(hunk, index, cursor, indexed) {
   }
   let sites = starts.map(start => ({ start, end: start + old.length }));
   if (!sites.length) throw new PatchError('No match for a hunk', { code: 'no_match' });
-  if (marked) {
-    const last = sites.filter(site => site.end === lines.length);
-    if (last.length) return last[0].start;
+  const copies = sites.length;
+  const atLastLine = site => site.end === lines.length;
+  // Only the last line of an unterminated file can have an old row with a marker.
+  // A marker on an added row also selects the last line, but never against a line number.
+  if (marked && sites.some(atLastLine) && (old.some(op => op.noNewline) ? unterminated : bare)) {
+    sites = sites.filter(atLastLine);
   }
   if (bare) sites = narrowSites(sites.map(site => ({ ...site, ...changedRows(ops, site) })), hunk, index);
   if (!sites.length) throw new PatchError('The hunk label rules out every match', { code: 'no_match', reason: 'label_mismatch' });
-  if ((bare || marked) && sites.length > 1) throw new PatchError('Ambiguous hunk', { code: 'ambiguous' });
-  return sites.reduce((best, { start }) => Math.abs(start - hint) < Math.abs(best - hint) ? start : best, sites[0].start);
+  const site = sites.reduce((best, other) => Math.abs(other.start - hint) < Math.abs(best.start - hint) ? other : best);
+  // Any other marker is wrong, or contradicts the line number or the label. It can
+  // be ignored where the old rows occur once, but it never chooses between copies.
+  if ((bare && sites.length > 1) || (marked && copies > 1 && !atLastLine(site))) {
+    throw new PatchError('Ambiguous hunk', { code: 'ambiguous' });
+  }
+  return site.start;
 }
 
 /**
@@ -815,9 +823,10 @@ function applySinglePatch(originalContent, patch, options = {}) {
 
   // Track whether the final line pushed to `newLines` should be left without a
   // trailing newline in the reassembled output. This is true either because
-  // the patch explicitly marks that line with "\ No newline at end of file",
-  // or because the line is carried over verbatim from the original file's own
-  // unmodified last line and the original file itself had no trailing newline.
+  // the patch marks that line with "\ No newline at end of file" and no marked
+  // old row contradicts the file, or because the line is carried over verbatim
+  // from the original file's own unmodified last line and the original file
+  // itself had no trailing newline.
   const originalNoTrailingNewline =
     !!originalContent && !(literalCR ? originalContent.endsWith('\n') : /[\r\n]$/.test(originalContent));
   if (anchored) {
@@ -837,7 +846,11 @@ function applySinglePatch(originalContent, patch, options = {}) {
   };
 
   for (const hunk of hunks) {
-    const pos = anchored ? hunk.hint : locateExact(hunk, index, cursor, worthIndexing(hunks));
+    const pos = anchored ? hunk.hint
+      : locateExact(hunk, index, cursor, worthIndexing(hunks), originalNoTrailingNewline);
+    // A marked old row in a terminated file is a mistake, so a marked new row does
+    // not ask to remove the final line break either.
+    const dropsNewline = originalNoTrailingNewline || !hunk.ops.some(op => op.kind !== 'add' && op.noNewline);
 
     // Copy untouched lines between the previous hunk and this one.
     for (let k = cursor; k < pos; k++) pushOriginal(k);
@@ -852,7 +865,7 @@ function applySinglePatch(originalContent, patch, options = {}) {
         const source = idx > removedStart ? Math.min(removedStart + added, idx - 1) : Math.max(0, idx - 1);
         newLines.push(op.text + ending(source));
         added++;
-        endsWithoutNewline = !!op.noNewline;
+        endsWithoutNewline = !!op.noNewline && dropsNewline;
       } else if (op.kind === 'del') {
         if (added) {
           removedStart = idx;
@@ -861,7 +874,7 @@ function applySinglePatch(originalContent, patch, options = {}) {
         idx += 1; // consume the original line without emitting it
       } else {
         pushOriginal(idx); // context: keep the original line
-        if (op.noNewline) endsWithoutNewline = true;
+        if (op.noNewline) endsWithoutNewline = dropsNewline;
         idx += 1;
         removedStart = idx;
         added = 0;
@@ -1052,6 +1065,21 @@ export function fileOperation(original, patch) {
 /** @param {string} source @param {string} patch @returns {string | null} */
 export function anchoredUpdate(source, patch) {
   return sectionKind(patch) === 'edit' ? applySinglePatch(source, patch, { anchored: true }) : null;
+}
+
+/**
+ * Whether the anchored matcher finds the exact old rows of every hunk with the
+ * help of an end-of-file marker. applyPatchToFile refuses such a section if the
+ * marker and the line number select different copies.
+ * @param {string} source
+ * @param {string} patch a section which anchoredUpdate applies
+ */
+export function selectedByMarker(source, patch) {
+  if (!/^\\ No newline at end of file$/m.test(patch)) return false;
+  /** @type {import('./anchored.js').HunkDecision[]} */
+  const hunks = [];
+  applySinglePatch(source, patch, { anchored: true, plan: { path: '', section: 1, blocked: false, hunks } });
+  return hunks.every(hunk => hunk.method === 'exact');
 }
 
 /**
