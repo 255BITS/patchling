@@ -48,7 +48,8 @@ export function narrowSites<Site extends {
  */
 /**
  * A plan stages independently matched hunks. Without a plan the smart
- * caller gets all hunks or a refusal, never a partial replacement.
+ * caller gets all hunks or a refusal, never a partial replacement. It is also
+ * refused a hunk whose line number and end-of-file marker name different copies.
  * @param {string} source
  * @param {string[]} lines
  * @param {Hunk[]} hunks

@@ -24,9 +24,9 @@ Each of these pages started as one sentence. A model wrote diffs for the trainin
 | --- | --- | --- |
 | JavaScript | `npm install patchling` | Browser and Node ES modules, streaming, model repair, relevance filtering and review components |
 | Python 3.10+ | `python -m pip install patchling` | [Sync and async APIs](https://github.com/255BITS/patchling-py/blob/main/docs/api.md), filesystem tools, CLI and MCP server |
-| Rust | [Use a local Cargo path](rust/README.md) | Native in-memory patch application, injected model clients and optional HTTP generation. Available from source |
+| Rust | [`cargo add patchling`](rust/README.md) | Native in-memory patch application, injected model clients and optional HTTP generation |
 
-This guide covers Patchling 0.3.6. Run `npm ls patchling` to check the installed version. JavaScript uses zero runtime dependencies for the core. For Node, use the version in [`.nvmrc`](.nvmrc) or a supported range from [`package.json`](package.json).
+This guide covers Patchling 0.3.7. Run `npm ls patchling` to check the installed version. JavaScript uses zero runtime dependencies for the core. For Node, use the version in [`.nvmrc`](.nvmrc) or a supported range from [`package.json`](package.json).
 
 ### Which function to call
 
@@ -124,6 +124,39 @@ OpenAI temporarily stores responses for polling, even with `store: false`.
 An abort signal or timeout stops the local wait. A paid proposal may still
 be running. Starting generation again submits a new request. Patchling never
 repeats the POST or falls back to another tier.
+
+### Reconnect to an accepted proposal
+
+The development build exposes `openAIBackground.onAccepted` and
+`reconnectOpenAIDiff`. Run these on a trusted server with direct OpenAI
+credentials. Pass your own private storage callback. Patchling waits for
+it before the first poll or before returning an immediately completed job.
+
+```js
+import { generateDiff, openAIOptions, reconnectOpenAIDiff } from 'patchling';
+
+export function propose(environment, goal, savePrivateId) {
+  return generateDiff(environment, goal, {
+    ...openAIOptions({ model: 'gpt-6.3-astra' }),
+    openAIBackground: { onAccepted: savePrivateId },
+  });
+}
+
+export async function recover(savedId) {
+  const { diff, totalTokens } = await reconnectOpenAIDiff(savedId, openAIOptions());
+  return { diff, totalTokens };
+}
+```
+
+Before submitting, record the model, start time, phase, request fingerprint
+and source hashes in your own store. Atomically associate the private ID
+with that record. Keep the ID out of logs. If a process stops without a
+saved ID, check provider history before choosing to spend again.
+`recover` uses GET only. Pass `signal`, `timeoutMs` or `completionWindow`
+in the second argument to `reconnectOpenAIDiff` to control the wait.
+Count reported tokens once per original generation. As with `generateDiff`,
+an empty `diff` means there was no usable fenced diff. Compare the saved
+hashes to current inputs before reviewing or applying a retrieved diff.
 
 ### Browser and development setup
 

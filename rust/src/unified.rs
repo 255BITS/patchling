@@ -1080,12 +1080,28 @@ impl<'a> Hunk<'a> {
             }
         }
         let length = original.len();
-        let mut candidates = source
-            .starts(&original, cursor, 0)
+        let starts = source.starts(&original, cursor, 0);
+        // An end-of-file marker never outweighs the line number. If the copy nearest
+        // to that line is not the marked one, no copy fits all the evidence.
+        let marked = original.iter().any(|op| op.no_newline);
+        let nearest = self.hint.filter(|_| marked).and_then(|hint| {
+            let same = |&start: &usize| {
+                let rows = &source[start..start + length];
+                rows.iter()
+                    .zip(&original)
+                    .all(|(row, op)| row.text == op.text)
+            };
+            let copies = starts.iter().copied().filter(same);
+            copies.min_by_key(|start| start.abs_diff(hint))
+        });
+        let mut candidates = starts
             .into_iter()
             .filter(|&start| matches(&source[start..start + length]))
             .map(|start| [start, length]);
         let first = candidates.next().ok_or_else(missing)?;
+        if nearest.is_some_and(|start| start != first[0]) {
+            return Err(PatchError::Ambiguous(path.to_owned()));
+        }
         // Without evidence a second site already proves the ambiguity.
         let limit = if self.eof || self.label.is_some() {
             usize::MAX

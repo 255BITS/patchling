@@ -134,6 +134,8 @@ fn read(mut reply: ureq::http::Response<ureq::Body>, polling: bool) -> Result<Re
 // The transport gets None only for the initial POST. A lost submission
 // might still be billed. Only a read of the same response may be retried.
 fn run(
+    saved_id: Option<&str>,
+    on_accepted: impl FnOnce(&str) -> Result<(), ModelError>,
     window: CompletionWindow,
     remaining: impl Fn() -> Duration,
     sleep: impl Fn(Duration),
@@ -147,13 +149,27 @@ fn run(
             Ok(left)
         }
     };
-    let Read::Response(mut data) = send(None, budget()?)? else {
-        return Err(ModelError::InvalidResponse);
+    let mut data = if let Some(id) = saved_id {
+        // Start immediately with a GET, including the transient read retry
+        // path. Validate the saved ID before it can enter a request URL.
+        json!({"id":id,"status":"queued"})
+    } else {
+        let Read::Response(reply) = send(None, budget()?)? else {
+            return Err(ModelError::InvalidResponse);
+        };
+        reply
     };
     let id = response_id(&data)?.to_owned();
+    let mut immediate = saved_id.is_some();
+    if !immediate {
+        on_accepted(&id)?;
+    }
     let mut delay = Duration::from_secs(2);
     while data["status"] == "queued" || data["status"] == "in_progress" {
-        sleep(delay.min(remaining()));
+        if !immediate {
+            sleep(delay.min(remaining()));
+        }
+        immediate = false;
         let limit = if window != CompletionWindow::Soonest && data["status"] == "queued" {
             Duration::from_secs(60)
         } else {
@@ -189,6 +205,47 @@ pub fn openai_background_completion(
     options: ChatOptions<'_>,
     window: CompletionWindow,
 ) -> Result<String, ModelError> {
+    openai_background_with_checkpoint(request, key, options, window, |_| Ok(()))
+}
+
+/// Submit once and let the caller persist the private ID before the first
+/// poll. A callback failure stops polling. It never resubmits the request.
+pub fn openai_background_with_checkpoint(
+    request: &DiffRequest<'_>,
+    key: &str,
+    options: ChatOptions<'_>,
+    window: CompletionWindow,
+    on_accepted: impl FnOnce(&str) -> Result<(), ModelError>,
+) -> Result<String, ModelError> {
+    execute(
+        key,
+        options.timeout,
+        window,
+        None,
+        Some(proposal(request, options, window)),
+        on_accepted,
+    )
+}
+
+/// Read a saved OpenAI response with GET only. As with the original
+/// completion function, pass the resulting assistant text to extract_diff.
+pub fn reconnect_openai_background(
+    response_id: &str,
+    key: &str,
+    timeout: Option<Duration>,
+    window: CompletionWindow,
+) -> Result<String, ModelError> {
+    execute(key, timeout, window, Some(response_id), None, |_| Ok(()))
+}
+
+fn execute(
+    key: &str,
+    timeout: Option<Duration>,
+    window: CompletionWindow,
+    saved_id: Option<&str>,
+    body: Option<Value>,
+    on_accepted: impl FnOnce(&str) -> Result<(), ModelError>,
+) -> Result<String, ModelError> {
     if key.trim().is_empty() {
         return Err(ModelError::MissingKey);
     }
@@ -197,9 +254,11 @@ pub fn openai_background_completion(
         .http_status_as_error(false)
         .build()
         .into();
-    let timeout = options.timeout.unwrap_or_else(|| window.deadline());
+    let timeout = timeout.unwrap_or_else(|| window.deadline());
     let start = Instant::now();
     run(
+        saved_id,
+        on_accepted,
         window,
         || timeout.saturating_sub(start.elapsed()),
         std::thread::sleep,
@@ -220,7 +279,7 @@ pub fn openai_background_completion(
                     .config()
                     .timeout_global(Some(left))
                     .build()
-                    .send_json(proposal(request, options, window))
+                    .send_json(body.as_ref().ok_or(ModelError::InvalidResponse)?)
             };
             read(response.map_err(|_| ModelError::Transport)?, id.is_some())
         },
@@ -283,11 +342,91 @@ mod tests {
     }
 
     #[test]
+    fn checkpoint_failure_stops_polling_and_reconnect_cannot_post() {
+        let mut saved = String::new();
+        let mut posts = 0;
+        let initial = run(
+            None,
+            |id| {
+                saved = id.to_owned();
+                Err(ModelError::Transport)
+            },
+            Soonest,
+            || READ_LIMIT,
+            |_| panic!("a failed checkpoint must stop before polling"),
+            |id, _| {
+                assert!(id.is_none());
+                posts += 1;
+                Ok(Read::Response(job("queued")))
+            },
+        );
+        assert_eq!(initial, Err(ModelError::Transport));
+        assert_eq!(posts, 1);
+        assert_eq!(saved, "resp_1-A_b");
+        for _ in 0..2 {
+            let mut polls = 0;
+            let reply = run(
+                Some(&saved),
+                |_| panic!("reconnect has no new submission"),
+                Soonest,
+                || READ_LIMIT,
+                |_| {},
+                |id, _| {
+                    assert_eq!(id, Some(saved.as_str()));
+                    polls += 1;
+                    match polls {
+                        1 => Err(ModelError::Transport),
+                        2 => Ok(Read::Response(job("in_progress"))),
+                        _ => Ok(Read::Response(job("completed"))),
+                    }
+                },
+            );
+            assert_eq!(reply.unwrap(), "proposal");
+            assert_eq!(polls, 3);
+        }
+    }
+
+    #[test]
+    fn reconnect_checks_the_handle_before_and_after_each_read() {
+        for id in ["", "resp_../other", "resp_key?redirect", "invalid"] {
+            assert_eq!(
+                run(
+                    Some(id),
+                    |_| unreachable!(),
+                    Soonest,
+                    || READ_LIMIT,
+                    |_| unreachable!(),
+                    |_, _| unreachable!(),
+                ),
+                Err(ModelError::InvalidResponse)
+            );
+        }
+        let result = run(
+            Some("resp_old"),
+            |_| unreachable!(),
+            Soonest,
+            || READ_LIMIT,
+            |_| panic!("first read should be immediate"),
+            |id, _| {
+                assert_eq!(id, Some("resp_old"));
+                Ok(Read::Response(job("completed")))
+            },
+        );
+        assert_eq!(result, Err(ModelError::InvalidResponse));
+        assert_eq!(
+            reconnect_openai_background("resp_old", "", None, Soonest),
+            Err(ModelError::MissingKey)
+        );
+    }
+
+    #[test]
     fn one_post_survives_dropped_reads_and_respects_retry_after() {
         let mut posts = 0;
         let mut polls = 0;
         let delays = RefCell::new(Vec::new());
         let out = run(
+            None,
+            |_| Ok(()),
             TwoHours,
             || TwoHours.deadline(),
             |d| delays.borrow_mut().push(d),
@@ -324,6 +463,8 @@ mod tests {
             let mut sends = vec![];
             let left = Cell::new(Duration::from_secs(4));
             let result = run(
+                None,
+                |_| Ok(()),
                 EightHours,
                 || left.get(),
                 |d| left.set(left.get() - d),
@@ -391,6 +532,8 @@ mod tests {
         }
         assert_eq!(
             run(
+                None,
+                |_| Ok(()),
                 Soonest,
                 || READ_LIMIT,
                 |_| {},
