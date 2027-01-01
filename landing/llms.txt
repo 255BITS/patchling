@@ -4,7 +4,7 @@
 
 To apply a patch, call `applyAnchored(diff, files)` in JavaScript or `apply_anchored(diff, files)` in Python and Rust. It never calls a model or writes to disk. It returns a new map, or an error with a code such as `no_match` or `ambiguous`. Use `planAnchored` or `plan_anchored` to see the reason for each hunk. To keep the hunks that fit when others do not, use `applyPartial` in JavaScript or `apply_partial` in Python. It also returns the refused hunks as a patch.
 
-`smartapply` in JavaScript and Python can call a paid model when no local match is found. Python `apply_diff` writes to disk.
+`smartapply` in JavaScript and Python can call a paid model when no local match is found, unless you pass `localOnly: true` or `local_only=True`. Python `apply_diff` writes to disk.
 
 Install with `npm install patchling` or `python -m pip install patchling`. The Rust crate is used from source. npm versions up to 0.3.6 do not export `PatchError` or set error codes.
 

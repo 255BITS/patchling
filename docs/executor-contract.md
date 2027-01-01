@@ -332,7 +332,7 @@ These differ on purpose. Do not swap one for another without reading this.
 | Wrong counts | Accepted | Accepted | `invalid_patch` |
 | Wrong line number | Only match, else refused | Refused | Only match, else `ambiguous` |
 | Smart | `smartapply(diff, files)` | `smartapply(diff, files)` | `smartapply(diff, &files)` |
-| Model call | **If no local match** | **If no local match** | Never |
+| Model call | **If no local match**, unless `localOnly` | **If no local match**, unless `local_only` | Never |
 
 - `changed: false` and `False` also mean that nothing had to change. Neither says why.
 - The strict functions accept an insertion placed only by its line number and exactly counted `++`
@@ -359,6 +359,8 @@ These differ on purpose. Do not swap one for another without reading this.
   the text to the configured provider, which can cost money. JavaScript calls are async.
   `anchoredContext: true` or `anchored_context=True` tries the anchored rules first.
   An ambiguous hunk is then refused. Other mismatches can still cause a model call.
+- `localOnly: true` or `local_only=True` rules out a model call in these functions. What no local step can
+  place is refused as `no_match` or `ambiguous`.
 - The looser repairs accept stale context and names that the file has changed since. Each use of a name
   counts on its own: `size`, `.size`, `size:`, `size=` and `"size"` can change or stay independently. An added row
   takes a new name only if the old rows at that place show it for that use. If they do not settle the name or

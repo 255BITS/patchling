@@ -76,6 +76,7 @@ for (const example of JSON.parse(readFileSync(0, 'utf8'))) {
     ...(example.generated && {
       smart: await outcome(example, {}),
       careful: await outcome(example, { anchoredContext: true }),
+      local: await outcome(example, { localOnly: true }),
     }),
     applied: anchored(() => ({ files: applyAnchored(diff, original) })),
     planned: anchored(() => planAnchored(diff, original)),

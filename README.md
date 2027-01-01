@@ -39,7 +39,7 @@ same error code in all three. [Full contract](docs/executor-contract.md)
 | **Preview.** Same rules, per-hunk reasons | `planAnchored(diff, files)` | `plan_anchored(diff, files)` | `plan_anchored(diff, &files)` |
 | **Partial.** Offline, applies each hunk that fits | `applyPartial(diff, files)` | `apply_partial(diff, files)` | Not available |
 | **Strict.** Offline, differs by language | `applyDiff(files, diff)` returns `{ changed, files }` | `apply_diff(directory, diff)` **writes to disk**, returns `bool` | `apply_diff(diff, &files)` returns `Result` |
-| **Smart.** Looser local repairs | `smartapply(diff, files)` calls a **paid model** if no local match | `smartapply(diff, files)` calls a **paid model** if no local match | `smartapply(diff, &files)` never calls a model |
+| **Smart.** Looser local repairs | `smartapply(diff, files)` calls a **paid model** if no local match, unless `localOnly` is set | `smartapply(diff, files)` calls a **paid model** if no local match, unless `local_only` is set | `smartapply(diff, &files)` never calls a model |
 
 ## Try a local edit
 
@@ -75,7 +75,7 @@ const preview = await smartapply(diff, files);
 console.log(diff, preview['greet.py']);
 ```
 
-Review the resulting text before accepting a model repair. Use `applyDiff` for a strictly local attempt and [`smartapplyDetailed`](#smartapplydetaileddifftext-files-opts) for per-file outcomes.
+Review the resulting text before accepting a model repair. Use `localOnly: true` for a strictly local attempt and [`smartapplyDetailed`](#smartapplydetaileddifftext-files-opts) for per-file outcomes.
 
 ### Direct OpenAI from Node
 
@@ -301,7 +301,7 @@ Patchling JS · NanoGPT transformations · 2026-12-03 UTC
 
 Configuration comes from environment variables (Node) or `setEnv(...)` overrides (browser). OAuth sign-in sets the API key override for you.
 
-The built-in client checks for a key before sending a request. Pass an empty `apiKey` to prevent reuse of a configured key for one call. Local matching still works. To guarantee a local-only operation, use `applyDiff`. In 0.3.3, a missing key can still send your prompt to the provider.
+The built-in client checks for a key before sending a request. Pass an empty `apiKey` to prevent reuse of a configured key for one call. Local matching still works. To rule out a request, use `smartapply` with `localOnly: true`, or a function that is always offline, such as `applyPartial`. In 0.3.3, a missing key can still send your prompt to the provider.
 
 | Variable | Purpose | Default |
 | --- | --- | --- |
@@ -514,6 +514,7 @@ The parser accepts Git-quoted UTF-8 paths, spaces, paired mnemonic prefixes, and
 - `opts.concurrency` — maximum files processed at once. Pass a positive integer. The default is 8.
 - `opts.onToken` — `(text, path) => void` streaming callback for LLM-resolved files. Files stream concurrently, so calls for different files interleave; use the `path` argument to demultiplex. Files applied by the deterministic fast path emit no tokens.
 - `opts.callLlmForApply` receives the hunk and its source excerpt when the fallback can locate the edit. Return the complete updated excerpt. The excerpt includes up to 60 lines on either side. If a location is ambiguous, the callback receives the original file and its full patch. `onToken` streams the model reply, and `smartapply` returns the assembled, checked file.
+- `opts.localOnly` never asks a model, even with a key or a client of your own. An edit that no local step can place fails with the code `no_match` or `ambiguous`. In `smartapplyDetailed` only its file fails.
 - `opts.forceLlm` sends the whole file directly to the model.
 
 A missing `---` before `a/path` can be recovered when `+++ b/path` and a hunk follow. If the file has renamed a name since the patch was made, added lines follow the new name, but only if the old lines at that place show it. Explicitly replacing an identifier wins over that. References outside the changed lines stay untouched. Run project checks before saving the result.
@@ -614,7 +615,7 @@ selects one of several copies.
 
 `smartapply` and `smartapplyDetailed` also accept `{ anchoredContext: true }`
 for local recovery before model fallback. They can still send unresolved
-edits to a provider. See [Rust](rust/README.md#replay-a-saved-hunk-offline)
+edits to a provider unless you add `localOnly: true`. See [Rust](rust/README.md#replay-a-saved-hunk-offline)
 for the same offline matcher and the [Python CLI recovery guide](https://github.com/255BITS/patchling-py/blob/main/docs/recovery.md)
 for private checkpoints, diagnostics and validators.
 

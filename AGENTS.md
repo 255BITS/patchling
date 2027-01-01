@@ -11,7 +11,8 @@ only). Python lives in [patchling-py](https://github.com/255BITS/patchling-py).
   `planAnchored` / `plan_anchored`. Same files or same error `code` in all three.
 - Apply what fits and report on every hunk, also offline: `applyPartial` / `apply_partial`. Not in Rust.
 - `applyDiff` and `smartapply` differ by language. Python `apply_diff` writes to
-  disk. JavaScript and Python `smartapply` can call a paid model.
+  disk. JavaScript and Python `smartapply` can call a paid model
+  unless `localOnly` / `local_only` is set.
 
 Read [docs/executor-contract.md](docs/executor-contract.md) before you change
 parsing, matching, paths or errors. It is the only full reference. Link to it

@@ -152,7 +152,8 @@ def evaluate(example):
 
     result = {"smart": smart(example)} if example.get("smart") else {}
     if example.get("generated"):
-        result = {"smart": outcome(example), "careful": outcome(example, anchored_context=True)}
+        result = {"smart": outcome(example), "careful": outcome(example, anchored_context=True),
+                  "local": outcome(example, local_only=True)}
     return {**result, "applied": anchored(lambda: {"files": apply_anchored(diff, original)}),
             "planned": anchored(planned), "partial": partial(example)}
 
@@ -223,11 +224,14 @@ def main():
         failed = unexpected(example, py_result)
         if failed:
             print(f"Unexpected outcome in {example['name']!r}: {py_result!r}")
-        for kind, label in (("smart", "smartapply"), ("careful", "anchored smartapply")):
+        for kind, label in (("smart", "smartapply"), ("careful", "anchored smartapply"), ("local", "local smartapply")):
             if kind not in js_result:
                 continue
             js_smart = js_result[kind]
             js_smart.get("fallback", []).sort()  # Ignore completion order of concurrent file jobs.
+            if kind == "local" and js_smart.get("fallback"):
+                failed = True
+                print(f"A model request in spite of localOnly for {example['name']!r}")
             file_patches += len(js_smart.get("outcomes", {}))
             fallbacks += len(js_smart.get("fallback", []))
             failed |= report(f"{label} of {example['name']!r}", {"JS": js_smart, "Python": py_result[kind]})

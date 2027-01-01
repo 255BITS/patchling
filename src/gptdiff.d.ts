@@ -181,7 +181,8 @@ export function callLlmForApplyWithThink(filePath: string, originalContent: stri
  * whose patch does not apply cleanly fall back to AI-powered conflict
  * resolution. A uniquely located hunk sends its neighborhood (up to 60 extra
  * lines on each side). Ambiguous locations use the full file. Set `opts.forceLlm`
- * to skip the deterministic fast path and send every full file to the LLM.
+ * to skip the deterministic fast path and send every full file to the LLM, or
+ * `opts.localOnly` to work offline and refuse what does not fit.
  *
  * As in Python, a model rewrite that changes lines outside the diff or
  * collapses a nonblank file causes an immediate SmartApplyError. This
@@ -196,6 +197,8 @@ export function callLlmForApplyWithThink(filePath: string, originalContent: stri
  * @param {number} [opts.maxTokens]
  * @param {string | null} [opts.reasoningEffort] Effort for model-assisted repairs only
  * @param {boolean} [opts.forceLlm] skip the deterministic fast path
+ * @param {boolean} [opts.localOnly] never ask a model. An edit that no local step can place is refused
+ *   as `no_match` or `ambiguous`. Neither a provider nor `callLlmForApply` gets a request.
  * @param {boolean} [opts.anchoredContext] try unique comment gaps and complete postimages before repair
  * @param {(text: string, path: string) => void} [opts.onToken] stream
  *   callback for LLM-resolved files. Files are processed concurrently, so
@@ -216,6 +219,7 @@ export function smartapply(diffText: string, files: Record<string, string>, opts
     maxTokens?: number;
     reasoningEffort?: string | null;
     forceLlm?: boolean;
+    localOnly?: boolean;
     anchoredContext?: boolean;
     onToken?: (text: string, path: string) => void;
     concurrency?: number;
