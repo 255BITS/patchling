@@ -163,12 +163,12 @@
 
 <section id="apply">
   <p class="kicker">How it works</p>
-  <h2>Fit the edit or refuse it.</h2>
-  <p class="lead">Models often get line numbers and context wrong. Patchling finds where the edit belongs and returns new files. Your originals stay as they are.</p>
+  <h2>Two ways to apply an edit</h2>
+  <p class="lead">Models often get line numbers and context wrong. Patchling looks for the quoted lines in your files and returns new files. Your originals stay as they are.</p>
   <div class="whygrid">
     <div>
-      <p><b><code class="inline">applyAnchored</code> refuses ambiguous edits.</b> It corrects line numbers and row counts. If an edit fits two places you get an error, even when its line number points at one of them.</p>
-      <p><b><code class="inline">smartapply</code> recovers more.</b> Pass an empty key and it stays offline. It applied 163 of 200 recorded model patches exactly and none wrongly, but the engine was tuned on those patches. It can still choose the nearest of several copies or adapt names, so check the result.</p>
+      <p><b><code class="inline">applyAnchored</code> refuses ambiguous edits.</b> It corrects line numbers. It corrects row counts too, except below a Git <code class="inline">index</code> line. If an edit does not fit, or fits two places, you get an error.</p>
+      <p><b><code class="inline">smartapply</code> recovers more.</b> Pass an empty key and it stays offline. It applied 163 of 200 recorded model patches exactly and none wrongly, but the engine was tuned on those patches. It can change another function instead of the one the diff quotes, choose the nearest of several copies or adapt names, so check the result.</p>
       <p>In Python, call <code class="inline">apply_anchored(diff, files)</code> or <code class="inline">smartapply(diff, files, api_key="")</code>.</p>
       <a class="btn" href="https://github.com/255BITS/patchling#which-function-to-call">Which function to call <span aria-hidden="true">↗</span></a>
     </div>
@@ -202,7 +202,7 @@ console.log(<span class="kw">await</span> smartapply(sloppy, files, { apiKey: <s
   <div class="gallery">
     <div class="gcard">
       <h3><a href="https://git-scm.com/docs/git-apply">git apply</a></h3>
-      <p>For patches made by Git, renames, binary files and three-way merges. By default it refuses wrong row counts and context that does not match.</p>
+      <p>For patches made by Git, renames, binary files and three-way merges. By default it refuses context that does not match and row counts that are too large. With counts that are too small it can drop the rest of the edit without an error.</p>
     </div>
     <div class="gcard">
       <h3>Whole-file rewriting</h3>
@@ -218,7 +218,7 @@ console.log(<span class="kw">await</span> smartapply(sloppy, files, { apiKey: <s
     </div>
     <div class="gcard">
       <h3><a href="https://github.com/romelium/mpatch">mpatch</a></h3>
-      <p>The closest alternative, also offline. A command, a Rust library and Python bindings with adjustable fuzziness. Line numbers choose between equal copies.</p>
+      <p>The closest alternative, also offline. A command, a Rust library and Python bindings with adjustable fuzziness. Line numbers choose between equal copies. It expands shortened SEARCH/REPLACE blocks, which Patchling cannot.</p>
     </div>
     <div class="gcard">
       <h3>Hosted fast apply</h3>

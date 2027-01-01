@@ -31,20 +31,35 @@ test('an empty key keeps smartapply local even if a key is configured', async ()
   assert.deepEqual(files, before);
 });
 
+test('the front pages warn that smartapply can edit another function', async () => {
+  const page = read('docs/alternatives.md');
+  const section = page.slice(page.indexOf('## Context from another function'), page.indexOf('## Patchling on the recorded'));
+  const [, source] = section.match(/```python\n(.*?)```/s), [, diff] = section.match(/```diff\n(.*?)```/s);
+  const files = { 'billing.py': source };
+  assert.throws(() => applyAnchored(diff, files), { code: 'ambiguous' });
+  const { files: updated, results: [{ status }] } = await smartapplyDetailed(diff, files, offline);
+  if (status === 'failed') return; // Better than the pages say.
+  assert.equal(status, 'adapted');
+  assert.equal(updated['billing.py'], source.replace('enabled = True', 'enabled = False'));
+  for (const path of ['README.md', 'landing/index.html', 'landing/llms.txt']) assert.match(read(path), /another function/, path);
+});
+
 test('the front pages claim no more than the recorded patches show', async () => {
   const corpus = JSON.parse(read('benchmark/rescued/corpus.json'));
   assert.equal(corpus.length, 200);
   const sorted = files => Object.entries(files).sort(([a], [b]) => (a < b ? -1 : 1));
-  const count = async apply => {
+  const count = async (apply, cases = corpus) => {
     const total = { exact: 0, wrong: 0, refused: 0 };
-    for (const { patch, original, expected } of corpus) {
+    for (const { patch, original, expected } of cases) {
       let files;
       try { files = await apply(patch, original); } catch { total.refused++; continue; }
       total[JSON.stringify(sorted(files)) === JSON.stringify(sorted(expected)) ? 'exact' : 'wrong']++;
     }
     return total;
   };
-  const smart = await count((patch, files) => smartapply(patch, files, offline));
+  const local = (patch, files) => smartapply(patch, files, offline);
+  const smart = await count(local);
+  const archived = await count(local, corpus.filter(({ id }) => !id.startsWith('generated-')));
   const anchored = await count(applyAnchored);
   assert.deepEqual([smart.wrong, anchored.wrong], [0, 0]);
 
@@ -53,6 +68,7 @@ test('the front pages claim no more than the recorded patches show', async () =>
     [anchored, 'README.md', /`applyAnchored` applied (\d+) and refused/],
     [smart, 'docs/alternatives.md', /`smartapply` with an empty key \| (\d+) \| 0 \|/],
     [anchored, 'docs/alternatives.md', /`applyAnchored` \| (\d+) \| 0 \|/],
+    [archived, 'docs/alternatives.md', /27 exact against (\d+)/],
     [smart, 'landing/index.html', /applied (\d+) of 200 recorded model patches exactly/],
     [smart, 'landing/llms.txt', /applied (\d+) of 200 recorded model patches exactly/],
   ];

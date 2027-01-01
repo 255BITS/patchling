@@ -2,7 +2,7 @@
 
 Patchling applies the edits a language model wrote, offline, including edits with wrong line numbers and sloppy context.
 
-It is for people writing their own agent or editor. Pass it the model's diff and a map of paths to text. You get a new map back, or an error if the edit does not fit. Your files stay as they are until you save the result. Patchling reads unified diffs, `*** Begin Patch` envelopes and SEARCH/REPLACE blocks, and runs in JavaScript, Python and Rust.
+It is for people writing their own agent or editor. Pass it the model's diff and a map of paths to text. You get a new map back, and your files stay as they are until you save the result. If an edit does not fit, `applyAnchored` gives an error. Patchling reads unified diffs, `*** Begin Patch` envelopes and SEARCH/REPLACE blocks, and runs in JavaScript, Python and Rust.
 
 [Which function to call](#which-function-to-call) · [How it compares](#how-it-compares) · [Browser playground](https://patchling.app) · [Python library and CLI](https://github.com/255BITS/patchling-py) · [Rust crate](rust/README.md) · [Example gallery](https://255bits.github.io/patchling-examples/gallery.html)
 
@@ -41,17 +41,19 @@ Start with the first row. Move to the third if it refuses too many edits and you
 | --- | --- | --- | --- |
 | **Apply.** Offline, refuses an ambiguous edit | `applyAnchored(diff, files)` | `apply_anchored(diff, files)` | `apply_anchored(diff, &files)` |
 | **Preview.** Same rules, a reason for each hunk | `planAnchored(diff, files)` | `plan_anchored(diff, files)` | `plan_anchored(diff, &files)` |
-| **Recover more.** Offline, can pick the wrong copy | `smartapply(diff, files, { apiKey: '' })` | `smartapply(diff, files, api_key="")` | `smartapply(diff, &files)` |
+| **Recover more.** Offline, can edit the wrong place | `smartapply(diff, files, { apiKey: '' })` | `smartapply(diff, files, api_key="")` | No, see below |
 | **Ask a model** if there is no local match. Sends code and can cost money | `smartapply(diff, files)` with a key | `smartapply(diff, files)` with a key | No |
 | **Strict.** Offline, differs by language | `applyDiff(files, diff)` returns `{ changed, files }` | `apply_diff(directory, diff)` **writes to disk**, returns `bool` | `apply_diff(diff, &files)` returns `Result` |
 
-The first two rows give the same files or the same error code in all three languages. The [executor contract](docs/executor-contract.md) has the exact rules. Rust `smartapply` has stricter rules and recovers less than the other two.
+The first two rows give the same files or the same error code in all three languages. The [executor contract](docs/executor-contract.md) has the exact rules. Rust has a `smartapply(diff, &files)` too, but it is not a step up from `apply_anchored`. It needs exact row counts and repairs only one kind of stale context. Of the 200 recorded patches below it applied 68, against 83 for `apply_anchored`. It can edit the wrong place too.
 
 ### What each one promises
 
-**`applyAnchored` refuses ambiguous edits.** If an edit fits two places you get an error, even when its line number points at one of them. It corrects line numbers and row counts. Otherwise the quoted lines must match your file, with [a few narrow exceptions](docs/executor-contract.md#matching). One refused edit refuses the whole patch.
+**`applyAnchored` refuses ambiguous edits.** If an edit fits two places you get an error, even when its line number points at one of them. It corrects line numbers. It corrects row counts too, except below a Git `index` line such as `index 1234567..89abcde`. Otherwise the quoted lines must match your file, with [a few narrow exceptions](docs/executor-contract.md#matching). One refused edit refuses the whole patch.
 
-**`smartapply` recovers more but can be wrong.** With an empty key it applied 163 of 200 recorded model patches exactly, returned no wrong file and raised an error for the other 37. `applyAnchored` applied 83 and refused 117. Expect less on your own files. The engine was tuned on these patches, and patches with an unclear target were left out of the set. `smartapply` can still choose the nearest of several copies, or adapt names in the new lines to match your file. [How this was measured](docs/alternatives.md#patchling-on-the-recorded-patches)
+**`smartapply` recovers more but can edit the wrong place.** If the removed line occurs only once, it can edit that line even when the diff quotes [another function or section](docs/alternatives.md#context-from-another-function). It can also choose the nearest of several copies, or adapt names in the new lines to match your file.
+
+With an empty key it applied 163 of 200 recorded model patches exactly, returned no wrong file and raised an error for the other 37. `applyAnchored` applied 83 and refused 117. Expect less on your own files. The engine was tuned on these patches, and patches with an unclear target were left out of the set. JavaScript 0.3.6 and Python 0.9.9 apply 67 of them with `applyAnchored`, and their `smartapply` edits the first copy under a bare `@@`. [How this was measured](docs/alternatives.md#patchling-on-the-recorded-patches)
 
 Both compare text only. Look at the result and run your tests before you save it.
 
@@ -61,19 +63,19 @@ Other tools do this job well in many cases. Sources were checked on January 1, 2
 
 | Alternative | Choose it when | What differs |
 | --- | --- | --- |
-| [`git apply`](https://git-scm.com/docs/git-apply) | The patch came from Git, or you need renames, binary files or a three-way merge | By default it refuses wrong row counts and any context that does not match. `--recount` and `-C1` relax this, and then it also recovers many model patches. |
-| Whole-file rewriting | Files are short | There is no patch to fit. The model has to return every line, which [Aider's docs](https://aider.chat/docs/more/edit-formats.html) call slow and costly, and it can change other lines. In [our test](docs/fast-apply-comparison.md) one model rewrote 103 of 200 files exactly and 96 wrongly. |
+| [`git apply`](https://git-scm.com/docs/git-apply) | The patch came from Git, or you need renames, binary files or a three-way merge | By default it refuses context that does not match and row counts that are too large. If the counts are too small, it can [drop the rest of the edit and still report success](docs/alternatives.md#git-with-other-options). `--recount` with `-C1` or `-C0` recovers many model patches too. `-C0` ignores the context. |
+| Whole-file rewriting | Files are short | There is no patch to fit. The model has to return every line, which [Aider's docs](https://aider.chat/docs/more/edit-formats.html) call slow and costly, and it can change other lines. We have not measured models that write their own edits this way. |
 | Search-and-replace tools, such as [Claude's text editor tool](https://platform.claude.com/docs/en/agents-and-tools/tool-use/text-editor-tool) | Your model copies the old text exactly | The old text must match exactly, including spaces. Your code has to check that it occurs once. Patchling also reads SEARCH/REPLACE blocks. |
 | [OpenAI's `apply_patch`](https://developers.openai.com/api/docs/guides/tools-apply-patch) with the Agents SDK helper `applyDiff` | You use OpenAI models through that SDK | The helper tolerates only whitespace differences. If a hunk under a bare `@@` fits two places, [it edits the first](docs/alternatives.md#one-edit-two-places). `applyAnchored` refuses it. |
-| [mpatch](https://github.com/romelium/mpatch) | You want a command, a Rust library or Python bindings with adjustable fuzziness | The closest alternative, also offline. By default it accepts a place that is 70% similar and lets the line number choose between equal copies. We have not published a comparison on the same patches. |
+| [mpatch](https://github.com/romelium/mpatch) | You want a command, a Rust library or Python bindings with adjustable fuzziness | The closest alternative, also offline. By default it accepts a place that is 70% similar and lets the line number choose between equal copies. `smartapply` can accept less. mpatch also expands `... existing code ...` in SEARCH/REPLACE blocks. We have not published a comparison on the same patches. |
 | Hosted fast-apply models, such as [Morph](https://docs.morphllm.com/models/apply) and [Relace](https://docs.relace.ai/docs/instant-apply/quickstart) | Your model writes shortened snippets with `// ... existing code ...` | Your code goes to a service that [charges per token](https://openrouter.ai/morph/morph-v3-fast). Patchling cannot expand such snippets. We have not measured either service. |
 
 ### When not to use Patchling
 
 - Your coding agent already edits files reliably. You do not need a second tool.
-- Your model writes shortened snippets. Patchling reads a code block with a path as the whole file, so `// ... existing code ...` would replace the code it stands for.
+- Your model writes shortened snippets. Patchling reads a code block with a path as the whole file, so `// ... existing code ...` would replace the code it stands for. mpatch expands such comments in SEARCH/REPLACE blocks, and hosted fast-apply models expand them too.
 - You need renames, binary patches or file modes. Patchling refuses the first two and ignores modes.
-- You want proof that an edit is right. Patchling only finds where the text fits.
+- You want proof that an edit is right. Patchling only compares text, and `smartapply` can edit the wrong place.
 
 ## Choose a runtime
 
@@ -551,7 +553,7 @@ A missing `---` before `a/path` can be recovered when `+++ b/path` and a hunk fo
 
 `smartapply(diff, files, { apiKey: '' })` never sends a request, even if a key is configured. This is a supported mode since 0.3.4. It works in the browser and in Node, and `smartapplyDetailed` takes the same option.
 
-If an edit has no local match, `smartapply` throws an error that asks for a key, and your map stays as it was. `smartapplyDetailed` marks that file `failed` and keeps the others. Review files marked `adapted` first, since a local repair was needed. `clean` is not proof either. An edit that fits two places can be `clean` at the nearest one. A `callLlmForApply` function that you pass yourself is still called.
+If an edit has no local match, `smartapply` throws an error that asks for a key, and your map stays as it was. `smartapplyDetailed` marks that file `failed` and keeps the others. Review files marked `adapted` first, since a local repair was needed and the edit may be in the wrong place. `clean` is not proof either. An edit that fits two places can be `clean` at the nearest one. A `callLlmForApply` function that you pass yourself is still called.
 
 **Aider edit blocks.** Pass a relative path on its own line, followed by a fenced SEARCH/REPLACE block or the complete file in a code fence. Wrap a path with spaces or [unusual characters](docs/executor-contract.md#path-lines) in backticks. `app/[id]/page.tsx` needs none.
 
