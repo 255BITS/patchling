@@ -29,8 +29,8 @@ import { applyDiff, applyPartial, smartapplyDetailed } from '../src/index.js';
 
 const LIMITS = {
   applyDiff: { drift: 7, rename: 3, part: 0, both: 4, target: 11, copies: 0, repeated: 2, 'cut off': 25 },
-  smartapply: { drift: 14, rename: 6, part: 0, both: 6, target: 71, copies: 0, repeated: 2, 'cut off': 25 },
-  applyPartial: { drift: 14, rename: 6, part: 0, both: 6, target: 71, copies: 0, repeated: 2, 'cut off': 25 },
+  smartapply: { drift: 13, rename: 6, part: 0, both: 6, target: 66, copies: 0, repeated: 2, 'cut off': 25 },
+  applyPartial: { drift: 13, rename: 6, part: 0, both: 6, target: 66, copies: 0, repeated: 2, 'cut off': 25 },
 };
 const DEFAULTS = { cases: 1500, seed: 1 };
 
