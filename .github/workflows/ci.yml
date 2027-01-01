@@ -179,3 +179,86 @@ jobs:
           }
           console.log(`Verified the tested patchling@${version} archive on npm`);
           JS
+
+  package-crate:
+    name: Prepare an unpublished version for crates.io
+    if: github.repository == '255BITS/patchling' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [test, benchmark, rust, release]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.registry.outputs.version }}
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - name: Check whether this exact version exists
+        id: registry
+        run: |
+          set -euo pipefail
+          version=$(cargo +stable metadata --locked --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "patchling") | .version')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          index=$(curl --fail --silent --show-error --max-time 30 --retry 3 https://index.crates.io/pa/tc/patchling)
+          if jq -es --arg version "$version" 'any(.[]; .vers == $version)' <<< "$index" > /dev/null; then
+            echo "patchling $version is already on crates.io"
+          else
+            echo "version=$version" >> "$GITHUB_OUTPUT"
+          fi
+      # This builds the packed crate and its dependencies, so it runs without the token.
+      - name: Build the crate as users get it
+        if: steps.registry.outputs.version != ''
+        run: cargo +stable package --locked
+
+  publish-crate:
+    name: Publish to crates.io
+    needs: package-crate
+    if: needs.package-crate.outputs.version != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: publish-crate-${{ needs.package-crate.outputs.version }}
+      cancel-in-progress: false
+    environment:
+      name: crates-io
+      url: https://crates.io/crates/patchling/${{ needs.package-crate.outputs.version }}
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - name: Record the checksum
+        id: crate
+        env:
+          VERSION: ${{ needs.package-crate.outputs.version }}
+        run: |
+          cargo +stable package --locked --no-verify
+          echo "sha256=$(sha256sum "target/package/patchling-$VERSION.crate" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      # --no-verify skips a second build, so no build script can read the token.
+      - name: Publish the crate
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: cargo +stable publish --locked --no-verify
+      - name: Compare the published checksum
+        env:
+          VERSION: ${{ needs.package-crate.outputs.version }}
+          EXPECTED: ${{ steps.crate.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          for attempt in {1..30}; do
+            published=$(curl --fail --silent --max-time 30 https://index.crates.io/pa/tc/patchling \
+              | jq -rs --arg version "$VERSION" '[.[] | select(.vers == $version) | .cksum][0] // ""' || true)
+            [[ -n "$published" ]] && break
+            sleep 10
+          done
+          if [[ "$published" != "$EXPECTED" ]]; then
+            echo "crates.io does not list the crate that this job built" >&2
+            exit 1
+          fi
+          echo "Verified patchling $VERSION on crates.io"

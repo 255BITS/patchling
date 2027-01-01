@@ -90,6 +90,11 @@ for each check.
   tarball have reached the registry before rerunning the failed job. An existing
   version goes directly to verification. A different integrity value requires
   investigation.
+- **The Rust crate publishes on merge.** To release it, raise `version` in
+  `rust/Cargo.toml` and run `cargo check` in `rust/` to update `Cargo.lock`. After the merge to
+  `main`, CI publishes a version that crates.io does not have yet and compares its checksum.
+  Other merges publish nothing. The `crates-io` environment holds the token as
+  `CARGO_REGISTRY_TOKEN`, and only `main` can use it. crates.io never lets you replace a version.
 - **Bump the demo pin after npm publication.** Confirm the target version with
   `npm view patchling@X.Y.Z version` and check that esm.sh serves the package
   root, `/element` and `/oauth` at that version. Update the CDN URLs and expected pin in `test/deploy_config.test.js`. The README links to the current browser import so an npm tarball never sends readers to the previous release. In `255BITS/patchling-examples`,
