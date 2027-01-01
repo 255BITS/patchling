@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Patchling · Turn a prompt into a patch</title>
-<meta name="description" content="Turn a request into a diff across multiple files. Review the result in your browser, with JavaScript, Python or Rust." />
-<meta property="og:title" content="Patchling · Turn a prompt into a patch" />
-<meta property="og:description" content="Describe an edit, review the diff and choose what to save. Try a recorded example in your browser without an API key." />
+<title>Patchling · Apply the edits your model wrote</title>
+<meta name="description" content="Apply model-written diffs offline, including edits with wrong line numbers and sloppy context. A JavaScript, Python and Rust library for people writing their own agent or editor." />
+<meta property="og:title" content="Patchling · Apply the edits your model wrote" />
+<meta property="og:description" content="An offline patch applier for people writing their own agent or editor. Try a recorded example in your browser without an API key." />
 <meta property="og:url" content="https://patchling.app/" />
 <meta property="og:type" content="website" />
 <meta property="og:image" content="https://patchling.app/og-card.png" />
@@ -14,7 +14,7 @@
 <meta property="og:image:height" content="630" />
 <meta property="og:image:alt" content="A rocket launch changes from day to night above the two-line CSS diff in Patchling" />
 <meta name="twitter:card" content="summary_large_image" />
-<meta name="twitter:title" content="Patchling · Turn a prompt into a patch" />
+<meta name="twitter:title" content="Patchling · Apply the edits your model wrote" />
 <meta name="twitter:image" content="https://patchling.app/og-card.png" />
 <link rel="icon" type="image/svg+xml" href="./brand/mark.svg">
 <link rel="preload" href="./brand/bricolage-grotesque.woff2" as="font" type="font/woff2" crossorigin>
@@ -32,7 +32,8 @@
     </a>
     <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="site-links">Menu</button>
     <div class="site-links" id="site-links">
-      <a href="#how">How it works</a>
+      <a href="#apply">How it works</a>
+      <a href="#compare">Alternatives</a>
       <a href="#built">Examples</a>
       <a href="#models">Models</a>
       <a href="#get">Docs &amp; install</a>
@@ -46,9 +47,9 @@
 <main class="container">
 <section class="hero" aria-labelledby="title">
   <div class="pitch">
-    <p class="kicker"><span class="signs" aria-hidden="true"><i>−</i><i>+</i></span> Open-source editing library</p>
-    <h1 id="title">From a prompt <br>to a <span class="acc">patch.<svg aria-hidden="true" viewBox="0 0 240 19" preserveAspectRatio="none"><path d="M3 14Q103 -3 235 8Q144 5 15 18Z" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></span></h1>
-    <p class="sub">Patchling turns a plain-English request into a diff across your files. Preview the changes in memory and choose what to save.</p>
+    <p class="kicker"><span class="signs" aria-hidden="true"><i>−</i><i>+</i></span> Open-source patch applier</p>
+    <h1 id="title">Apply the edits <br>your model <span class="acc">wrote.<svg aria-hidden="true" viewBox="0 0 240 19" preserveAspectRatio="none"><path d="M3 14Q103 -3 235 8Q144 5 15 18Z" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></span></h1>
+    <p class="sub">Patchling fits a model’s diff to your files offline, including edits with wrong line numbers and sloppy context. It is for people writing their own agent or editor.</p>
     <div class="ctas">
       <a class="btn primary" href="#get">Get started <span aria-hidden="true">→</span></a>
       <button class="btn demo-link" id="hero-run" disabled>Run the demo</button>
@@ -161,114 +162,119 @@
   </div>
 </section>
 
-<section id="built">
-  <p class="kicker">Built with Patchling</p>
-  <div class="section-head">
-    <h2>What would you change?</h2>
-    <a class="btn" href="https://255bits.github.io/patchling-examples/gallery.html">All 13 examples <span aria-hidden="true">↗</span></a>
+<section id="apply">
+  <p class="kicker">How it works</p>
+  <h2>Two ways to apply an edit</h2>
+  <p class="lead">Models often get line numbers and context wrong. Patchling looks for the quoted lines in your files and returns new files. Your originals stay as they are.</p>
+  <div class="whygrid">
+    <div>
+      <p><b><code class="inline">applyAnchored</code> refuses ambiguous edits.</b> It corrects line numbers. It corrects row counts too, except below a Git <code class="inline">index</code> line. If an edit does not fit, or fits two places, you get an error.</p>
+      <p><b><code class="inline">smartapply</code> recovers more.</b> Pass an empty key and it stays offline. It applied 163 of 200 recorded model patches exactly and none wrongly, but the engine was tuned on those patches. It can change another function instead of the one the diff quotes, choose the nearest of several copies or adapt names, so check the result.</p>
+      <p>In Python, call <code class="inline">apply_anchored(diff, files)</code> or <code class="inline">smartapply(diff, files, api_key="")</code>.</p>
+      <a class="btn" href="https://github.com/255BITS/patchling#which-function-to-call">Which function to call <span aria-hidden="true">↗</span></a>
+    </div>
+    <div class="window snippet">
+      <div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="t">apply.mjs</span><button data-copy>copy</button></div>
+      <pre tabindex="0"><span class="kw">import</span> { applyAnchored, smartapply } <span class="kw">from</span> <span class="hdr">"patchling"</span>;
+
+<span class="kw">const</span> files = { <span class="hdr">"app.py"</span>: <span class="hdr">"DEBUG = False\nTIMEOUT = 10\n"</span> };
+
+<span class="cmt">// Line 40 does not exist, and both row counts are wrong.</span>
+<span class="kw">const</span> diff = `--- a/app.py
++++ b/app.py
+@@ -40,9 +40,9 @@
+ DEBUG = False
+<span class="del">-TIMEOUT = 10</span>
+<span class="add">+TIMEOUT = 30</span>
+`;
+console.log(applyAnchored(diff, files));
+
+<span class="cmt">// With a wrong context line too. No model is called.</span>
+<span class="kw">const</span> sloppy = diff.replace(<span class="hdr">"DEBUG = False"</span>, <span class="hdr">"DEBUG = True"</span>);
+console.log(<span class="kw">await</span> smartapply(sloppy, files, { apiKey: <span class="hdr">""</span> }));</pre>
+    </div>
   </div>
-  <p class="lead">A game level, a website and a character all start as text files. Open a project to see how a patch changes the result.</p>
-    <article class="noodle-feature" id="nanoodle" aria-labelledby="nanoodle-name">
-      <div class="noodle-story">
-        <small>In production at nanoodle</small>
-        <h3 id="nanoodle-name"><a href="https://nanoodle.com/">Type a sentence. The noodles rewire themselves. <span aria-hidden="true">↗</span></a></h3>
-        <p>nanoodle chains AI models into workflows you can see. Each workflow is also a text file, so Patchling can ask a model to edit it. Ask for a voice, and two new lines become a node on the canvas, already wired up.</p>
-        <p>It doesn’t stop at wiring. Patchling edits the code of nanoodle’s games and 3D builds too. It even helps rig 3D characters: a model patches one small JSON file, and 19 joints drop into place. <strong>Yes, a skeleton from a diff.</strong></p>
-        <div class="game-links">
-          <a href="https://nanoodle.com/">Open nanoodle</a>
-          <a href="https://github.com/nanoodlecom/nanoodle/blob/6cfc8dbb9/docs/media/describe-default-gpt-6.1-sol.gif">Watch a $0.0036 edit</a>
-          <a href="https://github.com/nanoodlecom/nanoodle">Source code</a>
-        </div>
-      </div>
-      <figure class="noodle-edit" id="noodle-edit">
-        <p class="noodle-ask"><span>Describe changes</span> add a node that speaks the result aloud</p>
-        <pre id="noodle-diff" tabindex="0" aria-label="Example diff"><code>--- a/noodle-graph.txt
-+++ b/noodle-graph.txt
-@@ -3,2 +3,4 @@
- node n2 llm
- n2.prompt &lt;- n1.text
-<ins>+node n3 tts</ins>
-<ins>+n3.prompt &lt;- n2.text</ins></code></pre>
-        <svg viewBox="0 0 520 142" role="img" aria-label="A Text node feeds an LLM node. The edit adds a Speech node, wired to the LLM.">
-          <g class="noodle-wires" fill="none" stroke-width="4" stroke-linecap="round">
-            <path d="M138 62C168 62 162 86 192 86" stroke="#7c8cff"/>
-            <path class="noodle-new-wire" pathLength="1" d="M328 86C358 86 352 62 382 62" stroke="#ff79c6"/>
-          </g>
-          <g class="noodle-node"><rect x="8" y="24" width="130" height="76" rx="11"/><text x="22" y="49">Text</text><path d="M22 66h88M22 80h58"/><circle cx="138" cy="62" r="6"/></g>
-          <g class="noodle-node"><rect x="192" y="42" width="136" height="76" rx="11"/><text x="208" y="67">LLM</text><path d="M208 84h92M208 98h64"/><circle cx="192" cy="86" r="6"/><circle cx="328" cy="86" r="6"/></g>
-          <g class="noodle-node noodle-new"><rect x="382" y="24" width="130" height="76" rx="11"/><text x="398" y="49">Speech</text><path d="M400 73v6M410 68v16M420 64v24M430 70v12M440 63v26M450 61v30M460 68v16M470 72v8M480 65v22M490 71v10"/><circle cx="382" cy="62" r="6"/></g>
-        </svg>
-        <figcaption>Example edit in nanoodle’s workflow format</figcaption>
-      </figure>
-    </article>
-    <article class="game-feature" id="saltmere" aria-labelledby="saltmere-name">
-      <img src="brand/covers/saltmere.webp" width="850" height="378" loading="lazy" alt="A fireball crosses Bell Bridge toward the opposing commanders.">
-      <div>
-        <small>Playable example · No key needed</small>
-        <h3 id="saltmere-name"><a href="https://255bits.github.io/patchling-saltmere/">The Bells of Saltmere <span aria-hidden="true">↗</span></a></h3>
-        <p>Equip four commanders, watch them fight and try the edit that changed a fireball. Follow two short scripts from a first game to two different endings.</p>
-        <div class="game-links">
-          <a href="https://255bits.github.io/patchling-saltmere/play/">Play the game</a>
-          <a href="https://255bits.github.io/patchling-saltmere/#patch">Try the patch</a>
-          <a href="https://gptdiff.255labs.xyz/examples/saltmere/">Learn the loop</a>
-          <a href="https://github.com/255BITS/patchling-saltmere">Source code</a>
-        </div>
-      </div>
-    </article>
-  <div class="projects">
-    <a class="project-link" href="https://255bits.github.io/patchling-examples/game.html">
-      <img loading="lazy" src="brand/covers/game.svg" alt="" width="360" height="144">
-      <div>
-        <h3>Beacon Run <span aria-hidden="true">↗</span></h3>
-        <p>Add a moving platform, double the enemies and play the new level.</p>
-        <small>Recorded patch</small>
-      </div>
-    </a>
-    <a class="project-link" href="https://255bits.github.io/patchling-examples/static-site.html">
-      <img loading="lazy" src="brand/covers/static-site.svg" alt="" width="360" height="144">
-      <div>
-        <h3>Static site editor <span aria-hidden="true">↗</span></h3>
-        <p>Add a pricing page to a print studio’s site and download the project.</p>
-        <small>Recorded patch</small>
-      </div>
-    </a>
-    <a class="project-link" href="https://255bits.github.io/patchling-examples/object3d.html">
-      <img loading="lazy" src="brand/covers/object3d.svg" alt="" width="360" height="144">
-      <div>
-        <h3>3D object studio <span aria-hidden="true">↗</span></h3>
-        <p>Change the geometry and materials, orbit the object and export a GLB.</p>
-        <small>Local editor</small>
-      </div>
-    </a>
-    <a class="project-link" href="https://255bits.github.io/patchling-examples/overlay.html">
-      <img loading="lazy" src="brand/covers/overlay.svg" alt="" width="360" height="144">
-      <div>
-        <h3>Stream overlay <span aria-hidden="true">↗</span></h3>
-        <p>Change a title or timeline, replay the animation and export it for OBS.</p>
-        <small>Local editor</small>
-      </div>
-    </a>
-    <a class="project-link" href="https://255bits.github.io/patchling-examples/comic.html">
-      <img loading="lazy" src="brand/covers/comic.svg" alt="" width="360" height="144">
-      <div>
-        <h3>Comic studio <span aria-hidden="true">↗</span></h3>
-        <p>Write a page panel by panel. Check the image prompt before paying to render it.</p>
-        <small>Local editor</small>
-      </div>
-    </a>
-    <a class="project-link" href="https://255bits.github.io/patchling-examples/marvis.html">
-      <img loading="lazy" src="brand/covers/marvis.svg" alt="" width="360" height="144">
-      <div>
-        <h3>MARVIS <span aria-hidden="true">↗</span></h3>
-        <p>Shape a character’s mood and memory. Sign in to chat or create a portrait.</p>
-        <small>Local editor</small>
-      </div>
-    </a>
+</section>
+
+<section id="compare">
+  <p class="kicker">Alternatives</p>
+  <h2>When should you use something else?</h2>
+  <p class="lead">Skip Patchling if your coding agent already edits files reliably. Each of these can also suit you better.</p>
+  <div class="gallery">
+    <div class="gcard">
+      <h3><a href="https://git-scm.com/docs/git-apply">git apply</a></h3>
+      <p>For patches made by Git, renames, binary files and three-way merges. By default it refuses context that does not match and row counts that are too large. With counts that are too small it can drop the rest of the edit without an error.</p>
+    </div>
+    <div class="gcard">
+      <h3>Whole-file rewriting</h3>
+      <p>For short files. There is no patch to fit. The model has to return every line, and it can change lines you did not ask about.</p>
+    </div>
+    <div class="gcard">
+      <h3>Search and replace</h3>
+      <p>For models that copy the old text exactly, as <a href="https://platform.claude.com/docs/en/agents-and-tools/tool-use/text-editor-tool">Claude’s text editor tool</a> requires. Patchling reads SEARCH/REPLACE blocks too.</p>
+    </div>
+    <div class="gcard">
+      <h3><a href="https://developers.openai.com/api/docs/guides/tools-apply-patch">OpenAI’s apply_patch</a></h3>
+      <p>For OpenAI models with the Agents SDK. If a hunk under a bare <code class="inline">@@</code> fits two places, the SDK helper edits the first.</p>
+    </div>
+    <div class="gcard">
+      <h3><a href="https://github.com/romelium/mpatch">mpatch</a></h3>
+      <p>The closest alternative, also offline. A command, a Rust library and Python bindings with adjustable fuzziness. Line numbers choose between equal copies. It expands shortened SEARCH/REPLACE blocks, which Patchling cannot.</p>
+    </div>
+    <div class="gcard">
+      <h3>Hosted fast apply</h3>
+      <p>For models that write shortened snippets, which Patchling cannot expand. <a href="https://docs.morphllm.com/models/apply">Morph</a> and <a href="https://docs.relace.ai/docs/instant-apply/quickstart">Relace</a> merge them as a paid service.</p>
+    </div>
+  </div>
+  <p>Checked on January 1, 2027. <a href="https://github.com/255BITS/patchling/blob/main/docs/alternatives.md">See the sources and tests</a>.</p>
+</section>
+
+<section id="why">
+  <p class="kicker">Applying a patch</p>
+  <h2>What happens when a diff doesn’t match?</h2>
+  <div class="whygrid">
+    <div>
+      <p>In this example the file says <code class="inline">"World"</code> but the proposed diff tries to remove <code class="inline">"world"</code>. That one letter can make Git reject the patch.</p>
+      <p><code class="inline">smartapply</code> tries local matches first. With an empty key it stops there and reports an error. With a key it can send the patch and part or all of the file to a model. A repair can cost extra.</p>
+      <p>Use <code class="inline">smartapplyDetailed</code> to see which files needed a model. Check the resulting files before saving.</p>
+      <a class="btn" href="https://255bits.github.io/patchling-examples/patch-rescue.html">Try a broken patch ↗</a>
+    </div>
+    <div class="window">
+      <div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="t">main.py · repair example</span></div>
+      <pre tabindex="0"><span class="hdr">--- a/main.py</span>
+<span class="hdr">+++ b/main.py</span>
+<span class="hdr">@@ -1,4 +1,4 @@</span>
+<span class="del">-from greet import greet</span>
+<span class="add">+from greet import farewell</span>
+
+ def main():
+<span class="del">-    greet("world")</span>
+<span class="add">+    farewell("World")</span>
+
+<span class="cmt">$ git apply changes.patch</span>
+<span class="bad">error: patch failed: main.py:1 ✗</span>
+
+<span class="cmt">&gt; const { results } = await smartapplyDetailed(diff, files, { apiKey, model });
+&gt; results.map(r =&gt; [r.path, r.status])</span>
+<span class="ok">[["main.py", "llm"]]</span></pre>
+    </div>
+  </div>
+
+  <h3>What the parser and matcher can handle</h3>
+  <div class="survives">
+    <div>drifted <code class="inline">@@</code> line numbers</div>
+    <div>context that doesn't quite match</div>
+    <div>malformed <code class="inline">--</code>/<code class="inline">++</code> headers</div>
+    <div>headerless diffs</div>
+    <div><code class="inline">*** Begin Patch</code> style</div>
+    <div>new files &amp; deletions</div>
+    <div>multi-file diffs, applied concurrently</div>
+    <div><code class="inline">&lt;think&gt;</code> &amp; reasoning preambles</div>
   </div>
 </section>
 
 <section id="how">
-  <p class="kicker">How it works</p>
+  <p class="kicker">Generate an edit</p>
   <h2>From files to a proposed edit</h2>
   <p class="lead">These three functions work in memory. Your app decides which changes to save.</p>
   <div class="steps">
@@ -385,47 +391,109 @@ updated = smartapply(diff, files)</pre>
   </details>
 </section>
 
-<section id="why">
-  <p class="kicker">Applying a patch</p>
-  <h2>What happens when a diff doesn’t match?</h2>
-  <div class="whygrid">
-    <div>
-      <p>In this example the file says <code class="inline">"World"</code> but the proposed diff tries to remove <code class="inline">"world"</code>. That one letter can make Git reject the patch.</p>
-      <p><code class="inline">smartapply</code> tries local matches first. For an unresolved edit it can send the patch and part or all of the file to a model. A repair can cost extra.</p>
-      <p>Use <code class="inline">smartapplyDetailed</code> to see which files needed a model. Check the resulting files before saving.</p>
-      <a class="btn" href="https://255bits.github.io/patchling-examples/patch-rescue.html">Try a broken patch ↗</a>
-    </div>
-    <div class="window">
-      <div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="t">main.py · repair example</span></div>
-      <pre tabindex="0"><span class="hdr">--- a/main.py</span>
-<span class="hdr">+++ b/main.py</span>
-<span class="hdr">@@ -1,4 +1,4 @@</span>
-<span class="del">-from greet import greet</span>
-<span class="add">+from greet import farewell</span>
-
- def main():
-<span class="del">-    greet("world")</span>
-<span class="add">+    farewell("World")</span>
-
-<span class="cmt">$ git apply changes.patch</span>
-<span class="bad">error: patch failed: main.py:1 ✗</span>
-
-<span class="cmt">&gt; const { results } = await smartapplyDetailed(diff, files, { apiKey, model });
-&gt; results.map(r =&gt; [r.path, r.status])</span>
-<span class="ok">[["main.py", "llm"]]</span></pre>
-    </div>
+<section id="built">
+  <p class="kicker">Built with Patchling</p>
+  <div class="section-head">
+    <h2>What would you change?</h2>
+    <a class="btn" href="https://255bits.github.io/patchling-examples/gallery.html">All 13 examples <span aria-hidden="true">↗</span></a>
   </div>
-
-  <h3>What the parser and matcher can handle</h3>
-  <div class="survives">
-    <div>drifted <code class="inline">@@</code> line numbers</div>
-    <div>context that doesn't quite match</div>
-    <div>malformed <code class="inline">--</code>/<code class="inline">++</code> headers</div>
-    <div>headerless diffs</div>
-    <div><code class="inline">*** Begin Patch</code> style</div>
-    <div>new files &amp; deletions</div>
-    <div>multi-file diffs, applied concurrently</div>
-    <div><code class="inline">&lt;think&gt;</code> &amp; reasoning preambles</div>
+  <p class="lead">A game level, a website and a character all start as text files. Open a project to see how a patch changes the result.</p>
+    <article class="noodle-feature" id="nanoodle" aria-labelledby="nanoodle-name">
+      <div class="noodle-story">
+        <small>In production at nanoodle</small>
+        <h3 id="nanoodle-name"><a href="https://nanoodle.com/">Type a sentence. The noodles rewire themselves. <span aria-hidden="true">↗</span></a></h3>
+        <p>nanoodle chains AI models into workflows you can see. Each workflow is also a text file, so Patchling can ask a model to edit it. Ask for a voice, and two new lines become a node on the canvas, already wired up.</p>
+        <p>It doesn’t stop at wiring. Patchling edits the code of nanoodle’s games and 3D builds too. It even helps rig 3D characters: a model patches one small JSON file, and 19 joints drop into place. <strong>Yes, a skeleton from a diff.</strong></p>
+        <div class="game-links">
+          <a href="https://nanoodle.com/">Open nanoodle</a>
+          <a href="https://github.com/nanoodlecom/nanoodle/blob/6cfc8dbb9/docs/media/describe-default-gpt-6.1-sol.gif">Watch a $0.0036 edit</a>
+          <a href="https://github.com/nanoodlecom/nanoodle">Source code</a>
+        </div>
+      </div>
+      <figure class="noodle-edit" id="noodle-edit">
+        <p class="noodle-ask"><span>Describe changes</span> add a node that speaks the result aloud</p>
+        <pre id="noodle-diff" tabindex="0" aria-label="Example diff"><code>--- a/noodle-graph.txt
++++ b/noodle-graph.txt
+@@ -3,2 +3,4 @@
+ node n2 llm
+ n2.prompt &lt;- n1.text
+<ins>+node n3 tts</ins>
+<ins>+n3.prompt &lt;- n2.text</ins></code></pre>
+        <svg viewBox="0 0 520 142" role="img" aria-label="A Text node feeds an LLM node. The edit adds a Speech node, wired to the LLM.">
+          <g class="noodle-wires" fill="none" stroke-width="4" stroke-linecap="round">
+            <path d="M138 62C168 62 162 86 192 86" stroke="#7c8cff"/>
+            <path class="noodle-new-wire" pathLength="1" d="M328 86C358 86 352 62 382 62" stroke="#ff79c6"/>
+          </g>
+          <g class="noodle-node"><rect x="8" y="24" width="130" height="76" rx="11"/><text x="22" y="49">Text</text><path d="M22 66h88M22 80h58"/><circle cx="138" cy="62" r="6"/></g>
+          <g class="noodle-node"><rect x="192" y="42" width="136" height="76" rx="11"/><text x="208" y="67">LLM</text><path d="M208 84h92M208 98h64"/><circle cx="192" cy="86" r="6"/><circle cx="328" cy="86" r="6"/></g>
+          <g class="noodle-node noodle-new"><rect x="382" y="24" width="130" height="76" rx="11"/><text x="398" y="49">Speech</text><path d="M400 73v6M410 68v16M420 64v24M430 70v12M440 63v26M450 61v30M460 68v16M470 72v8M480 65v22M490 71v10"/><circle cx="382" cy="62" r="6"/></g>
+        </svg>
+        <figcaption>Example edit in nanoodle’s workflow format</figcaption>
+      </figure>
+    </article>
+    <article class="game-feature" id="saltmere" aria-labelledby="saltmere-name">
+      <img src="brand/covers/saltmere.webp" width="850" height="378" loading="lazy" alt="A fireball crosses Bell Bridge toward the opposing commanders.">
+      <div>
+        <small>Playable example · No key needed</small>
+        <h3 id="saltmere-name"><a href="https://255bits.github.io/patchling-saltmere/">The Bells of Saltmere <span aria-hidden="true">↗</span></a></h3>
+        <p>Equip four commanders, watch them fight and try the edit that changed a fireball. Follow two short scripts from a first game to two different endings.</p>
+        <div class="game-links">
+          <a href="https://255bits.github.io/patchling-saltmere/play/">Play the game</a>
+          <a href="https://255bits.github.io/patchling-saltmere/#patch">Try the patch</a>
+          <a href="https://gptdiff.255labs.xyz/examples/saltmere/">Learn the loop</a>
+          <a href="https://github.com/255BITS/patchling-saltmere">Source code</a>
+        </div>
+      </div>
+    </article>
+  <div class="projects">
+    <a class="project-link" href="https://255bits.github.io/patchling-examples/game.html">
+      <img loading="lazy" src="brand/covers/game.svg" alt="" width="360" height="144">
+      <div>
+        <h3>Beacon Run <span aria-hidden="true">↗</span></h3>
+        <p>Add a moving platform, double the enemies and play the new level.</p>
+        <small>Recorded patch</small>
+      </div>
+    </a>
+    <a class="project-link" href="https://255bits.github.io/patchling-examples/static-site.html">
+      <img loading="lazy" src="brand/covers/static-site.svg" alt="" width="360" height="144">
+      <div>
+        <h3>Static site editor <span aria-hidden="true">↗</span></h3>
+        <p>Add a pricing page to a print studio’s site and download the project.</p>
+        <small>Recorded patch</small>
+      </div>
+    </a>
+    <a class="project-link" href="https://255bits.github.io/patchling-examples/object3d.html">
+      <img loading="lazy" src="brand/covers/object3d.svg" alt="" width="360" height="144">
+      <div>
+        <h3>3D object studio <span aria-hidden="true">↗</span></h3>
+        <p>Change the geometry and materials, orbit the object and export a GLB.</p>
+        <small>Local editor</small>
+      </div>
+    </a>
+    <a class="project-link" href="https://255bits.github.io/patchling-examples/overlay.html">
+      <img loading="lazy" src="brand/covers/overlay.svg" alt="" width="360" height="144">
+      <div>
+        <h3>Stream overlay <span aria-hidden="true">↗</span></h3>
+        <p>Change a title or timeline, replay the animation and export it for OBS.</p>
+        <small>Local editor</small>
+      </div>
+    </a>
+    <a class="project-link" href="https://255bits.github.io/patchling-examples/comic.html">
+      <img loading="lazy" src="brand/covers/comic.svg" alt="" width="360" height="144">
+      <div>
+        <h3>Comic studio <span aria-hidden="true">↗</span></h3>
+        <p>Write a page panel by panel. Check the image prompt before paying to render it.</p>
+        <small>Local editor</small>
+      </div>
+    </a>
+    <a class="project-link" href="https://255bits.github.io/patchling-examples/marvis.html">
+      <img loading="lazy" src="brand/covers/marvis.svg" alt="" width="360" height="144">
+      <div>
+        <h3>MARVIS <span aria-hidden="true">↗</span></h3>
+        <p>Shape a character’s mood and memory. Sign in to chat or create a portrait.</p>
+        <small>Local editor</small>
+      </div>
+    </a>
   </div>
 </section>
 
@@ -492,7 +560,7 @@ updated = smartapply(diff, files)</pre>
       <p>Install from npm for a Node or bundled app. In the browser, import the ES module directly.</p>
       <!--email_off-->
       <pre tabindex="0"><code>npm install patchling</code></pre>
-      <pre tabindex="0"><code>import { generateDiff, smartapply }
+      <pre tabindex="0"><code>import { applyAnchored, smartapply }
   from "https://esm.sh/patchling@0.3.7";</code></pre>
       <!--/email_off-->
       <div class="links">
@@ -503,10 +571,10 @@ updated = smartapply(diff, files)</pre>
     </div>
     <div class="eco">
       <h3>Python</h3>
-      <p>Use sync and async APIs, preview a diff with the CLI, or connect an MCP client.</p>
+      <p>Apply patches in memory or from the command line, use the async API, or connect an MCP client.</p>
       <pre tabindex="0"><code>pip install patchling</code></pre>
       <pre tabindex="0"><code>from patchling import (
-    generate_diff, smartapply)</code></pre>
+    apply_anchored, smartapply)</code></pre>
       <div class="links">
         <a href="https://github.com/255BITS/patchling-py" target="_blank" rel="noopener">GitHub</a>
         <a href="https://pypi.org/project/patchling/" target="_blank" rel="noopener">PyPI</a>

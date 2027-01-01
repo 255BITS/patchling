@@ -1,10 +1,14 @@
 # Patchling
 
-> Applies diffs and other edits from language models to a map of text files. Written in JavaScript, Python and Rust. It works offline, refuses an edit when it is unsure, and gives each refusal a code.
+> Applies the edits a language model wrote to a map of text files, offline, including edits with wrong line numbers and sloppy context. For people writing their own agent or editor. Written in JavaScript, Python and Rust.
 
-To apply a patch, call `applyAnchored(diff, files)` in JavaScript or `apply_anchored(diff, files)` in Python and Rust. It never calls a model or writes to disk. It returns a new map, or an error with a code such as `no_match` or `ambiguous`. Use `planAnchored` or `plan_anchored` to see the reason for each hunk.
+To apply a patch, call `applyAnchored(diff, files)` in JavaScript or `apply_anchored(diff, files)` in Python and Rust. It refuses ambiguous edits and edits that do not fit. It corrects line numbers. It corrects row counts too, except below a Git `index` line with hashes. It never calls a model or writes to disk. It returns a new map, or an error with a code such as `no_match` or `ambiguous`. Use `planAnchored` or `plan_anchored` to see the reason for each hunk.
 
-`smartapply` in JavaScript and Python can call a paid model when no local match is found. Python `apply_diff` writes to disk.
+To recover more edits offline, call `smartapply(diff, files, { apiKey: '' })` in JavaScript or `smartapply(diff, files, api_key="")` in Python. The empty key means that no model is called. This mode applied 163 of 200 recorded model patches exactly and none wrongly, but the engine was tuned on those patches. It can edit the wrong place: if the removed line occurs only once, it can edit that line even when the diff quotes another function. It can also choose the nearest of several copies or adapt names. Check the result. Rust `smartapply` has other rules and applied fewer of these patches than `apply_anchored`.
+
+With a key, `smartapply` in JavaScript and Python can call a paid model when no local match is found. Python `apply_diff` writes to disk.
+
+Patchling reads unified diffs, `*** Begin Patch` envelopes, SEARCH/REPLACE blocks and whole files. Do not use it for renames, binary patches or snippets shortened with `... existing code ...`. mpatch expands those in SEARCH/REPLACE blocks.
 
 Install with `npm install patchling`, `python -m pip install patchling` or `cargo add patchling`. npm versions up to 0.3.6 do not export `PatchError` or set error codes.
 
@@ -12,9 +16,10 @@ Install with `npm install patchling`, `python -m pip install patchling` or `carg
 
 - [Executor contract](https://github.com/255BITS/patchling/blob/main/docs/executor-contract.md): signatures in three languages, formats, matching rules, error codes and plan fields
 - [JavaScript guide](https://github.com/255BITS/patchling/blob/main/README.md): install, examples, configuration and API
-- [Rust guide](https://github.com/255BITS/patchling/blob/main/rust/README.md): local crate setup and tested examples
+- [Rust guide](https://github.com/255BITS/patchling/blob/main/rust/README.md): crate setup and tested examples
 - [Python API](https://github.com/255BITS/patchling-py/blob/main/docs/api.md): sync and async functions
 - [Python apply command](https://github.com/255BITS/patchling-py/blob/main/docs/patchling-apply.md): apply a saved patch from a shell
+- [Alternatives](https://github.com/255BITS/patchling/blob/main/docs/alternatives.md): git apply, OpenAI apply_patch, mpatch, whole-file rewriting and hosted fast apply, with test results
 - [Recovery guide](https://github.com/255BITS/patchling-py/blob/main/docs/recovery.md): find a mismatch and resume without a new proposal
 - [MCP server](https://github.com/255BITS/patchling-py/blob/main/mcp-server/README.md): patch tools for an agent
 
