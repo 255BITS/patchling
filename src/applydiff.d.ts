@@ -139,7 +139,7 @@ export function dropsNewline(ops: import("./anchored.js").Operation[], untermina
  * @param {string} originalContent
  * @param {string} patch
  * @param {ReplayOptions} [options]
- * @returns {string | null} null only for an anchored hunk without a match
+ * @returns {string | null} null only for an anchored hunk without a match, or without an invented row to leave out
  * @throws {PatchError}
  */
 export function applySinglePatch(originalContent: string, patch: string, options?: ReplayOptions): string | null;
@@ -249,6 +249,7 @@ export function parsePatchHunks(patch: string, original?: string): Array<{
  * shifts and identifier translations. For unaligned hunks, fuzzy matching
  * is limited to the named edits. Every surviving line stays in order. An added
  * line follows a renamed name as far as the old rows around it show the new one.
+ * A deleted row that the file never had is excused only if the rest is exact.
  *
  * @param {string} originalContent
  * @param {string} updatedContent
@@ -379,11 +380,13 @@ export type ParseOptions = {
 /**
  * `trustCounts` reads `++` rows literally in every exactly counted hunk.
  * `additionsCreate` lets anchored additions without old rows create an absent file.
+ * `inventedRow` leaves out a deleted row that the file never had, and returns null if there is none.
  */
 export type ReplayOptions = {
     anchored?: boolean;
     trustCounts?: boolean;
     additionsCreate?: boolean;
+    inventedRow?: boolean;
     plan?: Parameters<typeof anchorHunks>[5];
 };
 export type AnchoredPlan = {

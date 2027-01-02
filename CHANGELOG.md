@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.4.2] — 2027-01-02 (unreleased)
+
+- **`smartapply` no longer throws away a correct repair if the diff deletes a line that the file never had.** Models sometimes invent a line inside a block that they replace. The check on repairs wanted that line to disappear, so it refused every reply. It now accepts a repair that is exactly the result of the diff without that line. The line has to stand between two deleted lines that are neighbors in the file, nothing in the file may resemble it, and the rest of its hunk has to fit in exactly one place. Two invented lines are still refused, and so is the edit without a model.
+- The [real repository benchmark](benchmark/repos/README.md) has its first measured results. Its edit check lets Git decide about a deleted line that no file has.
+
 ## [0.4.1] — 2027-01-02
 
 - `smartapply` and `applyPartial` accept blank context lines past the end of the file in every hunk, as `applyAnchored` and `applyDiff` do. They used to refuse a hunk with two insertions as `no_match`, or ask the model. `applyPartial` reports the method `context`. `applyPatchToFile` accepts such lines too.

@@ -2,7 +2,7 @@
 
 Does a plain-English goal, turned into a patch, make a real project's own tests pass?
 
-**One model has been measured, once.** With Patchling 0.4.1, `tencent/hy4-flash` solved 10 of 12 tasks. No edit was applied wrongly. A paid run needs an explicit decision.
+**One model has been measured, once.** With Patchling 0.4.1, `tencent/hy4-flash` solved 10 of 12 tasks. With version 0.4.2 the same replies solve 11 if repairs are allowed. No edit was applied wrongly. A paid run needs an explicit decision.
 
 ## Results
 
@@ -16,7 +16,9 @@ Measured on 2027-01-02 with Patchling 0.4.1 ([124a843](https://github.com/255BIT
 - **The limit decided the first run.** In 8 tasks the model used all 16,384 tokens before it finished a diff. The second run was made after seeing that. The longest reply in it took 29,490 tokens.
 - **No applied edit was wrong.** Every diff that was applied matched Git's result, or changed exactly the lines it named.
 - **Failed: `mistletoe-reference-semicolon`.** The model's code looks up `&amp;` in a table whose names have no `&`. Patchling applied it as written.
-- **Refused: `obsohtml-integration-points`.** The diff deletes a comment line that the file does not have. Every other old line matches. The requested repair was correct and passes all 76 tests, but `smartapply` rejected it. Its check wants every deleted line to disappear from the file, even one that was never there. That is a limit of Patchling, not of the model.
+- **Refused: `obsohtml-integration-points`.** The diff deletes a comment line that the file does not have. Every other old line matches. The requested repair was correct and passes all 76 tests, but `smartapply` rejected it. Its check wants every deleted line to disappear from the file, even one that was never there. That was a limit of Patchling, not of the model.
+
+Version 0.4.2 accepts that repair. A replay of the same replies gives 11 of 12 (65% to 99%) in `smartapply-repair`. The other two modes stay at 10. The report lists the repaired row to check by hand. It is exactly the result of the diff without the invented line, and Git makes the same file.
 
 The second run was split into three groups of four tasks. The table comes from one replay of all its replies.
 
@@ -67,7 +69,7 @@ To find wrong edits, the runner compares the result with `git apply` if every hu
 | --- | --- |
 | `git` | The files equal Git's result. |
 | `lines` | Exactly the lines in the diff changed. Their place is not proven. |
-| `adapted` | As many lines changed as the diff asks for, but some differ. `smartapply` does this on purpose, for example after a rename. It can also be a wrong edit, so the report lists these rows to check by hand. `applyAnchored` never adapts a diff, so there it counts as `wrong`. |
+| `adapted` | As many lines changed as the diff asks for, but some differ. `smartapply` does this on purpose, for example after a rename. Or the diff deletes a line that no file has, and the files equal Git's result without that line. It can also be a wrong edit, so the report lists these rows to check by hand. `applyAnchored` never adapts a diff, so there it counts as `wrong`. |
 | `unchecked` | The reply has no hunks to compare with, only edit blocks. |
 | `wrong` | The files differ from Git's result, or lines are missing or made up. The outcome is `wrong_edit`. |
 

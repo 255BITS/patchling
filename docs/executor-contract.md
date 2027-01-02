@@ -402,6 +402,10 @@ These differ on purpose. Do not swap one for another without reading this.
   the text to the configured provider, which can cost money. JavaScript calls are async.
   `anchoredContext: true` or `anchored_context=True` tries the anchored rules first.
   An ambiguous hunk is then refused. Other mismatches can still cause a model call.
+- A repair may only make the edits of the diff. One deleted line that the file never had is excused
+  if the reply is exactly the result of the diff without it. It has to stand between two deleted lines that are
+  neighbors in the file, nothing in the file may resemble it, and the rest of its hunk has to fit in
+  exactly one place. The cases are in [a third fixture](https://github.com/255BITS/patchling/blob/main/test/fixtures/repair-checks.json).
 - `localOnly: true` or `local_only=True` rules out a model call in these functions. What no local step can
   place is refused as `no_match` or `ambiguous`.
 - The looser repairs accept stale context and names that the file has changed since. Each use of a name

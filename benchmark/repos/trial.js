@@ -45,8 +45,11 @@ export async function generate(task, source, { model, maxTokens, request }) {
   return generation;
 }
 
-/** Apply `patch` with Git. Returns the files only if every hunk fits exactly at the lines it names. */
-function applyWithGit(patch, files) {
+/**
+ * Apply `patch` with Git. Returns the files only if every hunk fits exactly at the lines it names.
+ * With `miscounted` the line numbers can be off, as when a model counts a line that does not exist.
+ */
+function applyWithGit(patch, files, { miscounted = false } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'patchling-repos-'));
   try {
     for (const [path, content] of Object.entries(files)) {
@@ -54,12 +57,12 @@ function applyWithGit(patch, files) {
       writeFileSync(join(root, path), content);
     }
     const strip = /^(?:diff --git a\/|--- a\/|\+\+\+ b\/)/m.test(patch) ? '-p1' : '-p0';
-    const result = spawnSync('git', ['apply', '--verbose', '--whitespace=nowarn', strip, '-'], {
+    const result = spawnSync('git', ['apply', '--verbose', '--whitespace=nowarn', ...(miscounted ? ['--recount', '--unidiff-zero'] : []), strip, '-'], {
       cwd: root, input: patch, encoding: 'utf8',
       env: { PATH: process.env.PATH, HOME: root, LC_ALL: 'C', GIT_CONFIG_NOSYSTEM: '1', GIT_CEILING_DIRECTORIES: dirname(root) },
     });
     if (result.error) throw result.error;
-    if (result.status !== 0 || /\(offset |with fuzz/.test(result.stderr)) return null;
+    if (result.status !== 0 || (miscounted ? /with fuzz/ : /\(offset |with fuzz/).test(result.stderr)) return null;
     const after = {};
     for (const entry of readdirSync(root, { recursive: true, withFileTypes: true })) {
       if (!entry.isFile()) continue;
@@ -99,10 +102,34 @@ function requestedLines(patch, before) {
 }
 
 /**
+ * Leave out removals of lines that no file has. The model counted them, so the old line numbers below shrink.
+ * Returns null if there are none.
+ */
+function withoutMissingLines(patch, before) {
+  const present = new Set(Object.values(before).flatMap(text => text.split('\n')));
+  const lines = patch.split('\n'), kept = [];
+  let inside = false, dropped = 0;
+  for (const [index, line] of lines.entries()) {
+    const isHunk = line.startsWith('@@ -');
+    if (isHunk) inside = true;
+    else if (line.startsWith('diff --git ') || (line.startsWith('--- ') && lines[index + 1]?.startsWith('+++ '))) {
+      inside = false;
+      dropped = 0;
+    } else if (inside && line.startsWith('-') && !present.has(line.slice(1))) {
+      dropped++;
+      continue;
+    }
+    kept.push(isHunk ? line.replace(/\d+/, start => String(start - dropped)) : line);
+  }
+  return kept.length < lines.length ? kept.join('\n') : null;
+}
+
+/**
  * Did the tool that reported success make the edit that the diff describes?
  * - `git`: every hunk fits at the lines it names and the result equals Git's.
  * - `lines`: exactly the requested lines changed. Their place is not proven.
- * - `adapted`: as many lines changed as requested, but some differ, for example after a rename.
+ * - `adapted`: as many lines changed as requested, but some differ, for example after a rename. Or the diff removes a
+ *   line that no file has, and the result equals Git's without that line.
  * - `unchecked`: the reply has no hunks to compare with.
  * - `wrong`: the result differs from Git's, or edits were lost or made up.
  * With `verbatim` the tool never adapts a diff, so `adapted` is `wrong` too.
@@ -139,6 +166,8 @@ function compareEdit(patch, before, after, verbatim) {
   }
   if (!examples.length) return { check: 'lines' };
   if (!verbatim && lost.add === extra.add && lost.remove === extra.remove) return { check: 'adapted' };
+  const possible = verbatim ? null : withoutMissingLines(patch, before), edited = possible && applyWithGit(possible, before, { miscounted: true });
+  if (edited && sameFiles(edited, after)) return { check: 'adapted' };
   return { check: 'wrong', detail: `lines differ from the diff: ${examples.slice(0, 3).join(' | ')}` };
 }
 
