@@ -1,9 +1,9 @@
 # Changelog
 
-## [Unreleased]
+## [0.4.1] — 2027-01-02 (unreleased)
 
-- Test infrastructure: the hermetic env scrub in `test/setup.js` no longer deletes `PATCHLING_PY_SOURCE` and `PATCHLING_PYTHON`. Those variables select the Python checkout and interpreter for the mixed-language cache tests (see `CACHE_PROTOCOL.md`); scrubbing them made the tests skip unconditionally under `npm test`, so the documented opt-in could never run. They are harness selectors, not patchling configuration, and every other `PATCHLING_*`/`GPTDIFF_*` variable is still scrubbed.
 - `smartapply` and `applyPartial` accept blank context lines past the end of the file in every hunk, as `applyAnchored` and `applyDiff` do. They used to refuse a hunk with two insertions as `no_match`, or ask the model. `applyPartial` reports the method `context`. `applyPatchToFile` accepts such lines too.
+- Test infrastructure: the hermetic env scrub in `test/setup.js` no longer deletes `PATCHLING_PY_SOURCE` and `PATCHLING_PYTHON`. Those variables select the Python checkout and interpreter for the mixed-language cache tests (see `CACHE_PROTOCOL.md`); scrubbing them made the tests skip unconditionally under `npm test`, so the documented opt-in could never run. They are harness selectors, not patchling configuration, and every other `PATCHLING_*`/`GPTDIFF_*` variable is still scrubbed.
 
 ## [0.4.0] — 2027-01-01
 
