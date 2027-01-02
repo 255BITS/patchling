@@ -2,7 +2,23 @@
 
 Does a plain-English goal, turned into a patch, make a real project's own tests pass?
 
-**No model has been measured yet.** The tasks, the sandbox and the runner are checked offline. A paid run needs an explicit decision.
+**One model has been measured, once.** With Patchling 0.4.1, `tencent/hy4-flash` solved 10 of 12 tasks. No edit was applied wrongly. A paid run needs an explicit decision.
+
+## Results
+
+Measured on 2027-01-02 with Patchling 0.4.1 ([124a843](https://github.com/255BITS/patchling/commit/124a843b519bcaa094b25f1555345b15b8225a44)) and `tencent/hy4-flash`. All three modes had the same outcome in every task.
+
+| Output limit per request | Passed | Failed | Refused | Wrong edit | No diff | Pass rate (95% interval) | Charged |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 16,384 (default) | 4 | 0 | 0 | 0 | 8 | 33% (14% to 61%) | $0.05 |
+| 65,536 (the model's maximum) | 10 | 1 | 1 | 0 | 0 | 83% (55% to 95%) | $0.06 |
+
+- **The limit decided the first run.** In 8 tasks the model used all 16,384 tokens before it finished a diff. The second run was made after seeing that. The longest reply in it took 29,490 tokens.
+- **No applied edit was wrong.** Every diff that was applied matched Git's result, or changed exactly the lines it named.
+- **Failed: `mistletoe-reference-semicolon`.** The model's code looks up `&amp;` in a table whose names have no `&`. Patchling applied it as written.
+- **Refused: `obsohtml-integration-points`.** The diff deletes a comment line that the file does not have. Every other old line matches. The requested repair was correct and passes all 76 tests, but `smartapply` rejected it. Its check wants every deleted line to disappear from the file, even one that was never there. That is a limit of Patchling, not of the model.
+
+The second run was split into three groups of four tasks. The table comes from one replay of all its replies.
 
 ## Tasks
 
@@ -73,7 +89,7 @@ node benchmark/repos/run.js run --model tencent/hy4-flash
 A paid run needs all of these options and a key in `NANOGPT_API_KEY`:
 
 ```sh
-node benchmark/repos/run.js run --model tencent/hy4-flash --live --max-usd 1 --out runs/hy4-flash
+node benchmark/repos/run.js run --model tencent/hy4-flash --max-tokens 65536 --live --max-usd 1 --out runs/hy4-flash
 ```
 
 The run writes `trials.jsonl` with one row per task and mode (outcome, tokens, list price and time), and `replies.jsonl` with every raw reply. Use them to test a new version of Patchling at no cost:
@@ -96,7 +112,7 @@ These are estimates for all 12 tasks in all three modes, with list prices from t
 | anthropic/claude-opus-5.6 | $4 / $20 | $1.70 | $29.30 |
 | openai/gpt-6.3-astra | $8 / $40 | $3.39 | $58.59 |
 
-The likely cost is a guess, because no run has been measured. It assumes 81,000 input and 69,000 output tokens: 3 bytes per token, 3,000 reasoning tokens per request and one repair in a quarter of the tasks. The last column assumes a repair request for every hunk of the real change, one token per byte, 16,384 output tokens per request, cache-write rates and a 20% margin. A model that writes more hunks could cost more.
+The likely cost is a guess and was too low for Hy4 Flash. Its two runs cost $0.053 and $0.062, because it used up to 29,490 output tokens for one reply. The guess assumes 81,000 input and 69,000 output tokens: 3 bytes per token, 3,000 reasoning tokens per request and one repair in a quarter of the tasks. The last column assumes a repair request for every hunk of the real change, one token per byte, 16,384 output tokens per request, cache-write rates and a 20% margin. A model that writes more hunks could cost more.
 
 `--max-usd` is the real limit. Before each request the runner reserves the most it can cost and stops if that would pass the cap. It never retries. At the start it reads the current catalog and uses the higher of the two prices.
 
