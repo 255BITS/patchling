@@ -86,7 +86,7 @@ Other tools do this job well in many cases. Sources were checked on January 1, 2
 | Python 3.10+ | `python -m pip install patchling` | [Sync and async APIs](https://github.com/255BITS/patchling-py/blob/main/docs/api.md), filesystem tools, CLI and MCP server |
 | Rust | [`cargo add patchling`](rust/README.md) | Native in-memory patch application, injected model clients and optional HTTP generation |
 
-This guide covers Patchling 0.4.1. Run `npm ls patchling` to check the installed version. JavaScript uses zero runtime dependencies for the core. For Node, use the version in [`.nvmrc`](.nvmrc) or a supported range from [`package.json`](package.json).
+This guide covers Patchling 0.4.2. Run `npm ls patchling` to check the installed version. JavaScript uses zero runtime dependencies for the core. For Node, use the version in [`.nvmrc`](.nvmrc) or a supported range from [`package.json`](package.json).
 
 From this checkout, run `node examples/review.mjs` for a [two-file edit](examples/review.mjs) with a recorded model answer. It checks the target paths and exact output. The [Python example](https://github.com/255BITS/patchling-py/blob/main/examples/usage_example.py) makes the same edit. Try `cargo run --manifest-path rust/Cargo.toml --example apply` for a native Rust example.
 

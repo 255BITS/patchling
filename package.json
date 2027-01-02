@@ -1,6 +1,6 @@
 {
   "name": "patchling",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "Applies the edits a language model wrote to your files, offline, including edits with wrong line numbers and sloppy context. For agents and editors, in Node and the browser.",
   "type": "module",
   "main": "src/index.js",

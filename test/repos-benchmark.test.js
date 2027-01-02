@@ -346,6 +346,15 @@ test('the edit check separates proven, plausible and wrong edits', () => {
   assert.equal(checkEdit(stale, files, { 'src/sum.js': fixed.replace('  const second = Number(b);\n', '') }).check, 'wrong');
   assert.equal(checkEdit(stale, files, { 'src/sum.js': before.replace('first - second', 'first + other') }).check, 'adapted');
   assert.equal(checkEdit('<<<<<<< SEARCH\na\n=======\nb\n>>>>>>> REPLACE\n', files, files).check, 'unchecked');
+  // The diff removes a line that the file never had. Git decides about the rest.
+  const invented = source.patch.replace('-  return first - second;\n', '-  return first - second;\n-  // The caller rounds it.\n');
+  assert.equal(checkEdit(invented, files, { 'src/sum.js': fixed }).check, 'adapted');
+  assert.equal(checkEdit(invented, files, files).check, 'wrong');
+  assert.equal(checkEdit(invented, files, { 'src/sum.js': fixed + '// extra\n' }).check, 'wrong');
+  assert.equal(checkEdit(invented, files, { 'src/sum.js': fixed }, { verbatim: true }).check, 'wrong');
+  // Here the line exists in another form, and the result still has it.
+  const drifted = source.patch.replace('-  return first - second;', '-  return subtract(first, second);');
+  assert.equal(checkEdit(drifted, files, { 'src/sum.js': before.replace('  return first - second;\n', '  return first - second;\n  return first + second;\n') }).check, 'wrong');
   // A tool that never adapts a diff has no excuse for other lines.
   assert.equal(checkEdit(stale, files, { 'src/sum.js': fixed }, { verbatim: true }).check, 'lines');
   assert.equal(checkEdit(stale, files, { 'src/sum.js': before.replace('first - second', 'first + other') }, { verbatim: true }).check, 'wrong');

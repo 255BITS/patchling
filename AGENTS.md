@@ -70,7 +70,8 @@ that repository checked out next to this one.
 - A matching change needs a shared fixture row plus JS, Python and Rust. Add the
   row to `test/fixtures/executor-contract.json`, copy the file unchanged to
   `tests/fixtures/` in patchling-py, change all three, then run the differential test.
-  `test/fixtures/partial-patches.json` does the same for `applyPartial`, without Rust.
+  `test/fixtures/partial-patches.json` does the same for `applyPartial`, without Rust,
+  and `test/fixtures/repair-checks.json` for what a model repair may change.
   Update the contract and the `CHANGELOG.md` of both repositories. The
   [Python commands](https://github.com/255BITS/patchling-py/blob/main/AGENTS.md#commands) are there.
 - Before you add a rule, run the patch through all three. It may already be

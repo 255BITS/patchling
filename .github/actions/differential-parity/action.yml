@@ -39,6 +39,12 @@ runs:
         cmp js/test/fixtures/partial-patches.json python/tests/fixtures/partial-patches.json
         node --import ./js/test/setup.js --test js/test/partial.test.js
         python -m pytest -q python/tests/test_partial.py
+    - name: Check what a repair may change on both checkouts
+      shell: bash
+      run: |
+        cmp js/test/fixtures/repair-checks.json python/tests/fixtures/repair-checks.json
+        node --import ./js/test/setup.js --test js/test/repair-checks.test.js
+        python -m pytest -q python/tests/test_repair_checks.py
     - name: Run the prompt and relevance contracts in JS and Python
       shell: bash
       run: |
